@@ -148,6 +148,24 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
         launchIntent.putExtra("pkg", appPkg);
         launchIntent.putExtra("userId", bUserId);
 
+        // Preserve the original shortcut deep-link intent (action, data URI, component, extras)
+        // as an intent:// URI string so ShortcutManager persists it cleanly and tapping the icon
+        // jumps directly to the specific Space/thread instead of the generic main chat screen.
+        Intent origIntent = orig.getIntent();
+        if (origIntent == null) {
+            Intent[] origIntents = orig.getIntents();
+            if (origIntents != null && origIntents.length > 0) {
+                origIntent = origIntents[origIntents.length - 1];
+            }
+        }
+        if (origIntent != null) {
+            try {
+                launchIntent.putExtra("target_intent_uri", origIntent.toUri(Intent.URI_INTENT_SCHEME));
+            } catch (Throwable e) {
+                Slog.w("IShortcutManagerProxy", "Failed to serialize shortcut target intent: " + e.getMessage());
+            }
+        }
+
         ShortcutInfo.Builder builder = new ShortcutInfo.Builder(hostCtx, shortcutId)
                 .setShortLabel(shortLabel)
                 .setIntent(launchIntent);
