@@ -2,11 +2,13 @@ package top.niunaijun.blackboxa.view.setting
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.core.system.DaemonService
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.util.toast
@@ -73,7 +75,23 @@ class SettingFragment : PreferenceFragmentCompat() {
             val enabled = (newValue == true)
             when (preference.key) {
                 "root_hide" -> AppManager.mBlackBoxLoader.invalidHideRoot(enabled)
-                "daemon_enable" -> AppManager.mBlackBoxLoader.invalidDaemonEnable(enabled)
+                "daemon_enable" -> {
+                    AppManager.mBlackBoxLoader.invalidDaemonEnable(enabled)
+                    val ctx = requireContext().applicationContext
+                    val daemonIntent = Intent(ctx, DaemonService::class.java)
+                    try {
+                        if (enabled) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                ctx.startForegroundService(daemonIntent)
+                            } else {
+                                ctx.startService(daemonIntent)
+                            }
+                        } else {
+                            ctx.stopService(daemonIntent)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
                 "disable_flag_secure" -> AppManager.mBlackBoxLoader.invalidDisableFlagSecure(enabled)
             }
             toast(R.string.restart_module)

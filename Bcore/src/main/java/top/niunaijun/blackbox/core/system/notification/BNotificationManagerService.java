@@ -7,9 +7,11 @@ import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.graphics.drawable.Icon;
 import android.os.Binder;
 import android.os.Build;
 import android.os.RemoteException;
+import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -233,7 +235,40 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         synchronized (notificationRecord.mIds) {
             notificationRecord.mIds.add(notificationId);
         }
-        mRealNotificationManager.notify(notificationId, notification);
+        sanitizeSmallIcon(notification);
+        try {
+            mRealNotificationManager.notify(notificationId, notification);
+            Log.i("BNotificationManager", "Posted notification id=" + notificationId
+                    + " pkg=" + processByPid.getPackageName() + " user=" + userId);
+        } catch (Throwable t) {
+            Log.e("BNotificationManager", "Failed to post notification pkg="
+                    + processByPid.getPackageName() + " user=" + userId + ": " + t.getMessage(), t);
+        }
+    }
+
+    private void sanitizeSmallIcon(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        try {
+            int hostIconRes = BlackBoxCore.getContext().getApplicationInfo().icon;
+            if (hostIconRes == 0) {
+                hostIconRes = android.R.drawable.ic_dialog_info;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Icon smallIcon = notification.getSmallIcon();
+                if (smallIcon == null
+                        || (smallIcon.getType() == Icon.TYPE_RESOURCE
+                        && !BlackBoxCore.getHostPkg().equals(smallIcon.getResPackage()))) {
+                    Icon replacement = Icon.createWithResource(BlackBoxCore.getHostPkg(), hostIconRes);
+                    java.lang.reflect.Field field = Notification.class.getDeclaredField("mSmallIcon");
+                    field.setAccessible(true);
+                    field.set(notification, replacement);
+                }
+            }
+            notification.icon = hostIconRes;
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override

@@ -62,6 +62,12 @@ public class IJobServiceProxy extends BinderInvocationStub {
             return 0;
         }
         JobInfo jobInfo = (JobInfo) args[jobIndex];
+        if (jobInfo != null && jobInfo.getService() != null
+                && top.niunaijun.blackbox.core.GmsCore.isBlockedGmsBloatService(
+                        jobInfo.getService().getPackageName(), jobInfo.getService().getClassName())) {
+            Slog.d(TAG, "Skipping non-essential job: " + jobInfo.getService());
+            return 0;
+        }
         try {
             JobInfo proxyJobInfo = BlackBoxCore.getBJobManager().schedule(jobInfo);
             if (proxyJobInfo == null) {

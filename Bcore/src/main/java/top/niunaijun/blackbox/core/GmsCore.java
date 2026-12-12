@@ -32,6 +32,9 @@ public class GmsCore {
      * Essential auth/signin/credential/fido/gcm/iid/chimera/common services remain untouched.
      */
     public static boolean isBlockedGmsBloatService(String packageName, String className) {
+        if (VENDING_PKG.equals(packageName)) {
+            return true;
+        }
         if (!GMS_PKG.equals(packageName) || className == null) {
             return false;
         }

@@ -3,12 +3,14 @@ package top.niunaijun.blackbox.proxy;
 import android.app.Service;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.os.Binder;
 import android.os.IBinder;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.app.dispatcher.AppServiceDispatcher;
 import top.niunaijun.blackbox.proxy.record.ProxyPendingRecord;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
@@ -16,10 +18,18 @@ import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 public class ProxyService extends Service {
     public static final String TAG = "StubService";
+    public static final String ACTION_KEEP_ALIVE = "com.local.musespace.KEEP_ALIVE";
+    private final Binder mKeepAliveBinder = new Binder();
 
     @Nullable
     @Override
     public IBinder onBind(Intent intent) {
+        if (intent != null && ACTION_KEEP_ALIVE.equals(intent.getAction())) {
+            if (!BActivityThread.currentActivityThread().isInit()) {
+                return null;
+            }
+            return mKeepAliveBinder;
+        }
         return AppServiceDispatcher.get().onBind(intent);
     }
 
@@ -63,6 +73,9 @@ public class ProxyService extends Service {
 
     @Override
     public boolean onUnbind(Intent intent) {
+        if (intent != null && ACTION_KEEP_ALIVE.equals(intent.getAction())) {
+            return false;
+        }
         AppServiceDispatcher.get().onUnbind(intent);
         return false;
     }

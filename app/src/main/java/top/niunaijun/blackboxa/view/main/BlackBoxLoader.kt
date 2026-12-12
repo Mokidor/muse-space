@@ -13,7 +13,7 @@ import top.niunaijun.blackboxa.biz.cache.AppSharedPreferenceDelegate
 class BlackBoxLoader {
 
     private var mHideRoot by AppSharedPreferenceDelegate(App.getContext(), false)
-    private var mDaemonEnable by AppSharedPreferenceDelegate(App.getContext(), false)
+    private var mDaemonEnable by AppSharedPreferenceDelegate(App.getContext(), true)
     private var mShowShortcutPermissionDialog by AppSharedPreferenceDelegate(App.getContext(), true)
     private var mDisableFlagSecure by AppSharedPreferenceDelegate(App.getContext(), false)
 
@@ -46,14 +46,18 @@ class BlackBoxLoader {
                     processName: String?,
                     application: Application?,
                     userId: Int
-                ) = Unit
+                ) {
+                    enableMuseBackgroundPresence(packageName, processName, application, userId)
+                }
 
                 override fun afterApplicationOnCreate(
                     packageName: String?,
                     processName: String?,
                     application: Application?,
                     userId: Int
-                ) = Unit
+                ) {
+                    enableMuseBackgroundPresence(packageName, processName, application, userId)
+                }
 
                 override fun onStoragePermissionNeeded(packageName: String?, userId: Int): Boolean = false
             })
@@ -89,7 +93,35 @@ class BlackBoxLoader {
         }
     }
 
+    private fun enableMuseBackgroundPresence(
+        packageName: String?,
+        processName: String?,
+        application: Application?,
+        userId: Int
+    ) {
+        if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) {
+            return
+        }
+        try {
+            val clazz = application.classLoader.loadClass(
+                "com.facebook.aura.lifecycle.AuraAppLifecycleManager"
+            )
+            val instance = clazz.getField("INSTANCE").get(null)
+            val method = clazz.getMethod(
+                "markPresenceSurfaceVisible",
+                Any::class.java,
+                Boolean::class.javaPrimitiveType
+            )
+            method.invoke(instance, MUSE_PRESENCE_OWNER, true)
+            Log.i(TAG, "Enabled background presence surface for Muse in Space $userId")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not enable Muse background presence in Space $userId: ${t.message}")
+        }
+    }
+
     companion object {
         private const val TAG = "BlackBoxLoader"
+        private const val MUSE_PKG = "com.facebook.aura"
+        private const val MUSE_PRESENCE_OWNER = "musespace_presence"
     }
 }

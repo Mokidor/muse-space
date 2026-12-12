@@ -12,9 +12,8 @@ import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.data.AppsRepository
 
 /**
- * Restores Muse Space background daemon and silently warms up installed Muse instances
- * after device reboot or app upgrade so notifications resume automatically without
- * manually opening each Space.
+ * Restores Muse Space background daemon after device reboot or app upgrade so
+ * installed Muse instances reconnect and deliver notifications automatically.
  */
 class BootCompletedReceiver : BroadcastReceiver() {
 
@@ -31,9 +30,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         EXECUTOR.execute {
             try {
-                Log.i(TAG, "Received $action; restoring Muse Space background state")
+                Log.i(TAG, "Received $action; restoring Muse Space background notifications")
 
-                // 1. Start DaemonService if the user enabled Daemon in Settings.
                 if (AppManager.mBlackBoxLoader.daemonEnable()) {
                     val daemonIntent = Intent(appContext, DaemonService::class.java)
                     try {
@@ -42,27 +40,29 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         } else {
                             appContext.startService(daemonIntent)
                         }
+                        Log.i(TAG, "Started DaemonService on $action")
+                        return@execute
                     } catch (e: Throwable) {
                         Log.w(TAG, "startForegroundService failed on $action, falling back: ${e.message}")
                         try {
                             appContext.startService(daemonIntent)
-                        } catch (ignored: Throwable) {
+                            return@execute
+                        } catch (fallbackErr: Throwable) {
+                            Log.w(TAG, "startService fallback failed: ${fallbackErr.message}")
                         }
                     }
                 }
 
-                // 2. Give the :black server process a moment to initialize, then silently warm up
-                //    Muse in every Space where it is installed so its gateway reconnects for notifications.
+                // Fallback when DaemonService is disabled or blocked: silently warm up installed Spaces.
                 Thread.sleep(1500)
                 val core = BlackBoxCore.get()
                 val users = core.users ?: emptyList()
                 for (user in users) {
                     try {
                         if (core.isInstalled(AppsRepository.MUSE_PKG, user.id)) {
-                            Log.i(TAG, "Warming up Muse in Space ${user.id} for background notifications")
+                            Log.i(TAG, "Warming up Muse in Space ${user.id}")
                             BlackBoxCore.getBActivityManager()
                                 .initProcess(AppsRepository.MUSE_PKG, AppsRepository.MUSE_PKG, user.id)
-                            // Stagger space warmups slightly to avoid boot CPU spikes.
                             Thread.sleep(500)
                         }
                     } catch (e: Throwable) {

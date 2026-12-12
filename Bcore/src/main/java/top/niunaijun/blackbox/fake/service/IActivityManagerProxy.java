@@ -154,9 +154,19 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         || auth.equals("com.google.android.gms.chimera")
                         || auth.equals("com.huawei.android.launcher.settings")
                         || auth.equals("com.hihonor.android.launcher.settings")) {
-                    content = method.invoke(who, args);
-                    ContentProviderDelegate.update(content, (String) auth);
-                    return content;
+                    try {
+                        content = method.invoke(who, args);
+                        ContentProviderDelegate.update(content, (String) auth);
+                        return content;
+                    } catch (Throwable t) {
+                        Throwable cause = (t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null)
+                                ? t.getCause() : t;
+                        if (cause instanceof SecurityException) {
+                            Slog.w(TAG, "GetContentProvider: permission denied for host provider " + auth + ", returning null");
+                            return null;
+                        }
+                        throw t;
+                    }
                 } else {
                     
 
