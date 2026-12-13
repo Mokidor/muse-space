@@ -16,34 +16,48 @@ class ShortcutActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         overridePendingTransition(0, 0)
 
-        val pkg = intent.getStringExtra("pkg")
-        val userID = intent.getIntExtra("userId", 0)
-        val targetIntentUri = intent.getStringExtra("target_intent_uri")
+        dispatch(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        dispatch(intent)
+    }
+
+    private fun dispatch(request: Intent) {
+        val pkg = request.getStringExtra("pkg")
+        val userID = request.getIntExtra("userId", -1)
+        val targetUri = request.getStringExtra("target_intent_uri")
 
         lifecycleScope.launch {
-            if (!pkg.isNullOrBlank()) {
+            if (!pkg.isNullOrBlank() && userID >= 0) {
                 withContext(Dispatchers.IO) {
-                    var launchedTarget = false
-                    if (!targetIntentUri.isNullOrBlank()) {
-                        try {
-                            val targetIntent = Intent.parseUri(targetIntentUri, Intent.URI_INTENT_SCHEME)
-                            if (targetIntent.component == null && targetIntent.`package`.isNullOrBlank()) {
-                                targetIntent.`package` = pkg
-                            }
-                            targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            BlackBoxCore.get().startActivity(targetIntent, userID)
-                            launchedTarget = true
-                        } catch (e: Throwable) {
-                            Log.w(TAG, "Failed to launch shortcut target intent, falling back to launchApk: ${e.message}")
-                        }
-                    }
-                    if (!launchedTarget) {
+                    if (targetUri == null) {
+                        // App shortcuts created by Muse Space intentionally have no deep link.
+                        Log.d(TAG, "App shortcut user=$userID")
                         BlackBoxCore.get().launchApk(pkg, userID)
+                    } else {
+                        try {
+                            val target = Intent.parseUri(targetUri, Intent.URI_INTENT_SCHEME)
+                            if (target.component == null && target.`package`.isNullOrBlank()) {
+                                target.`package` = pkg
+                            }
+                            // ActivityStack's task-to-front fast path ignores extras. Require
+                            // delivery even when only the Space parameter has changed.
+                            target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            Log.d(TAG, "Target user=$userID data=${target.data != null} extras=${target.extras != null}")
+                            BlackBoxCore.get().startActivity(target, userID)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Invalid shortcut target for user=$userID: ${e.javaClass.simpleName}")
+                        }
                     }
                 }
             }
-            finish()
-            overridePendingTransition(0, 0)
+            if (intent === request) {
+                finish()
+                overridePendingTransition(0, 0)
+            }
         }
     }
 
