@@ -106,7 +106,7 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
                         if (origList != null) {
                             for (Object item : origList) {
                                 if (item instanceof ShortcutInfo) {
-                                    rewritten.add(rewriteShortcutInfo((ShortcutInfo) item));
+                                    rewritten.add(rewriteShortcutInfo((ShortcutInfo) item, true));
                                 }
                             }
                         }
@@ -124,7 +124,7 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
         }
     }
 
-    private static ShortcutInfo rewriteShortcutInfo(ShortcutInfo orig) {
+    private static ShortcutInfo rewriteShortcutInfo(ShortcutInfo orig, boolean update) {
         Context hostCtx = BlackBoxCore.getContext();
         Context appCtx = BActivityThread.getApplication();
         int bUserId = BActivityThread.getUserId();
@@ -134,41 +134,29 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
         }
 
         String shortcutId = "b_" + bUserId + "_" + appPkg + "_" + orig.getId();
+        ShortcutInfo.Builder builder = new ShortcutInfo.Builder(hostCtx, shortcutId);
         CharSequence shortLabel = orig.getShortLabel();
-        if (shortLabel == null || shortLabel.length() == 0) {
-            shortLabel = appPkg;
+        if (shortLabel != null && shortLabel.length() > 0) {
+            builder.setShortLabel(shortLabel);
+        } else if (!update) {
+            builder.setShortLabel(appPkg);
         }
+
+        // updateShortcuts is a patch: an avatar-only update must leave the pinned route intact.
+        Intent target = orig.getIntent();
+        if (target != null) {
+            Intent launchIntent = new Intent(Intent.ACTION_MAIN);
+            launchIntent.setClassName(BlackBoxCore.getHostPkg(),
+                    "top.niunaijun.blackboxa.view.main.ShortcutActivity");
+            launchIntent.putExtra("pkg", appPkg);
+            launchIntent.putExtra("userId", bUserId);
+            launchIntent.putExtra("target_intent_uri", target.toUri(Intent.URI_INTENT_SCHEME));
+            builder.setIntent(launchIntent);
+        }
+        Slog.d("IShortcutManagerProxy", (update ? "update" : "pin") + " user=" + bUserId
+                + " target=" + (target != null) + " data=" + (target != null && target.getData() != null)
+                + " extras=" + (target != null && target.getExtras() != null));
         CharSequence longLabel = orig.getLongLabel();
-
-        Intent launchIntent = new Intent(Intent.ACTION_MAIN);
-        launchIntent.setClassName(
-                BlackBoxCore.getHostPkg(),
-                "top.niunaijun.blackboxa.view.main.ShortcutActivity"
-        );
-        launchIntent.putExtra("pkg", appPkg);
-        launchIntent.putExtra("userId", bUserId);
-
-        // Preserve the original shortcut deep-link intent (action, data URI, component, extras)
-        // as an intent:// URI string so ShortcutManager persists it cleanly and tapping the icon
-        // jumps directly to the specific Space/thread instead of the generic main chat screen.
-        Intent origIntent = orig.getIntent();
-        if (origIntent == null) {
-            Intent[] origIntents = orig.getIntents();
-            if (origIntents != null && origIntents.length > 0) {
-                origIntent = origIntents[origIntents.length - 1];
-            }
-        }
-        if (origIntent != null) {
-            try {
-                launchIntent.putExtra("target_intent_uri", origIntent.toUri(Intent.URI_INTENT_SCHEME));
-            } catch (Throwable e) {
-                Slog.w("IShortcutManagerProxy", "Failed to serialize shortcut target intent: " + e.getMessage());
-            }
-        }
-
-        ShortcutInfo.Builder builder = new ShortcutInfo.Builder(hostCtx, shortcutId)
-                .setShortLabel(shortLabel)
-                .setIntent(launchIntent);
         if (longLabel != null && longLabel.length() > 0) {
             builder.setLongLabel(longLabel);
         }
@@ -200,7 +188,7 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
             }
 
             ShortcutInfo orig = (ShortcutInfo) args[shortcutIndex];
-            ShortcutInfo rewritten = rewriteShortcutInfo(orig);
+            ShortcutInfo rewritten = rewriteShortcutInfo(orig, false);
             args[shortcutIndex] = rewritten;
             if (args.length > 0 && args[0] instanceof String) {
                 args[0] = BlackBoxCore.getHostPkg();
