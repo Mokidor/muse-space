@@ -1140,6 +1140,16 @@ public class BActivityThread extends IBActivityThread.Stub {
                         true);
             } else if (BRActivityThreadQ.get(mainThread)._check_handleNewIntent(null, null) != null) {
                 BRActivityThreadQ.get(mainThread).handleNewIntent(token, Collections.singletonList(newIntent));
+            } else {
+                // Newer ActivityThread.handleNewIntent takes ActivityClientRecord, not IBinder.
+                Object record = BRActivityThread.get(mainThread).mActivities().get(token);
+                Activity activity = record == null ? null : BRActivityThreadActivityClientRecord.get(record).activity();
+                if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+                    newIntent.setExtrasClassLoader(activity.getClassLoader());
+                    BRActivityThread.get(mainThread).mInstrumentation().callActivityOnNewIntent(activity, newIntent);
+                } else {
+                    Slog.w(TAG, "Cannot deliver new intent: no live activity for token");
+                }
             }
         });
     }
