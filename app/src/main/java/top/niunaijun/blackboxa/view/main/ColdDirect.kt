@@ -1,0 +1,166 @@
+package top.niunaijun.blackboxa.view.main
+
+import android.content.Context
+import android.os.*
+import androidx.annotation.RequiresApi
+import top.niunaijun.blackbox.DualLife
+import top.niunaijun.blackbox.DualWatch
+
+/** One in-memory session or a single dispatch from an independently signed permit.
+ * A missing remote instance is never filled with a synthetic Binder or Slot. */
+@RequiresApi(34)
+internal class ColdDirect private constructor(val user: Int, val ids: List<ByteArray>,
+        val lives: Array<String>, val permit: ColdPermit?, pair: List<DualBinding>) {
+    constructor(pair: List<DualBinding>, ids: List<ByteArray>, life: String) :
+        this(pair.first().user,ids,arrayOf(life,life),null,pair)
+    constructor(p: ColdPermit) : this(p.user,p.ids,Array(2) { p.plans[it].life },p,emptyList())
+    val bindings = pair.toMutableList()
+
+    fun valid(app: Context): Boolean {
+        if (permit != null) return permit.valid(app)
+        val saved = MarkerLab.reference(app,user)
+        return saved.indices.all { ids[it].contentEquals(saved[it]) } &&
+            bindings.all { it.durableMatch(app) && ColdPlan.valid(app,it.icon,it.action) } &&
+            ColdPlan.installed(user)
+    }
+
+    fun dead(app: Context, i: Int): ColdPlan.Request? {
+        if (permit != null) return permit.dead(app,i)
+        val b = bindings[i]
+        val r = ColdPlan.inspect(app,i,b.action) ?: return null
+        return r.takeIf { !it.reboot && it.plan.life == lives[i] && it.plan.describes(b) }
+    }
+
+    // Same elapsed clock in the manager and the guest. Never persist or log its origin.
+    class Timeline {
+        val origin = SystemClock.elapsedRealtime()
+        fun mark(event: String) {
+            android.util.Log.i("MuseDualTime","event=$event ms=${SystemClock.elapsedRealtime() - origin}")
+        }
+    }
+
+    class Run(val grant: ColdDirect, val i: Int, val previous: Any?, val timeline: Timeline) {
+        val deadline = SystemClock.elapsedRealtime() + 30000
+        private val staged = grant.permit?.afterRestart() == true
+        private val token = Binder()
+        private var sent = false
+        private var release: (() -> Unit)? = null
+        fun close() {
+            val send = release
+            release = null
+            try { send?.invoke() } catch (_: Exception) { timeline.mark("release_failed") }
+        }
+
+        fun begin(app: Context, b: DualBinding, observer: IBinder, resume: IBinder,
+                  peerLife: String?, active: () -> Boolean, arm: (Long) -> Unit,
+                  finish: (String?,Int) -> Unit) {
+            check(!sent)
+            sent = true
+            var start = 0L
+            var hard = deadline
+            var until = deadline
+            var first = -1L
+            var challenge: IBinder? = null
+            var guestLife: String? = null
+            var branch = -1
+            var gapReads = 0
+            fun valid() = SystemClock.elapsedRealtime() < until && active() && grant.valid(app) &&
+                SystemClock.elapsedRealtime() < until
+            val destination = Messenger(b.instance as IBinder)
+            fun envelope(code: Int) = Message.obtain(null,code,b.task,b.user).apply {
+                data.putBinder("grant",token)
+                data.putBinder("process",b.process as IBinder)
+                data.putBinder("instance",b.instance as IBinder)
+                data.putBinder("resume",resume)
+                data.putInt("slot",i)
+            }
+            release = { destination.send(envelope(DualWatch.COLD_RELEASE)) }
+            val handler = Handler(Looper.getMainLooper()) { m ->
+                try {
+                    val r = m.data
+                    if (m.what == DualWatch.COLD_FAIL) {
+                        if (m.arg1 == b.task && m.arg2 == b.user && r.getInt("slot",-1) == i &&
+                            r.getBinder("grant") === token && r.getBinder("resume") === resume &&
+                            r.getBinder("process") === b.process && r.getBinder("instance") === b.instance) {
+                            timeline.mark("guest_stop")
+                            finish(null,-1)
+                        }
+                        return@Handler true
+                    }
+                    if (m.what == DualWatch.COLD_DONE) timeline.mark("done_received")
+                    val proof = requireNotNull(r.getBinder("challenge"))
+                    val life = requireNotNull(r.getString("guestLife"))
+                    val route = r.getInt("branch",-1)
+                    // Authenticate the reply first. Each branch revalidates the live
+                    // pair, current grant, cards and locks at the actual IPC gate.
+                    require(m.arg1 == b.task && m.arg2 == b.user && r.getInt("slot",-1) == i &&
+                        r.getBinder("grant") === token && r.getBinder("resume") === resume &&
+                        r.getBinder("process") === b.process && r.getBinder("instance") === b.instance &&
+                        route in 0..1 && grant.ids[i].contentEquals(r.getByteArray("desired")) &&
+                        grant.ids[1-i].contentEquals(r.getByteArray("alternate")) &&
+                        life != grant.lives[i] && (peerLife == null || peerLife == life) &&
+                        DualLife.inspect(app,life) == DualLife.State.HELD)
+                    if (m.what == DualWatch.COLD_READY && challenge == null) {
+                        timeline.mark("ready_received")
+                        if (staged) {
+                            first = r.getLong("first",-1L)
+                            require(first >= start && first < DualWatch.Budget.firstBy(start,hard) &&
+                                SystemClock.elapsedRealtime() >= first + 1000L)
+                            until = DualWatch.Budget.finishBy(start,hard,first)
+                        }
+                        challenge = proof
+                        guestLife = life
+                        branch = route
+                        check(valid() && SystemClock.elapsedRealtime()+DualWatch.Budget.POST < until)
+                        timeline.mark("commit")
+                        android.util.Log.i("MuseDual","slot=" + "AB"[i] + " event=cold_auto_ready")
+                        destination.send(envelope(DualWatch.COLD_COMMIT).apply {
+                            data.putBinder("challenge",proof)
+                        })
+                    } else {
+                        require(proof === challenge && guestLife == life && branch == route &&
+                            (!staged || first == r.getLong("first",-1L)) && valid())
+                        if (m.what == DualWatch.COLD_GAP) {
+                            // A fresh authorization and task check for read-only continuation.
+                            // No commit or success can be issued from this branch.
+                            val sequence = r.getInt("gapRead",-1)
+                            require(route == 1 && sequence == gapReads + 1 && sequence in 1..5)
+                            gapReads = sequence
+                            destination.send(envelope(DualWatch.COLD_CONTINUE).apply {
+                                data.putBinder("challenge",proof)
+                                data.putInt("gapRead",sequence)
+                            })
+                        } else {
+                            require(m.what == DualWatch.COLD_DONE)
+                            finish(life,route)
+                        }
+                    }
+                } catch (_: Exception) {
+                    timeline.mark(if (SystemClock.elapsedRealtime() >= until) "reply_late" else "reply_invalid")
+                    finish(null,-1)
+                }
+                true
+            }
+            check(valid())
+            start = SystemClock.elapsedRealtime()
+            hard = minOf(deadline,start + if (staged) DualWatch.Budget.HARD else DualWatch.Budget.NORMAL)
+            check(!staged || DualWatch.Budget.firstBy(start,hard) > start)
+            until = hard
+            arm(minOf(deadline,hard+500L))
+            timeline.mark("begin")
+            destination.send(envelope(DualWatch.COLD_BEGIN).apply {
+                data.putBinder("endpoint",top.niunaijun.blackbox.ColdWindowService.ENDPOINT)
+                data.putLong("timingOrigin",timeline.origin)
+                replyTo = Messenger(handler)
+                data.putBinder("observer",observer)
+                data.putString("key",b.key)
+                data.putString("markScope",b.icon.scope.toString())
+                data.putByteArray("desired",grant.ids[i])
+                data.putByteArray("alternate",grant.ids[1-i])
+                if (staged) data.putLong("initStart",start)
+                data.putLong("end",hard)
+            })
+            timeline.mark("begin_sent")
+        }
+    }
+}

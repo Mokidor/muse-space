@@ -20,6 +20,8 @@ import java.util.Map;
 import java.util.Set;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.DualPause;
+import top.niunaijun.blackbox.SpaceTrace;
 import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
@@ -80,6 +82,8 @@ public class BProcessManagerService implements ISystemService {
             app.buid = BPackageManagerService.get().getAppId(packageName);
             app.callingBUid = getBUidByPidOrPackageName(callingPid, packageName);
             app.userId = userId;
+            if (SpaceTrace.shortcuts() && MuseProcesses.isMain(app, userId))
+                app.museOwner = DualPause.ownerOf(userId);
 
             bProcess.put(processName, app);
             mPidsSelfLocked.add(app);
@@ -191,6 +195,22 @@ public class BProcessManagerService implements ISystemService {
 
     public void onProcessDie(ProcessRecord record) {
         synchronized (mProcessLock) {
+            // An already-dead diagnostic guest may have a recycled pid. Its map key includes
+            // the virtual user, whereas record.buid holds only the application id.
+            if (SpaceTrace.shortcuts() && MuseProcesses.isMain(record, record.userId)) {
+                synchronized (mProcessMap) {
+                    int key = BUserHandle.getUid(record.userId, record.buid);
+                    if (!MuseProcesses.removeExact(mProcessMap, key, record)) {
+                        mPidsSelfLocked.remove(record);
+                        return;
+                    }
+                }
+                mPidsSelfLocked.remove(record);
+                if (mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid)) removeProc(record);
+                Log.i("MuseAudit", "event=keep_process_died");
+                BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
+                return;
+            }
             record.kill();
             Map<String, ProcessRecord> process = mProcessMap.get(record.buid);
             if (process != null) {
@@ -274,6 +294,44 @@ public class BProcessManagerService implements ISystemService {
             return 0;
         }
         return callingProcess.userId;
+    }
+
+    // Diagnostic daemon only. Never initialize an existing record via provider or app-thread IPC.
+    MuseProcesses.Target prepareMuse(int user, String scope) {
+        synchronized (mProcessLock) {
+            if (!SpaceTrace.shortcuts() || !MuseProcesses.installed(user, scope)) return null;
+            String pkg = MuseProcesses.PKG;
+            ProcessRecord old = findProcessRecord(pkg, pkg, user);
+            if (old != null) {
+                return scope.equals(old.museOwner) && ownsMuse(old, user) ? new MuseProcesses.Target(old, false) : null;
+            }
+            int slot = MuseProcesses.vacant(user, mPidsSelfLocked, MuseProcesses.snapshot());
+            if (slot < 0 || !MuseProcesses.installed(user, scope)) return null;
+            Log.i("MuseAudit", "event=keep_cold_start");
+            ProcessRecord fresh = startProcessLocked(pkg, pkg, user, slot, -1);
+            return fresh != null && scope.equals(fresh.museOwner) && fresh.bpid == slot && ownsMuse(fresh, user)
+                    ? new MuseProcesses.Target(fresh, true) : null;
+        }
+    }
+
+    boolean ownsMuse(ProcessRecord record, int user) {
+        synchronized (mProcessLock) {
+            String pkg = MuseProcesses.PKG;
+            return record != null && findProcessRecord(pkg, pkg, user) == record
+                    && MuseProcesses.matches(record, user, mPidsSelfLocked, MuseProcesses.snapshot());
+        }
+    }
+
+    // Do not authorize a recovery if a proxy process has been reassigned to another guest.
+    boolean canRecoverMuse(int userId, int bpid) {
+        synchronized (mProcessLock) {
+            for (ProcessRecord p : mPidsSelfLocked) {
+                boolean same = userId == p.userId && "com.facebook.aura".equals(p.getPackageName())
+                        && "com.facebook.aura".equals(p.processName);
+                if (same != (p.bpid == bpid)) return false;
+            }
+            return true;
+        }
     }
 
     public ProcessRecord findProcessByPid(int pid) {

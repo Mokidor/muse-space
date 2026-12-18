@@ -3,25 +3,13 @@ plugins {
     alias(libs.plugins.jetbrains.kotlin.android)
 }
 
-def keystorePropsFile = rootProject.file("keystore.properties")
-def keystoreProps = new Properties()
-if (keystorePropsFile.exists()) {
-    keystorePropsFile.withInputStream { keystoreProps.load(it) }
-}
-
-def resolvedStoreFile = System.getenv("MUSE_KEYSTORE_FILE") ?: keystoreProps.getProperty("storeFile")
-def resolvedStorePassword = System.getenv("MUSE_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
-def resolvedKeyAlias = System.getenv("MUSE_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")
-def resolvedKeyPassword = System.getenv("MUSE_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
-def hasReleaseKeystore = resolvedStoreFile && file(resolvedStoreFile).exists() && resolvedStorePassword && resolvedKeyAlias && resolvedKeyPassword
-
 android {
     namespace 'top.niunaijun.blackboxa'
     compileSdk rootProject.ext.compileSdkVersion
     ndkVersion = "29.0.13846066"
 
     defaultConfig {
-        applicationId (project.findProperty("museAppId") ?: "com.local.musespace").toString()
+        applicationId "com.local.musespace"
         minSdk rootProject.ext.minSdk
         targetSdk rootProject.ext.targetSdkVersion
         versionCode rootProject.ext.versionCode
@@ -34,20 +22,16 @@ android {
         }
     }
 
-    signingConfigs {
-        if (hasReleaseKeystore) {
-            release {
-                storeFile file(resolvedStoreFile)
-                storePassword resolvedStorePassword
-                keyAlias resolvedKeyAlias
-                keyPassword resolvedKeyPassword
-            }
-        }
-    }
-
     buildTypes {
+        debug {
+            applicationIdSuffix ".dev"
+            manifestPlaceholders.dualPinsEnabled = "false"
+        }
         release {
-            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            // Only the external release process may sign a candidate.
+            signingConfig null
+            debuggable false
+            manifestPlaceholders.dualPinsEnabled = "true"
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -60,6 +44,7 @@ android {
     }
     buildFeatures {
         viewBinding true
+        buildConfig true
     }
     kotlinOptions {
         jvmTarget = '21'
@@ -74,7 +59,7 @@ android {
     }
     applicationVariants.configureEach { variant ->
         variant.outputs.configureEach { output ->
-            output.outputFileName = "MuseSpace_${variant.versionName}_${output.baseName}.apk"
+            output.outputFileName = variant.buildType.name == "release" ? "MuseSpace-1.2.2-UNSIGNED.apk" : "MuseSpace_${variant.versionName}_${output.baseName}.apk"
         }
     }
 }

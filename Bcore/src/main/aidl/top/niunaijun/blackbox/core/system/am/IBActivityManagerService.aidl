@@ -58,4 +58,11 @@ interface IBActivityManagerService {
     void getIntentSender(in IBinder target, String packageName, int uid, int userId);
     String getPackageForIntentSender(in IBinder target, int userId);
     int getUidForIntentSender(in IBinder target, int userId);
+
+    // Diagnostic only. No caller-supplied guest Intent or component.
+    Intent prepareDualTask(int userId, in IBinder observer);
+    IBinder claimDualTask(int taskId, in IBinder record);
+    boolean setDualLink(int slot, int userId, String icon, in Bundle link);
+    Bundle getDualLink(int slot, int userId, String icon);
+    int dualKeepAlive(int userId, String scope, int operation);
 }

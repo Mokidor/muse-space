@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.fake.delegate;
 
 
+import top.niunaijun.blackbox.SpaceTrace;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.Application;
@@ -21,6 +22,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.DualWatch;
+import top.niunaijun.blackbox.DualAudit;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback;
 import top.niunaijun.blackbox.utils.Reflector;
@@ -28,6 +31,7 @@ import top.niunaijun.blackbox.utils.Reflector;
 public class BaseInstrumentationDelegate extends Instrumentation {
 
     protected Instrumentation mBaseInstrumentation;
+    private final StoppedSpaceIntents spaceIntents = new StoppedSpaceIntents();
 
 
     @Override
@@ -309,7 +313,15 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnCreate(Activity activity, Bundle icicle) {
-        mBaseInstrumentation.callActivityOnCreate(activity, icicle);
+        DualAudit.create(activity, icicle != null);
+        SpaceIntentProbe.creating(activity);
+        SpaceTrace.activity(activity, "create.in", null, icicle != null);
+        try (SpaceSenderScope ignored = SpaceSenderScope.begin(activity, "create", null)) {
+            mBaseInstrumentation.callActivityOnCreate(activity, icicle);
+            DualAudit.phase(activity, DualAudit.Phase.CREATE_RETURN);
+        }
+        DualWatch.event(activity, DualWatch.CREATED);
+        SpaceTrace.activity(activity, "create.out", null, icicle != null);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityCreated(activity, icicle);
         }
@@ -317,7 +329,15 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnCreate(Activity activity, Bundle icicle, PersistableBundle persistentState) {
-        mBaseInstrumentation.callActivityOnCreate(activity, icicle, persistentState);
+        DualAudit.create(activity, icicle != null);
+        SpaceIntentProbe.creating(activity);
+        SpaceTrace.activity(activity, "create.in", null, icicle != null);
+        try (SpaceSenderScope ignored = SpaceSenderScope.begin(activity, "create", null)) {
+            mBaseInstrumentation.callActivityOnCreate(activity, icicle, persistentState);
+            DualAudit.phase(activity, DualAudit.Phase.CREATE_RETURN);
+        }
+        DualWatch.event(activity, DualWatch.CREATED);
+        SpaceTrace.activity(activity, "create.out", null, icicle != null);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityCreated(activity, icicle);
         }
@@ -325,7 +345,12 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnDestroy(Activity activity) {
+        SpaceLookupWindow.end(activity);
+        spaceIntents.destroy(activity);
         mBaseInstrumentation.callActivityOnDestroy(activity);
+        DualAudit.phase(activity, DualAudit.Phase.DESTROY);
+        DualWatch.event(activity, DualWatch.LOST);
+        SpaceTrace.activity(activity, "destroy", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityDestroyed(activity);
         }
@@ -334,11 +359,13 @@ public class BaseInstrumentationDelegate extends Instrumentation {
     @Override
     public void callActivityOnRestoreInstanceState(Activity activity, Bundle savedInstanceState) {
         mBaseInstrumentation.callActivityOnRestoreInstanceState(activity, savedInstanceState);
+        DualAudit.phase(activity, DualAudit.Phase.RESTORE_RETURN);
     }
 
     @Override
     public void callActivityOnRestoreInstanceState(Activity activity, Bundle savedInstanceState, PersistableBundle persistentState) {
         mBaseInstrumentation.callActivityOnRestoreInstanceState(activity, savedInstanceState, persistentState);
+        DualAudit.phase(activity, DualAudit.Phase.RESTORE_RETURN);
     }
 
     @Override
@@ -353,15 +380,24 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnNewIntent(Activity activity, Intent intent) {
-        mBaseInstrumentation.callActivityOnNewIntent(activity, intent);
+        DualWatch.event(activity, DualWatch.LOST);
+        if (spaceIntents.defer(activity, intent)) return;
+        intent = SpaceIntentProbe.forDelivery(activity, intent);
+        SpaceTrace.activity(activity, "newintent.in", intent, false);
+        try (SpaceSenderScope ignored = SpaceSenderScope.begin(activity, "newintent", intent)) {
+            mBaseInstrumentation.callActivityOnNewIntent(activity, intent);
+        }
+        SpaceTrace.activity(activity, "newintent.out", intent, false);
     }
 
     @Override
     public void callActivityOnStart(Activity activity) {
         mBaseInstrumentation.callActivityOnStart(activity);
+        SpaceTrace.activity(activity, "start", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityStarted(activity);
         }
+        spaceIntents.started(activity, this);
     }
 
     @Override
@@ -371,15 +407,28 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnResume(Activity activity) {
-        mBaseInstrumentation.callActivityOnResume(activity);
+        // Fallback only if the post-start observer did not drain the queue.
+        spaceIntents.beforeResume(activity, this);
+        SpaceTrace.activity(activity, "resume.in", null, false);
+        try (SpaceSenderScope ignored = SpaceSenderScope.begin(activity, "resume", null)) {
+            mBaseInstrumentation.callActivityOnResume(activity);
+            DualAudit.phase(activity, DualAudit.Phase.RESUME_RETURN);
+        }
+        DualWatch.event(activity, DualWatch.RESUMED);
+        SpaceTrace.activity(activity, "resume.out", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityResumed(activity);
         }
+        DualWatch.afterResume(activity);
     }
 
     @Override
     public void callActivityOnStop(Activity activity) {
         mBaseInstrumentation.callActivityOnStop(activity);
+        SpaceLookupWindow.end(activity);
+        spaceIntents.stop(activity);
+        DualWatch.event(activity, DualWatch.STOPPED);
+        SpaceTrace.activity(activity, "stop", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityStopped(activity);
         }
@@ -388,11 +437,13 @@ public class BaseInstrumentationDelegate extends Instrumentation {
     @Override
     public void callActivityOnSaveInstanceState(Activity activity, Bundle outState) {
         mBaseInstrumentation.callActivityOnSaveInstanceState(activity, outState);
+        DualAudit.phase(activity, DualAudit.Phase.SAVE_RETURN);
     }
 
     @Override
     public void callActivityOnSaveInstanceState(Activity activity, Bundle outState, PersistableBundle outPersistentState) {
         mBaseInstrumentation.callActivityOnSaveInstanceState(activity, outState, outPersistentState);
+        DualAudit.phase(activity, DualAudit.Phase.SAVE_RETURN);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivitySaveInstanceState(activity, outState);
         }
@@ -400,7 +451,9 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnPause(Activity activity) {
+        DualWatch.paused(activity);
         mBaseInstrumentation.callActivityOnPause(activity);
+        SpaceTrace.activity(activity, "pause", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityPaused(activity);
         }

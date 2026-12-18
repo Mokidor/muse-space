@@ -17,6 +17,10 @@ import java.io.File;
 import java.util.Collections;
 import java.util.List;
 
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace;
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace.Op;
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace.Source;
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace.Fault;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.system.ServiceManager;
@@ -62,7 +66,6 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
                 Log.w(TAG, "Failed to reinitialize PackageManager service");
             }
         } catch (Exception e) {
-            Log.e(TAG, "Error during service reinitialization", e);
         }
     }
 
@@ -281,35 +284,61 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
     }
 
     public ApplicationInfo getApplicationInfo(String packageName, int flags, int userId) {
+        IdentityTrace.Call probe = IdentityTrace.begin(Op.app, true);
+        ApplicationInfo result = null;
+        boolean completed = false;
+        try {
+            result = queryApplicationInfo(packageName, flags, userId);
+            completed = true;
+            return result;
+        } finally {
+            if (probe != null) probe.done(completed, result);
+        }
+    }
+
+    private ApplicationInfo queryApplicationInfo(String packageName, int flags, int userId) {
         try {
             IBPackageManagerService service = getServiceWithFallback();
             if (service == null) {
-                Log.w(TAG, "PackageManager service is null for getApplicationInfo, using fallback");
+                IdentityTrace.mark(Op.app, Source.fallback, Fault.unavailable);
                 return createFallbackApplicationInfo(packageName, flags, userId);
             }
             return service.getApplicationInfo(packageName, flags, userId);
         } catch (RemoteException e) {
-            Log.e(TAG, "RemoteException in getApplicationInfo for " + packageName, e);
+            IdentityTrace.mark(Op.app, Source.fallback, Fault.remote);
             return createFallbackApplicationInfo(packageName, flags, userId);
         } catch (Exception e) {
-            Log.e(TAG, "Exception in getApplicationInfo for " + packageName, e);
+            IdentityTrace.mark(Op.app, Source.fallback, Fault.other);
             return createFallbackApplicationInfo(packageName, flags, userId);
         }
     }
 
     public PackageInfo getPackageInfo(String packageName, int flags, int userId) {
+        IdentityTrace.Call probe = IdentityTrace.begin(Op.pkg, true);
+        PackageInfo result = null;
+        boolean completed = false;
+        try {
+            result = queryPackageInfo(packageName, flags, userId);
+            completed = true;
+            return result;
+        } finally {
+            if (probe != null) probe.done(completed, result);
+        }
+    }
+
+    private PackageInfo queryPackageInfo(String packageName, int flags, int userId) {
         try {
             IBPackageManagerService service = getServiceWithFallback();
             if (service == null) {
-                Log.w(TAG, "PackageManager service is null for getPackageInfo, using fallback");
+                IdentityTrace.mark(Op.pkg, Source.fallback, Fault.unavailable);
                 return createFallbackPackageInfo(packageName, flags, userId);
             }
             return service.getPackageInfo(packageName, flags, userId);
         } catch (RemoteException e) {
-            Log.e(TAG, "RemoteException in getPackageInfo for " + packageName, e);
+            IdentityTrace.mark(Op.pkg, Source.fallback, Fault.remote);
             return createFallbackPackageInfo(packageName, flags, userId);
         } catch (Exception e) {
-            Log.e(TAG, "Exception in getPackageInfo for " + packageName, e);
+            IdentityTrace.mark(Op.pkg, Source.fallback, Fault.other);
             return createFallbackPackageInfo(packageName, flags, userId);
         }
     }
@@ -643,10 +672,23 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
     }
 
     public String[] getPackagesForUid(int uid) {
+        IdentityTrace.Call probe = IdentityTrace.begin(Op.reverse, true);
+        String[] result = null;
+        boolean completed = false;
+        try {
+            result = queryPackagesForUid(uid);
+            completed = true;
+            return result;
+        } finally {
+            if (probe != null) probe.done(completed, result);
+        }
+    }
+
+    private String[] queryPackagesForUid(int uid) {
         try {
             return getService().getPackagesForUid(uid, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            IdentityTrace.mark(Op.reverse, Source.fallback, Fault.remote);
         }
         return new String[]{};
     }
@@ -656,7 +698,6 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
     }
 
     private ApplicationInfo createFallbackApplicationInfo(String packageName, int flags, int userId) {
-        Log.w(TAG, "Creating fallback ApplicationInfo for " + packageName);
         ApplicationInfo info = new ApplicationInfo();
         info.packageName = packageName;
         info.flags = flags;
@@ -670,7 +711,6 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
             info.publicSourceDir = apkPath;
         } else {
             
-            Log.w(TAG, "No APK found for " + packageName + ", using null paths to prevent I/O errors");
             info.sourceDir = null; 
             info.publicSourceDir = null; 
         }
@@ -697,7 +737,6 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
         try {
             
             
-            Log.d(TAG, "Skipping PackageManager call to prevent recursion for " + packageName);
             
             
             String[] commonPaths = {
@@ -721,7 +760,6 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
             
             for (String path : commonPaths) {
                 if (isValidApkPath(path)) {
-                    Log.d(TAG, "Found existing APK at: " + path);
                     return path;
                 }
             }
@@ -729,11 +767,9 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
             
             String hashBasedPath = findHashBasedApkPath(packageName);
             if (hashBasedPath != null) {
-                Log.d(TAG, "Found hash-based APK at: " + hashBasedPath);
                 return hashBasedPath;
             }
             
-            Log.w(TAG, "No existing APK found for " + packageName + ", using null path");
             return null;
         } finally {
             sIsFindingApkPath = false; 
@@ -778,7 +814,6 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
                 }
             }
         } catch (Exception e) {
-            Log.d(TAG, "Error searching for hash-based APK path for " + packageName + ": " + e.getMessage());
         }
         
         return null;
@@ -799,25 +834,21 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
             
             
             if (!apkFile.canRead()) {
-                Log.d(TAG, "APK file not readable: " + path);
                 return false;
             }
             
             long fileSize = apkFile.length();
             if (fileSize < 1024) { 
-                Log.d(TAG, "APK file too small: " + path + " (size: " + fileSize + ")");
                 return false;
             }
             
             return true;
         } catch (Exception e) {
-            Log.d(TAG, "Error checking APK path " + path + ": " + e.getMessage());
             return false;
         }
     }
 
     private PackageInfo createFallbackPackageInfo(String packageName, int flags, int userId) {
-        Log.w(TAG, "Creating fallback PackageInfo for " + packageName);
         PackageInfo info = new PackageInfo();
         info.packageName = packageName;
         info.versionCode = 1; 

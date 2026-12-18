@@ -1,5 +1,6 @@
 package top.niunaijun.blackboxa.view.main
 
+import top.niunaijun.blackbox.SpaceTrace
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -138,7 +139,9 @@ class MainActivity : LoadingActivity() {
                         override fun onPageSelected(position: Int) {
                             try {
                                 super.onPageSelected(position)
+                                if (android.os.Build.VERSION.SDK_INT >= 34 && SpaceTrace.shortcuts()) TabLab.cancelTap()
                                 currentUser = fragmentList[position].userID
+                                if (android.os.Build.VERSION.SDK_INT >= 34 && SpaceTrace.shortcuts()) TabLab.selectedUser(currentUser)
                                 updateUserRemark(currentUser)
                                 showFloatButton(true)
                             } catch (e: Exception) {
@@ -231,9 +234,23 @@ class MainActivity : LoadingActivity() {
                 }
             }
 
+    override fun onResume() {
+        super.onResume()
+        if (android.os.Build.VERSION.SDK_INT >= 34 && SpaceTrace.shortcuts()) TabLab.cancelTap()
+    }
+
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         try {
             menuInflater.inflate(R.menu.menu_main, menu)
+            if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29) {
+                menu?.add("Space 桌面直达")?.setOnMenuItemClickListener {
+                    DualLab.show(this) {
+                        fragmentList.getOrNull(viewBinding.viewPager.currentItem)
+                            ?.arguments?.getInt("userID", -1) ?: -1
+                    }
+                    true
+                }
+            }
             return true
         } catch (e: Exception) {
             Log.e(TAG, "Error creating options menu: ${e.message}")
@@ -273,6 +290,7 @@ class MainActivity : LoadingActivity() {
                 R.id.main_spaces -> {
                     showSpaceSwitcher()
                 }
+                R.id.main_help -> startActivity(Intent(this, HelpActivity::class.java))
                 R.id.main_setting -> {
                     SettingActivity.start(this)
                 }

@@ -1,5 +1,11 @@
 package top.niunaijun.blackbox.fake.service;
 
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace;
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace.Op;
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace.Source;
+import top.niunaijun.blackbox.fake.delegate.IdentityTrace.Fault;
+import top.niunaijun.blackbox.fake.delegate.SpaceLookupWindow;
+
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -15,7 +21,7 @@ import android.util.Log;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.ArrayList;
-import java.util.Arrays;
+
 import java.util.List;
 
 import black.android.app.BRActivityThread;
@@ -126,6 +132,27 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        final Op op;
+        switch (method.getName()) {
+            case "getPackageInfo": op = Op.pkg; break;
+            case "getApplicationInfo": op = Op.app; break;
+            case "getPackagesForUid": op = Op.reverse; break;
+            default: return super.invoke(proxy, method, args);
+        }
+        IdentityTrace.Call probe = IdentityTrace.begin(op, false);
+        Object result = null;
+        boolean completed = false;
+        try {
+            result = super.invoke(proxy, method, args);
+            completed = true;
+            return result;
+        } finally {
+            if (probe != null) probe.done(completed, result);
+        }
+    }
+
     @ProxyMethod("getPackageInfo")
     public static class GetPackageInfo extends MethodHook {
         @Override
@@ -135,6 +162,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
             
             
             if ("com.android.vending".equals(packageName)) {
+                IdentityTrace.mark(Op.pkg, Source.local, Fault.none);
                 return createFakeGooglePlayServicesPackageInfo();
             }
             
@@ -152,11 +180,14 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                         }
                     }
                 }
+                SpaceLookupWindow.packageLookup(packageName, false, true);
                 return packageInfo;
             }
             if (AppSystemEnv.isOpenPackage(packageName)) {
+                IdentityTrace.mark(Op.pkg, Source.platform, Fault.none);
                 return method.invoke(who, args);
             }
+            SpaceLookupWindow.packageLookup(packageName, false, false);
             return null;
         }
         
@@ -286,11 +317,14 @@ public class IPackageManagerProxy extends BinderInvocationStub {
 
             ApplicationInfo applicationInfo = BlackBoxCore.getBPackageManager().getApplicationInfo(packageName, flags, BlackBoxCore.getUserId());
             if (applicationInfo != null) {
+                SpaceLookupWindow.packageLookup(packageName, true, true);
                 return applicationInfo;
             }
             if (AppSystemEnv.isOpenPackage(packageName)) {
+                IdentityTrace.mark(Op.app, Source.platform, Fault.none);
                 return method.invoke(who, args);
             }
+            SpaceLookupWindow.packageLookup(packageName, true, false);
             return null;
         }
     }
@@ -359,7 +393,6 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 uid = (int) args[0];
             }
             String[] packagesForUid = BlackBoxCore.getBPackageManager().getPackagesForUid(uid);
-            Slog.d(TAG, args[0] + " , " + BActivityThread.getAppProcessName() + " GetPackagesForUid: " + Arrays.toString(packagesForUid));
             return packagesForUid;
         }
     }

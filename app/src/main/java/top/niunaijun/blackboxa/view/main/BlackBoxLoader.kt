@@ -1,5 +1,6 @@
 package top.niunaijun.blackboxa.view.main
 
+import top.niunaijun.blackbox.SpaceTrace
 import android.app.Application
 import android.content.Context
 import android.util.Log
@@ -102,6 +103,10 @@ class BlackBoxLoader {
         if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) {
             return
         }
+        if (SpaceTrace.skipPresence()) {
+            SpaceTrace.event(packageName, userId, "presence.skipped", null)
+            return
+        }
         try {
             val clazz = application.classLoader.loadClass(
                 "com.facebook.aura.lifecycle.AuraAppLifecycleManager"
@@ -113,8 +118,10 @@ class BlackBoxLoader {
                 Boolean::class.javaPrimitiveType
             )
             method.invoke(instance, MUSE_PRESENCE_OWNER, true)
+            SpaceTrace.event(packageName, userId, "presence.applied", null)
             Log.i(TAG, "Enabled background presence surface for Muse in Space $userId")
         } catch (t: Throwable) {
+            SpaceTrace.event(packageName, userId, "presence.failed", null)
             Log.w(TAG, "Could not enable Muse background presence in Space $userId: ${t.message}")
         }
     }

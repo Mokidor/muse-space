@@ -1,0 +1,67 @@
+"""Inspect actual R8 output with SDK 35 tools. Run from the project root."""
+import os,re,subprocess,sys,zipfile
+from pathlib import Path
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.2.2-UNSIGNED.apk")
+sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
+def run(tool,*args):
+    return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
+info=run('aapt','dump','badging',apk)
+pkg='com.local.musespace'
+ns='top.niunaijun.blackboxa.view.main.'
+assert "package: name='com.local.musespace' versionCode='422' versionName='1.2.2'" in info
+assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
+assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
+print("PASS package, version, release, launch activity, label and ABI")
+xml=run('aapt','dump','xmltree',apk,'AndroidManifest.xml')
+assert 'spacetrace' not in xml and '${' not in xml
+authorities=re.findall(r'android:authorities\(.*?\)="([^"]+)"',xml)
+assert len(set(authorities))==len(authorities)==53
+assert set(authorities)=={pkg+'.proxy_content_provider_'+str(i) for i in range(50)}|{pkg+'.blackbox.FileProvider',pkg+'.blackbox.SystemCallProvider',pkg+'.androidx-startup'}
+print('PASS 53 provider authorities with release prefix')
+for name in [ns+'DualEntryActivity','top.niunaijun.blackbox.ColdWindowService']:
+    block,=[b for b in re.split(r'^      E: ',xml,flags=re.M) if '"'+name+'"' in b]
+    assert re.search(r'android:enabled\(.*?\)=\(type 0x12\)0xffffffff',block)
+    assert re.search(r'android:exported\(.*?\)=\(type 0x12\)0x0\b',block)
+    assert 'intent-filter' not in block
+    if 'Activity' in name:
+        for k in ('excludeFromRecents','noHistory'):assert re.search(r'android:'+k+r'\(.*?\)=\(type 0x12\)0xffffffff',block)
+print('PASS private enabled pin activity and window endpoint')
+assert ns+'ShortcutActivity' in xml
+perms=lambda s:sorted(r for r in s.splitlines() if r.startswith('uses-permission'))
+assert len(perms(info))==25
+if len(sys.argv)>2:
+    prev=run('aapt','dump','badging',sys.argv[2]).replace(pkg+'.spacetrace',pkg)
+    assert perms(info)==perms(prev)
+    print('PASS permission parity against supplied comparison APK')
+run('zipalign','-c','-P','16','4',apk)
+signed=subprocess.run([sdk/'apksigner','verify','--print-certs',apk],capture_output=True,text=True)
+assert signed.returncode and 'Missing META-INF/MANIFEST.MF' in signed.stderr+signed.stdout
+assert b'APK Sig Block 42' not in apk.read_bytes()
+with zipfile.ZipFile(apk) as z:
+    assert z.testzip() is None and not any(re.match(r'META-INF/[^/]+\.(RSA|SF|DSA|EC)$',n,re.I) for n in z.namelist())
+    assert 'lib/arm64-v8a/libblackbox.so' in z.namelist()
+    dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
+print('PASS ZIP integrity, native library, alignment and no signature')
+dump=run('dexdump',apk)
+cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','422'),('VERSION_NAME','"1.2.2"')]:
+    assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
+print('PASS actual DEX BuildConfig')
+for name in ['MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
+    assert "Class descriptor  : 'L"+ns.replace('.','/')+name+";'" in dump,name
+for name in ['SpacePin','DualRelay','DualWatch','DualAudit','TabProbe','MarkKey','ColdWindowService','SpaceTrace','DualLife']:
+    assert "Class descriptor  : 'Ltop/niunaijun/blackbox/"+name+";'" in dump,name
+for word in ['接入旧版 Muse 图标','设置这个 Space 图标','com.local.musespace.ADD.v1.', 'com.local.musespace.RESTORE.', 'Space 桌面直达','标签核对与恢复授权','允许跨重启限定恢复','撤销持续授权','mt3-', 'skipPresence','shortcuts','getTaskForActivity','hatch-space-tab-','prepareDualTask','setDualLink','getDualLink','requestPinShortcut','updateShortcuts','moveToFront']:
+    assert word.encode() in dex,word
+for word in ['com.local.musespace.spacetrace','space-trace.txt','showTrace','Space 启动诊断']:
+    assert word.encode() not in dex,word
+print('PASS R8 class names, release routing, consent, revocation and no diagnostic target')
+
+help_block, = [b for b in re.split(r'^      E: ',xml,flags=re.M) if '"'+ns+'HelpActivity"' in b]
+assert re.search(r'android:exported\(.*?\)=\(type 0x12\)0x0\b',help_block)
+assert 'intent-filter' not in help_block
+resources=run('aapt','dump','--values','resources',apk)
+for item in ['string/help_version','string/help_title','string/help_repo_url','layout/activity_help',
+             'id/main_help','https://github.com/leojinliu/muse-space']:
+    assert item in resources,item
+print('PASS private Help page, menu ID, version resource and repository URL')

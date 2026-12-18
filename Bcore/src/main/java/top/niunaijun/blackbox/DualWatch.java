@@ -1,0 +1,551 @@
+package top.niunaijun.blackbox;
+
+import android.app.Activity;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.util.Log;
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import top.niunaijun.blackbox.app.BActivityThread;
+
+/** Diagnostic only. Main-thread callbacks; tab queries require a separate, single-use request. */
+public final class DualWatch {
+    public static final int CREATED = 1, RESUMED = 2, STOPPED = 3, LOST = 4;
+    private static final HashMap<Integer, DualWatch> active = new HashMap<>();
+    private static final IBinder process = new Binder();
+    public static final int CHECK = 5, CONFIRMED = 6;
+    public static final int READ_TABS = 7, TABS = 8, CANCEL_SERIES = 9, COMMIT_TAB = 10;
+    public static final int READ_MARKS = 11, MARKS = 12;
+    public static final int COLD_BEGIN = 13, COLD_READY = 14, COLD_COMMIT = 15, COLD_DONE = 16;
+    public static final int COLD_RELEASE = 17, COLD_FAIL = 18;
+    public static final int COLD_GAP = 19, COLD_CONTINUE = 20;
+    // Shared elapsed-time bounds for one restart request only. A blank
+    // frame, focus callback, ACK or repeated message never renews the clock.
+    public static final class Budget {
+        public static final long NORMAL = 11500, FIRST = 8500, VERIFY = 9500;
+        public static final long HARD = FIRST + VERIFY, POST = 5300;
+        public static long firstBy(long start,long limit) {
+            return Math.min(start+FIRST,limit-VERIFY);
+        }
+        public static long finishBy(long start,long limit,long candidate) {
+            return Math.min(limit,Math.max(start+NORMAL,candidate+VERIFY));
+        }
+    }
+    private TabProbe.ColdRun coldRun;
+    private WindowLink link;
+
+    // Called from the guest, not a self-bind by the manager. Only the original
+    // observer can supply the same manager endpoint in the guarded BEGIN.
+    private final class WindowLink implements android.content.ServiceConnection, IBinder.DeathRecipient {
+        final android.content.Context context = BlackBoxCore.getContext();
+        final IBinder observer = host.getBinder();
+        final Runnable expire = () -> fail("link_timeout");
+        IBinder remote;
+        boolean requested, watching, ended;
+
+        void open() {
+            try {
+                observer.linkToDeath(this,0);
+                watching = true;
+                requested = true;
+                if (!probe.postDelayed(expire,30000) || !context.bindService(
+                        new android.content.Intent(context,ColdWindowService.class),this,
+                        android.content.Context.BIND_AUTO_CREATE)) fail("link_refused");
+            } catch (Exception | LinkageError ignored) { fail("link_error"); }
+        }
+        @Override public void onServiceConnected(android.content.ComponentName name, IBinder endpoint) {
+            if (ended) return;
+            if (remote != null || endpoint == null || !endpoint.isBinderAlive() ||
+                    !observer.isBinderAlive()) { fail("link_invalid"); return; }
+            remote = endpoint;
+            Log.i("MuseDual","event=link_connected");
+        }
+        @Override public void onNullBinding(android.content.ComponentName n) { fail("link_null"); }
+        @Override public void onBindingDied(android.content.ComponentName n) { fail("link_died"); }
+        @Override public void onServiceDisconnected(android.content.ComponentName n) { fail("link_disconnected"); }
+        @Override public void binderDied() {
+            Log.i("MuseDual","event=observer_died");
+            probe.postDelayed(() -> fail("link_owner_lost"),0);
+        }
+        void fail(String reason) {
+            if (ended) return;
+            Log.i("MuseDual","event=" + reason);
+            if (coldRun != null) coldRun.fail(reason);
+            close();
+        }
+        void close() {
+            if (ended) return;
+            ended = true;
+            probe.removeCallbacks(expire);
+            if (link == this) link = null;
+            try { if (watching) observer.unlinkToDeath(this,0); } catch (Exception ignored) { }
+            try { if (requested) context.unbindService(this); }
+            catch (Exception ignored) { Log.i("MuseDual","event=link_unbind_error"); }
+            Log.i("MuseDual","event=link_closed");
+        }
+    }
+
+
+    // Only fixed phase names and a duration. No window, slot, task or node data.
+    static void coldTime(String phase, long ms) {
+        if (ms >= 0) android.util.Log.i("MuseDualTime","event=" + phase + " ms=" + ms);
+    }
+    // Durations since scheduling on this same UI thread. No clock origin,
+    // callback names, window data, labels or node contents.
+    static void queueTime(String phase, long wait, long over, long cpu, long asleep) {
+        android.util.Log.i("MuseDualQueue","event=" + phase + " wait_ms=" + wait +
+                " late_ms=" + Math.max(0,over) + " cpu_ms=" + Math.max(0,cpu) +
+                " sleep_ms=" + Math.max(0,asleep));
+    }
+    static void walkTime(String phase,long wall,long cpu) {
+        Log.i("MuseDualScan","event=" + phase + " wall_ms=" + Math.max(0,wall) +
+                " cpu_ms=" + Math.max(0,cpu));
+    }
+    private boolean armFirst;
+    private IBinder resume;
+    private TabProbe.Series series;
+
+    // One fixed, finite observation plan per desktop launch. Once committed,
+    // replace the unused tail with exactly two read-only observations.
+    public static int[] desktopTimes(int commit) {
+        int[] times = {0, 500, 1000, 2000, 3000, 4000, 5000, 5500, 6000, 7000, 8000};
+        if (commit < 0) return times;
+        int when = times[commit];
+        int[] plan = java.util.Arrays.copyOf(times, commit + 3);
+        plan[commit + 1] = when + 2000;
+        plan[commit + 2] = when + 4000;
+        return plan;
+    }
+
+    private IBinder pendingDesktop;
+    private long pendingUntil;
+    private InputGuard guard;
+
+    // Attach only on the specifically challenged resume. Never read coordinates,
+    // key values or text. Forward every original event exactly once.
+    private final class InputGuard extends androidx.appcompat.view.WindowCallbackWrapper {
+        final android.view.Window original;
+        final android.view.Window.Callback delegate;
+        final IBinder ticket;
+        final Runnable expire = () -> {
+            if (guard != this || series != null) return;
+            if (coldRun != null) coldRun.fail("guard_timeout");
+            else if (link != null) Log.i("MuseDual","event=guard_timeout");
+            releaseGuard();
+        };
+        InputGuard(android.view.Window w, IBinder key) {
+            super(w.getCallback());
+            original = w;
+            delegate = w.getCallback();
+            ticket = key;
+        }
+        boolean current(Activity a) {
+            return guard == this && a.getWindow() == original && original.getCallback() == this;
+        }
+        void interrupt() {
+            if (guard != this) return;
+            if (coldRun != null) coldRun.fail("input");
+            else if (link != null) Log.i("MuseDual","event=guard_input");
+            if (series != null) series.interrupted();
+            releaseGuard();
+        }
+        @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+            interrupt();
+            return super.dispatchTouchEvent(e);
+        }
+        @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+            interrupt();
+            return super.dispatchKeyEvent(e);
+        }
+        @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+            interrupt();
+            return super.dispatchGenericMotionEvent(e);
+        }
+        @Override public boolean dispatchTrackballEvent(android.view.MotionEvent e) {
+            interrupt();
+            return super.dispatchTrackballEvent(e);
+        }
+        @Override public void onWindowFocusChanged(boolean focus) {
+            if (focus && guard == this && claimedAt != 0L) age("window_focus");
+            if (!focus && guard == this) {
+                if (coldRun != null) coldRun.fail("focus_lost");
+                else if (link != null) Log.i("MuseDual","event=guard_focus");
+                endSeries();
+            }
+            super.onWindowFocusChanged(focus);
+        }
+    }
+
+    private void releaseGuard() {
+        if (!armFirst && link != null) link.close();
+        InputGuard old = guard;
+        guard = null;
+        if (old == null) return;
+        probe.removeCallbacks(old.expire);
+        if (old.original.getCallback() == old) old.original.setCallback(old.delegate);
+    }
+
+    private void startGuard(Activity a, IBinder key) {
+        try {
+            guard = new InputGuard(a.getWindow(), key);
+            a.getWindow().setCallback(guard);
+            probe.postDelayed(guard.expire, 3000);
+        } catch (Exception | LinkageError ignored) { releaseGuard(); }
+    }
+
+    private void endSeries() {
+        if (coldRun != null) coldRun.fail("lifecycle");
+        if (series != null) series.stop(true);
+        releaseGuard();
+    }
+    private boolean stopped, resumed, consumed;
+    private long epoch;
+
+    public static void paused(Activity a) {
+        if (active.isEmpty()) return;
+        for (DualWatch watch : active.values()) {
+            if (watch.owner != null && watch.owner.get() == a) {
+                watch.endSeries();
+                watch.resumed = false;
+                watch.epoch++;
+            }
+        }
+    }
+    // Keep the handler alive while the original Activity is tracked.
+    // Messenger delivers through this same Handler. Only the initial guarded
+    // read request may pass a traversal barrier. No front-of-queue insertion,
+    // no asynchronous CHECK, commit, continuation, release or timeout.
+    private final Handler probe = new Handler(Looper.getMainLooper(), this::check) {
+        @Override public boolean sendMessageAtTime(Message m, long when) {
+            if (m.what == COLD_BEGIN && android.os.Build.VERSION.SDK_INT >= 34)
+                m.setAsynchronous(true);
+            return super.sendMessageAtTime(m,when);
+        }
+    };
+    private long claimedAt, resumeCpu;
+    private boolean measureResume;
+    private void resumePoint(String event) {
+        if (measureResume) Log.i("MuseDualPage","event=" + event + " ms=" +
+                (System.nanoTime()-claimedAt)/1000000L + " resume_cpu_ms=" +
+                Math.max(0L,android.os.SystemClock.currentThreadTimeMillis()-resumeCpu));
+    }
+    // Called only on the main thread, after the container resume callbacks.
+    public static void afterResume(Activity a) {
+        for (DualWatch w : active.values()) {
+            if (w.measureResume && w.owner != null && w.owner.get() == a) {
+                w.resumePoint("resume_exit");
+                // Passive main-queue witness only. No activity reference,
+                // no read or action, no change to the challenge schedule.
+                final long generation = w.epoch;
+                w.probe.postDelayed(() -> {
+                    if (w.epoch == generation && w.resumed && w.guard != null)
+                        w.age("resume_turn");
+                },0);
+                return;
+            }
+        }
+    }
+    private void age(String event) {
+        if (claimedAt != 0L) Log.i("MuseDualPage","event=" + event + " ms=" +
+                (System.nanoTime() - claimedAt)/1000000L);
+    }
+    private final IBinder instance = new Messenger(probe).getBinder();
+    private Messenger host;
+    private final String document;
+    private WeakReference<Activity> owner;
+
+    private DualWatch(IBinder observer, String document) {
+        host = new Messenger(observer);
+        this.document = document;
+    }
+
+    public static void attach(int taskId, IBinder record, String document) {
+        attach(taskId,record,document,false);
+    }
+
+    public static void attach(int taskId, IBinder record, String document, boolean watchFirstResume) {
+        try {
+            if (taskId < 0 || !SpaceTrace.shortcuts()
+                    || !"com.facebook.aura".equals(BActivityThread.getAppPackageName())) return;
+            IBinder observer = BlackBoxCore.getBActivityManager().getService().claimDualTask(taskId, record);
+            if (observer == null) {
+                Log.i("MuseDual", "event=claim_failed");
+                return;
+            }
+            DualWatch fresh = new DualWatch(observer, document);
+            fresh.armFirst = watchFirstResume && android.os.Build.VERSION.SDK_INT >= 34;
+            DualWatch old = active.put(taskId, fresh);
+            if (old != null) { old.armFirst = false; old.endSeries(); old.report(taskId, LOST); }
+            if (fresh.armFirst) {
+                fresh.claimedAt = System.nanoTime();
+                fresh.link = fresh.new WindowLink();
+                fresh.link.open();
+            }
+        } catch (Exception ignored) { Log.i("MuseDual", "event=attach_failed"); }
+    }
+
+    public static void event(Activity a, int phase) {
+        if (active.isEmpty()) return;
+        try {
+            int id = a.getTaskId();
+            DualWatch w = active.get(id);
+            if (w == null) return;
+            if (phase == CREATED && w.owner == null && a.isTaskRoot()
+                    && a.getClass().getName().endsWith(".AuraMainActivity")) {
+                w.owner = new WeakReference<>(a);
+                w.age("created");
+            } else if (w.owner == null || w.owner.get() != a || phase == CREATED) {
+                phase = LOST;
+            }
+            if (a.isFinishing() || a.isDestroyed() || a.isChangingConfigurations()) phase = LOST;
+            w.endSeries();
+            IBinder next = w.pendingDesktop;
+            w.pendingDesktop = null;
+            if (phase == RESUMED && next != null && android.os.SystemClock.elapsedRealtime() < w.pendingUntil)
+                w.startGuard(a, next);
+            w.resume = phase == RESUMED ? new Binder() : null;
+            if (w.armFirst && phase != CREATED) {
+                w.armFirst = false;
+                if (phase == RESUMED && next == null) {
+                    w.age("resume");
+                    w.resumeCpu = android.os.SystemClock.currentThreadTimeMillis();
+                    w.measureResume = true;
+                    w.startGuard(a,w.resume);
+                }
+                else if (w.link != null) w.link.close();
+            }
+            w.stopped = phase == STOPPED;
+            w.resumed = phase == RESUMED;
+            w.consumed = false;
+            w.epoch++;
+            // Losing the observer is not losing this Activity. Keep only a weak reference.
+            if (phase == LOST) active.remove(id);
+            if (w.host.getBinder().isBinderAlive()) w.report(id, phase);
+            if (phase == RESUMED && w.measureResume) w.resumePoint("reported");
+            if (phase != RESUMED) w.measureResume = false;
+        } catch (Exception ignored) { Log.i("MuseDual", "event=watch_failed"); }
+    }
+
+    private boolean peerStopped(IBinder peer, Activity current, android.os.Bundle input) {
+        for (DualWatch w : active.values()) {
+            if (w == this || w.instance != peer || !w.stopped || w.owner == null) continue;
+            Activity a = w.owner.get();
+            return a != null && a != current && active.get(a.getTaskId()) == w && a.isTaskRoot()
+                    && !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations()
+                    && w.host.getBinder().isBinderAlive()
+                    && TabProbe.originalPeer(input, a.getWindow().getDecorView().getWindowToken());
+        }
+        return false;
+    }
+
+    // Answer a one-shot challenge on the guest main thread, without inspecting the screen.
+    private boolean check(Message request) {
+        if (request.what == COLD_CONTINUE) {
+            try { if (coldRun != null) coldRun.continueRead(request); }
+            catch (Exception | LinkageError e) { endSeries(); }
+            return true;
+        }
+        if (request.what == COLD_RELEASE) {
+            if (coldRun != null) coldRun.release(request);
+            return true;
+        }
+        if (request.what == COLD_COMMIT) {
+            try { if (coldRun != null) coldRun.commit(request); }
+            catch (Exception | LinkageError e) { endSeries(); }
+            return true;
+        }
+        if (request.what == COLD_BEGIN && request.replyTo != null && android.os.Build.VERSION.SDK_INT >= 34) {
+            try {
+                Activity a = owner == null ? null : owner.get();
+                int id = request.arg1, user = request.arg2;
+                android.os.Bundle data = request.getData();
+                IBinder grant = data.getBinder("grant");
+                InputGuard g = guard;
+                long generation = epoch;
+                if (a == null || consumed || series != null || coldRun != null || !resumed ||
+                        g == null || !g.current(a) || g.ticket != resume || grant == null ||
+                        resume == null || resume != data.getBinder("resume") ||
+                        data.getInt("slot",-1) < 0 || data.getInt("slot",-1) > 1 ||
+                        process != data.getBinder("process") || instance != data.getBinder("instance") ||
+                        host.getBinder() != data.getBinder("observer") || document == null ||
+                        !document.equals(data.getString("key"))) {
+                    Log.i("MuseDual","event=begin_rejected");
+                    return true;
+                }
+                consumed = true;
+                probe.removeCallbacks(g.expire);
+                long limit = data.getLong("end",0);
+                long left = limit - android.os.SystemClock.elapsedRealtime();
+                // Independent of a blocked Looper. Never arm a stale request.
+                if (left <= 0 || left > Budget.HARD ||
+                        !probe.postDelayed(g.expire,left+1000)) {
+                    endSeries();
+                    return true;
+                }
+                measureResume = false;
+                age("begin_received");
+                Log.i("MuseDualPage","event=begin_queue ms=" +
+                        Math.max(0L,android.os.SystemClock.uptimeMillis()-request.getWhen()) +
+                        " resume_cpu_ms=" + Math.max(0L,android.os.SystemClock.currentThreadTimeMillis()-resumeCpu));
+                Message reply = message(id,COLD_READY);
+                reply.getData().putBinder("grant",grant);
+                reply.getData().putBinder("resume",resume);
+                WindowLink bound = link;
+                IBinder endpoint = data.getBinder("endpoint");
+                coldRun = new TabProbe.ColdRun(a,Message.obtain(request),reply,
+                    () -> bound != null && bound == link && !bound.ended && bound.remote == null,
+                    () -> bound != null && bound == link && !bound.ended && endpoint != null &&
+                    endpoint == bound.remote && endpoint.isBinderAlive() &&
+                    active.get(id) == this && epoch == generation && resumed && g.current(a) &&
+                    a.getTaskId() == id && owner.get() == a && host.getBinder().isBinderAlive() &&
+                    user == BActivityThread.getUserId() && SpaceTrace.shortcuts() && grant.isBinderAlive() &&
+                    "com.facebook.aura".equals(BActivityThread.getAppPackageName()),
+                    () -> { coldRun = null; if (guard == g) releaseGuard(); });
+                coldRun.begin();
+            } catch (Exception | LinkageError ignored) {
+                Log.i("MuseDual","event=begin_error");
+                endSeries();
+            }
+            return true;
+        }
+        if (request.what == COMMIT_TAB) {
+            if (series != null) series.commit(request);
+            return true;
+        }
+        if (request.what == CANCEL_SERIES) {
+            IBinder token = request.getData().getBinder("seriesToken");
+            if (token == pendingDesktop) pendingDesktop = null;
+            if (series != null) series.cancel(token);
+            if (guard != null && guard.ticket == token) releaseGuard();
+            return true;
+        }
+        if (request.what == READ_MARKS && request.replyTo != null && android.os.Build.VERSION.SDK_INT >= 34) {
+            try {
+                Activity a = owner == null ? null : owner.get();
+                android.os.Bundle in = request.getData();
+                int id = request.arg1, user = request.arg2;
+                IBinder ticket = in.getBinder("markTicket");
+                long generation = epoch;
+                if (a == null || ticket == null || consumed || series != null || guard != null ||
+                        !resumed || resume == null || resume != in.getBinder("resume") ||
+                        document == null || !document.equals(in.getString("key")) ||
+                        process != in.getBinder("process") || instance != in.getBinder("instance") ||
+                        host.getBinder() != in.getBinder("observer") || in.containsKey("tapSlot") ||
+                        in.containsKey("seriesToken") || !SpaceTrace.shortcuts() ||
+                        user != BActivityThread.getUserId() || active.get(id) != this || a.getTaskId() != id ||
+                        !"com.facebook.aura".equals(BActivityThread.getAppPackageName())) return true;
+                consumed = true;
+                startGuard(a,ticket);
+                InputGuard g = guard;
+                if (g == null || !g.current(a)) { releaseGuard(); return true; }
+                probe.removeCallbacks(g.expire);
+                probe.postDelayed(g.expire,6500);
+                Message reply = message(id,MARKS);
+                reply.getData().putBinder("markTicket",ticket);
+                reply.getData().putBinder("resume",resume);
+                TabProbe.compareMarks(a,Message.obtain(request),reply,() ->
+                    active.get(id) == this && epoch == generation && resumed && g.current(a) &&
+                    a.getTaskId() == id && owner.get() == a && host.getBinder().isBinderAlive() &&
+                    user == BActivityThread.getUserId() && SpaceTrace.shortcuts(),
+                    () -> { if (guard == g) releaseGuard(); });
+            } catch (Exception | LinkageError ignored) { releaseGuard(); }
+            return true;
+        }
+        if (request.what == READ_TABS && request.replyTo != null && android.os.Build.VERSION.SDK_INT >= 34) {
+            try {
+                int id = request.arg1;
+                long generation = epoch;
+                Activity a = owner == null ? null : owner.get();
+                if (a == null || consumed || request.getData().getBinder("process") != process
+                        || request.getData().getBinder("instance") != instance || document == null
+                        || !document.equals(request.getData().getString("key"))
+                        || request.getData().getBinder("observer") != host.getBinder()) return true;
+                boolean timed = request.getData().containsKey("seriesToken");
+                if (timed && (resume == null || resume != request.getData().getBinder("resume"))) return true;
+                android.os.Bundle input = request.getData();
+                boolean tap = input.containsKey("tapSlot");
+                if (tap && !timed) return true;
+                IBinder peer = request.getData().getBinder(
+                        request.getData().getInt("tapSlot", -1) == 0 ? "second" : "first");
+                boolean desktop = input.getInt("returnTest", -1) == 2;
+                InputGuard g = guard;
+                boolean peerValid = !desktop || peerStopped(peer,a,input);
+                if (desktop && (!peerValid || !tap || g == null || g.ticket != input.getBinder("seriesToken")
+                        || !g.current(a))) {
+                    Message failure = message(id, TABS);
+                    failure.getData().putBinder("seriesToken",input.getBinder("seriesToken"));
+                    failure.getData().putInt("returnTest",2);
+                    failure.getData().putInt("frameIndex",-1);
+                    failure.getData().putInt("reason",peerValid ? 2 : 4);
+                    request.replyTo.send(failure);
+                    return true;
+                }
+                if (!desktop && g != null) return true;
+                consumed = true;
+                int user = request.arg2;
+                java.util.function.BooleanSupplier live = () -> SpaceTrace.shortcuts()
+                        && (!desktop || g.current(a)) && active.get(id) == this && resumed && epoch == generation && owner.get() == a
+                        && a.getTaskId() == id && user == BActivityThread.getUserId()
+                        && "com.facebook.aura".equals(BActivityThread.getAppPackageName())
+                        && host.getBinder().isBinderAlive() && (!tap || peerStopped(peer, a, input));
+                if (timed) {
+                    series = new TabProbe.Series(a, Message.obtain(request), message(id, TABS),
+                            live, () -> { series = null; releaseGuard(); });
+                    series.start();
+                } else TabProbe.once(a, Message.obtain(request), message(id, TABS), live);
+            } catch (Exception | LinkageError ignored) { /* no partial result */ }
+            return true;
+        }
+        if (request.what != CHECK || request.replyTo == null) return true;
+        try {
+            int id = request.arg1;
+            Activity a = owner == null ? null : owner.get();
+            boolean ok = SpaceTrace.shortcuts() && stopped && active.get(id) == this
+                    && request.arg2 == BActivityThread.getUserId()
+                    && "com.facebook.aura".equals(BActivityThread.getAppPackageName())
+                    && a != null && !a.isDestroyed() && !a.isFinishing() && !a.isChangingConfigurations()
+                    && a.getTaskId() == id && a.isTaskRoot();
+            IBinder replacement = request.getData().getBinder("observer");
+            if (replacement != null) {
+                ok = ok && replacement.isBinderAlive() && process == request.getData().getBinder("process")
+                        && instance == request.getData().getBinder("instance")
+                        && document != null && document.equals(request.getData().getString("key"));
+                if (ok) host = new Messenger(replacement);
+            }
+            pendingDesktop = null;
+            IBinder key = request.getData().getBinder("desktopTicket");
+            if (ok && key != null && replacement == null && android.os.Build.VERSION.SDK_INT >= 34
+                    && process == request.getData().getBinder("process")
+                    && instance == request.getData().getBinder("instance")) {
+                pendingDesktop = key;
+                pendingUntil = android.os.SystemClock.elapsedRealtime() + 3500;
+            }
+            Message reply = message(id, ok ? CONFIRMED : LOST);
+            if (ok && request.getData().getInt("lifeCheck",0) == 1 && android.os.Build.VERSION.SDK_INT >= 34) {
+                String life = DualLife.hold();
+                if (life != null) reply.getData().putString("guestLife", life);
+            }
+            request.replyTo.send(reply);
+        } catch (Exception ignored) { Log.i("MuseDual", "event=check_failed"); }
+        return true;
+    }
+
+    private Message message(int id, int phase) {
+        Message m = Message.obtain(null, phase, id, BActivityThread.getUserId());
+        if (phase == RESUMED) m.getData().putBinder("resume", resume);
+        m.getData().putBinder("instance", instance);
+        m.getData().putBinder("process", process);
+        return m;
+    }
+
+    private boolean report(int id, int phase) {
+        try {
+            host.send(message(id, phase));
+            return true;
+        } catch (Exception ignored) { return false; }
+    }
+}

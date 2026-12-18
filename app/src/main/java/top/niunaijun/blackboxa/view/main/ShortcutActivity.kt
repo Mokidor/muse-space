@@ -1,5 +1,6 @@
 package top.niunaijun.blackboxa.view.main
 
+import top.niunaijun.blackbox.SpaceTrace
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -26,6 +27,7 @@ class ShortcutActivity : AppCompatActivity() {
     }
 
     private fun dispatch(request: Intent) {
+        if (android.os.Build.VERSION.SDK_INT >= 34 && SpaceTrace.shortcuts()) TabLab.cancelTap()
         val pkg = request.getStringExtra("pkg")
         val userID = request.getIntExtra("userId", -1)
         val targetUri = request.getStringExtra("target_intent_uri")
@@ -36,10 +38,12 @@ class ShortcutActivity : AppCompatActivity() {
                     if (targetUri == null) {
                         // App shortcuts created by Muse Space intentionally have no deep link.
                         Log.d(TAG, "App shortcut user=$userID")
+                        SpaceTrace.event(pkg, userID, "click.launcher", null)
                         BlackBoxCore.get().launchApk(pkg, userID)
                     } else {
                         try {
                             val target = Intent.parseUri(targetUri, Intent.URI_INTENT_SCHEME)
+                            SpaceTrace.event(pkg, userID, "click.parsed", target)
                             if (target.component == null && target.`package`.isNullOrBlank()) {
                                 target.`package` = pkg
                             }
@@ -47,6 +51,7 @@ class ShortcutActivity : AppCompatActivity() {
                             // delivery even when only the Space parameter has changed.
                             target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                             Log.d(TAG, "Target user=$userID data=${target.data != null} extras=${target.extras != null}")
+                            SpaceTrace.event(pkg, userID, "click.dispatch", target)
                             BlackBoxCore.get().startActivity(target, userID)
                         } catch (e: Exception) {
                             Log.w(TAG, "Invalid shortcut target for user=$userID: ${e.javaClass.simpleName}")

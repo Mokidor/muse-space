@@ -23,6 +23,8 @@ public class ProcessRecord extends Binder {
     public int bpid;
     public int callingBUid;
     public int userId;
+    // Diagnostic local metadata only. Never part of AppConfig or the guest identity.
+    volatile String museOwner;
 
     public ConditionVariable initLock = new ConditionVariable();
 

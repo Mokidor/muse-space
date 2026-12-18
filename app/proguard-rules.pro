@@ -42,3 +42,8 @@
     @top.niunaijun.blackreflection.annotation.BConstructor.* <methods>;
     @top.niunaijun.blackreflection.annotation.BConstructorNotProcess.* <methods>;
 }
+-keep class black.** { *; }
+-keep interface black.** { *; }
+-keepattributes RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
+-keep class top.niunaijun.blackboxa.view.main.** { *; }
+-keep class top.niunaijun.blackboxa.BuildConfig { *; }

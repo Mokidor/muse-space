@@ -28,6 +28,13 @@ public class ProxyService extends Service {
             if (!BActivityThread.currentActivityThread().isInit()) {
                 return null;
             }
+            if (top.niunaijun.blackbox.SpaceTrace.enabled()) {
+                top.niunaijun.blackbox.entity.AppConfig config = BActivityThread.getAppConfig();
+                if (config == null || !"com.facebook.aura".equals(config.packageName)
+                        || !config.packageName.equals(config.processName)
+                        || config.userId != intent.getIntExtra("keep_user", -1)
+                        || config.bpid != intent.getIntExtra("keep_slot", -1)) return null;
+            }
             return mKeepAliveBinder;
         }
         return AppServiceDispatcher.get().onBind(intent);

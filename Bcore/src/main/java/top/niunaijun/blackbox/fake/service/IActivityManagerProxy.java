@@ -36,6 +36,8 @@ import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.entity.am.RunningAppProcessInfo;
 import top.niunaijun.blackbox.entity.am.RunningServiceInfo;
 import top.niunaijun.blackbox.fake.delegate.ContentProviderDelegate;
+import top.niunaijun.blackbox.fake.delegate.SpaceLookupWindow;
+import top.niunaijun.blackbox.fake.delegate.SpaceSenderScope;
 import top.niunaijun.blackbox.fake.delegate.InnerReceiverDelegate;
 import top.niunaijun.blackbox.fake.delegate.ServiceConnectionDelegate;
 import top.niunaijun.blackbox.fake.frameworks.BActivityManager;
@@ -105,8 +107,11 @@ public class IActivityManagerProxy extends ClassInvocationStub {
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         String methodName = method.getName();
+        SpaceLookupWindow match = "getInfoForIntentSender".equals(methodName)
+                ? SpaceSenderScope.observe(args) : null;
+        final Object result;
         try {
-            return super.invoke(proxy, method, args);
+            result = super.invoke(proxy, method, args);
         } catch (SecurityException e) {
             Slog.w(TAG, "ActivityManager invoke: SecurityException in " + methodName + ", returning safe default", e);
             
@@ -126,6 +131,9 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             Slog.e(TAG, "ActivityManager invoke: Unexpected error in " + method.getName(), e);
             return super.invoke(proxy, method, args);
         }
+        // Outside the proxy retry block: tracing must never repeat a system call.
+        if (match != null) match.creatorResult(result);
+        return result;
     }
 
     @ProxyMethod("getContentProvider")

@@ -116,7 +116,8 @@ public class BlackBoxCore extends ClientConfiguration {
     private final int mHostUid = Process.myUid();
     private final int mHostUserId = BRUserHandle.get().myUserId();
 
-    private boolean mServicesInitialized = false;
+    private volatile boolean mServicesInitialized = false;
+    private final Object bootstrapLock = new Object();
     private long mLastServiceInitAttempt = 0;
     private static final long SERVICE_INIT_TIMEOUT_MS = 10000; 
     
@@ -217,6 +218,27 @@ public class BlackBoxCore extends ClientConfiguration {
     }
 
     public boolean areServicesAvailable() {
+        // Only the shortcut host process owns the existing initial probe.
+        // All real consumers wait for the same bootstrap, including callers
+        // other than a shortcut. Never publish a partially filled service map.
+        if (mServicesInitialized) return true;
+        if (isMainProcess() && SpaceTrace.shortcuts()) {
+            synchronized (bootstrapLock) {
+                if (mServicesInitialized) return true;
+                if (initialProbe != null) {
+                    bootTime("core_wait");
+                    ensureBlackProcessInitialized();
+                    bootTime("core_provider");
+                }
+                boolean ready = initializeServiceBatch();
+                if (ready) bootTime("core_services");
+                return ready;
+            }
+        }
+        return initializeServiceBatch();
+    }
+
+    private boolean initializeServiceBatch() {
         if (mServicesInitialized) {
             return true;
         }
@@ -273,7 +295,10 @@ public class BlackBoxCore extends ClientConfiguration {
             
             for (String serviceName : serviceNames) {
                 try {
-                    getServiceInternal(serviceName);
+                    // The batch already reached the provider. Ask for the real
+                    // service directly instead of a second "test" before every
+                    // request. Missing/dead replies still take the old path.
+                    getServiceInternal(serviceName, isMainProcess() && SpaceTrace.shortcuts());
                 } catch (Exception e) {
                     Slog.w(TAG, "Failed to initialize service: " + serviceName + ", trying fallback", e);
                     
@@ -339,6 +364,10 @@ public class BlackBoxCore extends ClientConfiguration {
     }
     
     private IBinder getServiceInternal(String name) {
+        return getServiceInternal(name, false);
+    }
+
+    private IBinder getServiceInternal(String name, boolean batch) {
         IBinder binder = mServices.get(name);
         if (binder != null && binder.isBinderAlive()) {
             return binder;
@@ -346,7 +375,7 @@ public class BlackBoxCore extends ClientConfiguration {
         
         
         
-        if (isMainProcess() && !isBlackProcessRunning()) {
+        if (!batch && isMainProcess() && !isBlackProcessRunning()) {
             Slog.w(TAG, "Main process trying to access service " + name + " but black process not running, starting it...");
             startBlackProcess();
             
@@ -371,6 +400,7 @@ public class BlackBoxCore extends ClientConfiguration {
                 vm = ProviderCall.callSafely(ProxyManifest.getBindProvider(), "VM", null, bundle);
             } catch (Exception e) {
                 
+                if (batch) return getServiceInternal(name, false);
                 if (System.currentTimeMillis() - startTime > timeout) {
                     Slog.w(TAG, "Provider call timeout for service: " + name + ", using fallback");
                     return createFallbackService(name);
@@ -379,12 +409,14 @@ public class BlackBoxCore extends ClientConfiguration {
             }
             
             if (vm == null) {
+                if (batch) return getServiceInternal(name, false);
                 Slog.w(TAG, "Provider call returned null for service: " + name);
                 
                 return createFallbackService(name);
             }
             
             binder = BundleCompat.getBinder(vm, "_B_|_server_");
+            if (batch && (binder == null || !binder.isBinderAlive())) return getServiceInternal(name, false);
             Slog.d(TAG, "getService: " + name + ", " + binder);
             if (binder != null) {
                 mServices.put(name, binder);
@@ -803,7 +835,29 @@ public class BlackBoxCore extends ClientConfiguration {
     }
     
     
+    // Only overlap the existing diagnostic manager's read-only provider
+    // probe with application initialization. Never start a guest or an Activity.
+    private volatile java.util.concurrent.FutureTask<Boolean> initialProbe;
+
+    private void bootTime(String phase) {
+        if (isMainProcess() && SpaceTrace.shortcuts() && Build.VERSION.SDK_INT >= 34) {
+            long age = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime();
+            android.util.Log.i("MuseDualBoot", "event=" + phase + " ms=" + age);
+        }
+    }
+
     public void ensureBlackProcessInitialized() {
+        java.util.concurrent.FutureTask<Boolean> probe = initialProbe;
+        initialProbe = null;
+        if (probe != null) {
+            try {
+                if (probe.get(1200, java.util.concurrent.TimeUnit.MILLISECONDS)) return;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception ignored) {
+                probe.cancel(false);
+            }
+        }
         if (isMainProcess() && !isBlackProcessRunning()) {
             Slog.w(TAG, "Ensuring black process is initialized...");
             startBlackProcess();
@@ -850,6 +904,7 @@ public class BlackBoxCore extends ClientConfiguration {
         }
 
         sContext = context;
+        SpaceTrace.init(context);
         mClientConfiguration = clientConfiguration;
         
         
@@ -860,7 +915,13 @@ public class BlackBoxCore extends ClientConfiguration {
         String processName = getProcessName(getContext());
         if (processName.equals(BlackBoxCore.getHostPkg())) {
             mProcessType = ProcessType.Main;
-            startLogcat();
+            if (SpaceTrace.shortcuts() && Build.VERSION.SDK_INT >= 34) {
+                bootTime("attach_probe");
+                try {
+                    initialProbe = new java.util.concurrent.FutureTask<>(this::isBlackProcessRunning);
+                    new Thread(initialProbe, "MuseCoreProbe").start();
+                } catch (RuntimeException ignored) { initialProbe = null; }
+            }
         } else if (processName.endsWith(getContext().getString(R.string.black_box_service_name))) {
             mProcessType = ProcessType.Server;
         } else {
@@ -972,14 +1033,24 @@ public class BlackBoxCore extends ClientConfiguration {
         
         try {
             
-            ensureBlackProcessInitialized();
+            // Keep native initialization and ActivityThread hooks synchronous.
+            // The provider probe from attach keeps running. A real service
+            // request, not Application.onCreate, joins it on the manager path.
+            boolean defer = isMainProcess() && SpaceTrace.shortcuts() && initialProbe != null;
+            if (defer) bootTime("core_deferred");
+            else {
+                bootTime("core_wait");
+                ensureBlackProcessInitialized();
+                bootTime("core_provider");
+            }
             
             
             if (System.currentTimeMillis() - startTime > maxInitTime) {
                 Slog.w(TAG, "Initialization timeout exceeded, proceeding with fallback services");
             }
             
-            ensureProperInitialization();
+            ensureProperInitialization(defer);
+            if (!defer) bootTime("core_services");
             
             
             if (isBlackProcess()) {
@@ -988,7 +1059,7 @@ public class BlackBoxCore extends ClientConfiguration {
             if (!isServerProcess()) {
                 
                 try {
-                    ServiceManager.initBlackManager();
+                    if (!defer) ServiceManager.initBlackManager();
                 } catch (Exception e) {
                     Slog.w(TAG, "Failed to initialize ServiceManager, continuing with fallback: " + e.getMessage());
                 }
@@ -998,6 +1069,7 @@ public class BlackBoxCore extends ClientConfiguration {
             }
             
             long totalTime = System.currentTimeMillis() - startTime;
+            bootTime("core_done");
             Slog.d(TAG, "BlackBox initialization completed in " + totalTime + "ms");
             
         } catch (Exception e) {
@@ -1719,7 +1791,7 @@ public class BlackBoxCore extends ClientConfiguration {
     }
     
     
-    private static void ensureProperInitialization() {
+    private static void ensureProperInitialization(boolean defer) {
         try {
             
             Slog.d(TAG, "Ensuring proper initialization order...");
@@ -1734,8 +1806,10 @@ public class BlackBoxCore extends ClientConfiguration {
             
             
             try {
-                ServiceManager.initBlackManager();
-                Slog.d(TAG, "ServiceManager initialized successfully");
+                if (!defer) {
+                    ServiceManager.initBlackManager();
+                    Slog.d(TAG, "ServiceManager initialized successfully");
+                }
             } catch (Exception e) {
                 Slog.w(TAG, "ServiceManager initialization failed: " + e.getMessage());
             }
@@ -1789,6 +1863,7 @@ public class BlackBoxCore extends ClientConfiguration {
 
     
     public void addServiceAvailableCallback(Runnable callback) {
+        if (initialProbe != null && !mServicesInitialized) areServicesAvailable();
         synchronized (mServiceCallbackLock) {
             if (mServicesInitialized) {
                 
@@ -1825,6 +1900,7 @@ public class BlackBoxCore extends ClientConfiguration {
 
     
     public boolean waitForServicesAvailable(long timeoutMs) {
+        if (initialProbe != null && !mServicesInitialized) areServicesAvailable();
         if (mServicesInitialized) {
             return true;
         }

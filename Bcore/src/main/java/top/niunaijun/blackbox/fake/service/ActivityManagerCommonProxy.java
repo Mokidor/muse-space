@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.fake.service;
 
+import top.niunaijun.blackbox.SpaceTrace;
+import top.niunaijun.blackbox.fake.delegate.SpaceIntentProbe;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -34,7 +36,7 @@ public class ActivityManagerCommonProxy {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             MethodParameterUtils.replaceFirstAppPkg(args);
             Intent intent = getIntent(args);
-            Slog.d(TAG, "Hook in : " + intent);
+            SpaceTrace.event(BActivityThread.getAppPackageName(), BActivityThread.getUserId(), "start.request", intent);
             assert intent != null;
             
             
@@ -99,6 +101,8 @@ public class ActivityManagerCommonProxy {
 
             intent.setExtrasClassLoader(who.getClass().getClassLoader());
             intent.setComponent(new ComponentName(resolveInfo.activityInfo.packageName, resolveInfo.activityInfo.name));
+            SpaceTrace.event(BActivityThread.getAppPackageName(), BActivityThread.getUserId(), "start.resolved", intent);
+            SpaceIntentProbe.sending(intent);
             BlackBoxCore.getBActivityManager().startActivityAms(BActivityThread.getUserId(),
                     StartActivityCompat.getIntent(args),
                     StartActivityCompat.getResolvedType(args),

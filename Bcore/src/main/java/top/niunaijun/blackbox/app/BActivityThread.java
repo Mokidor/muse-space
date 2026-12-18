@@ -1,5 +1,6 @@
 package top.niunaijun.blackbox.app;
 
+import top.niunaijun.blackbox.SpaceTrace;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
@@ -356,6 +357,19 @@ public class BActivityThread extends IBActivityThread.Stub {
     }
 
     public synchronized void handleBindApplication(String packageName, String processName) {
+        bindOnThread(packageName, processName, 0L);
+    }
+
+    public synchronized void bindDualApplication(String packageName,String processName) {
+        bindOnThread(packageName,processName,System.nanoTime());
+    }
+
+    private static void bindStage(long start,String event) {
+        if (start != 0L) android.util.Log.i("MuseDualBind","event=" + event +
+                " ms=" + (System.nanoTime()-start)/1000000L);
+    }
+
+    private void bindOnThread(String packageName,String processName,long bindStart) {
         if (isInit())
             return;
         try {
@@ -369,6 +383,7 @@ public class BActivityThread extends IBActivityThread.Stub {
             packageInfo.providers = new ProviderInfo[]{};
         }
         mProviders.addAll(Arrays.asList(packageInfo.providers));
+        bindStage(bindStart,"package");
 
         Object boundApplication = BRActivityThread.get(BlackBoxCore.mainThread()).mBoundApplication();
 
@@ -402,6 +417,7 @@ public class BActivityThread extends IBActivityThread.Stub {
         NativeCore.init(Build.VERSION.SDK_INT);
         assert packageContext != null;
         IOCore.get().enableRedirect(packageContext);
+        bindStage(bindStart,"context");
 
         AppBindData bindData = new AppBindData();
         bindData.appInfo = applicationInfo;
@@ -472,11 +488,16 @@ public class BActivityThread extends IBActivityThread.Stub {
             BRActivityThread.get(BlackBoxCore.mainThread())._set_mInitialApplication(mInitialApplication);
             ContextCompat.fix((Context) BRActivityThread.get(BlackBoxCore.mainThread()).getSystemContext());
             ContextCompat.fix(mInitialApplication);
+            bindStage(bindStart,"application");
             installProviders(mInitialApplication, bindData.processName, bindData.providers);
+            bindStage(bindStart,"providers");
 
+            SpaceTrace.application(packageName, processName, getUserId(), true);
             onBeforeApplicationOnCreate(packageName, processName, application);
             AppInstrumentation.get().callApplicationOnCreate(application);
             onAfterApplicationOnCreate(packageName, processName, application);
+            SpaceTrace.application(packageName, processName, getUserId(), false);
+            bindStage(bindStart,"app_created");
 
             HookManager.get().checkEnv(HCallbackProxy.class);
         } catch (Exception e) {
@@ -1106,6 +1127,10 @@ public class BActivityThread extends IBActivityThread.Stub {
             if (clientRecord == null)
                 return;
             Activity activity = getActivityByToken(token);
+            // A forwarding activity may have finished itself before this posted request runs.
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
 
             while (activity.getParent() != null) {
                 activity = activity.getParent();
@@ -1121,6 +1146,7 @@ public class BActivityThread extends IBActivityThread.Stub {
     @Override
     public void handleNewIntent(final IBinder token, final Intent intent) {
         mH.post(() -> {
+            SpaceTrace.event(getAppPackageName(), getUserId(), "reuse", intent);
             Intent newIntent;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
                 newIntent = BRReferrerIntent.get()._new(intent, BlackBoxCore.getHostPkg());

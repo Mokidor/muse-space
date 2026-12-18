@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.fake.service;
 
+import top.niunaijun.blackbox.SpaceTrace;
+import top.niunaijun.blackbox.SpacePin;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentSender;
@@ -118,8 +120,8 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
                 }
                 return method.invoke(who, args);
             } catch (Throwable e) {
-                Slog.w("IShortcutManagerProxy", "updateShortcuts fallback: " + e.getMessage());
-                return true;
+                Slog.w("IShortcutManagerProxy", "updateShortcuts failed");
+                return false;
             }
         }
     }
@@ -144,6 +146,7 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
 
         // updateShortcuts is a patch: an avatar-only update must leave the pinned route intact.
         Intent target = orig.getIntent();
+        SpaceTrace.event(appPkg, bUserId, update ? "update" : "pin", target);
         if (target != null) {
             Intent launchIntent = new Intent(Intent.ACTION_MAIN);
             launchIntent.setClassName(BlackBoxCore.getHostPkg(),
@@ -151,6 +154,26 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
             launchIntent.putExtra("pkg", appPkg);
             launchIntent.putExtra("userId", bUserId);
             launchIntent.putExtra("target_intent_uri", target.toUri(Intent.URI_INTENT_SCHEME));
+            if (Build.VERSION.SDK_INT >= 29 && SpaceTrace.shortcuts()
+                    && SpacePin.MUSE.equals(BActivityThread.getAppPackageName())
+                    && (target.getPackage() == null || SpacePin.MUSE.equals(target.getPackage()))
+                    && (target.getComponent() == null || SpacePin.MUSE.equals(target.getComponent().getPackageName()))
+                    && target.getSelector() == null
+                    && SpacePin.accepts(appPkg, target.getAction(), target.getDataString())) {
+                // Both pin APIs and full updates take this branch. The existing
+                // system ID, Muse artwork, labels and exact Intent payload stay.
+                try {
+                    String key = SpacePin.key(bUserId, SpacePin.owner(bUserId,true),
+                            shortcutId, target.getDataString());
+                    launchIntent.setClassName(BlackBoxCore.getHostPkg(),
+                            "top.niunaijun.blackboxa.view.main.DualEntryActivity");
+                    launchIntent.setAction(key);
+                    launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                            | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                } catch (Exception unavailable) {
+                    throw new IllegalStateException("Space shortcut identity unavailable");
+                }
+            }
             builder.setIntent(launchIntent);
         }
         Slog.d("IShortcutManagerProxy", (update ? "update" : "pin") + " user=" + bUserId
@@ -194,19 +217,19 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
                 args[0] = BlackBoxCore.getHostPkg();
             }
 
-            Slog.d(TAG, "Forwarding " + method.getName() + " id=" + rewritten.getId() + " label=" + rewritten.getShortLabel());
+            Slog.d(TAG, "Forwarding " + method.getName());
             try {
                 return method.invoke(who, args);
             } catch (Throwable firstErr) {
                 if (intentSenderIndex >= 0 && args[intentSenderIndex] != null) {
-                    Slog.w(TAG, "Retrying " + method.getName() + " without IntentSender: " + firstErr.getMessage());
+                    Slog.w(TAG, "Retrying " + method.getName() + " without IntentSender");
                     args[intentSenderIndex] = null;
                     return method.invoke(who, args);
                 }
                 throw firstErr;
             }
         } catch (Throwable e) {
-            Slog.e(TAG, "Error forwarding " + method.getName(), e);
+            Slog.w(TAG, "Pin not accepted");
             return false;
         }
     }

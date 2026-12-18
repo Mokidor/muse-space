@@ -1,5 +1,8 @@
 package top.niunaijun.blackbox.core.system;
 
+import top.niunaijun.blackbox.SpaceTrace;
+import top.niunaijun.blackbox.DualPause;
+import top.niunaijun.blackbox.DualRelay;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -40,7 +43,10 @@ public class DaemonService extends Service {
     private static final String CHANNEL_DESCRIPTION = "Keeps Muse Space running in background";
 
     private final ScheduledExecutorService mWarmupExecutor = Executors.newSingleThreadScheduledExecutor();
-    private final Map<Integer, ServiceConnection> mKeepAliveConnections = new ConcurrentHashMap<>();
+    // The diagnostic path has a separate per-user controller and never falls through to legacy IPC.
+    private static volatile DaemonService active;
+    private volatile KeepRecovery recovery;
+    private final Map<Integer, KeepConnection> mKeepAliveConnections = new ConcurrentHashMap<>();
     private volatile boolean mDestroyed = false;
 
     @Override
@@ -51,6 +57,10 @@ public class DaemonService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (SpaceTrace.enabled()) {
+            recovery = new KeepRecovery(this, mWarmupExecutor);
+            active = this;
+        }
         Log.d(TAG, "DaemonService onCreate");
         if (BuildCompat.isOreo()) {
             createNotificationChannel();
@@ -78,8 +88,12 @@ public class DaemonService extends Service {
     @Override
     public void onDestroy() {
         Log.d(TAG, "DaemonService onDestroy");
-        mDestroyed = true;
-        for (Map.Entry<Integer, ServiceConnection> entry : mKeepAliveConnections.entrySet()) {
+        synchronized (mKeepAliveConnections) {
+            mDestroyed = true;
+            if (active == this) active = null;
+        }
+        if (recovery != null) recovery.shutdown();
+        for (Map.Entry<Integer, KeepConnection> entry : mKeepAliveConnections.entrySet()) {
             try {
                 unbindService(entry.getValue());
             } catch (Throwable ignored) {
@@ -130,13 +144,18 @@ public class DaemonService extends Service {
     }
 
     private void warmupAndBindSpace(final int userId) {
-        if (mDestroyed || mKeepAliveConnections.containsKey(userId)) {
+        if (recovery != null) {
+            recovery.warmup(userId);
             return;
+        }
+        synchronized (mKeepAliveConnections) {
+            if (skipLocked(userId)) return;
         }
         try {
             if (!BPackageManagerService.get().isInstalled(MUSE_PKG, userId)) {
                 return;
             }
+            SpaceTrace.event(MUSE_PKG, userId, "daemon.warmup", null);
             ProcessRecord record = BProcessManagerService.get()
                     .startProcessLocked(MUSE_PKG, MUSE_PKG, userId, -1, -1);
             if (record == null || record.bActivityThread == null) {
@@ -157,50 +176,62 @@ public class DaemonService extends Service {
                     BlackBoxCore.getHostPkg(),
                     ProxyManifest.getProxyService(record.bpid)
             ));
-            ServiceConnection conn = new ServiceConnection() {
-                @Override
-                public void onServiceConnected(ComponentName name, IBinder service) {
-                    Log.i(TAG, "Keep-alive bound for Muse Space " + userId + " via " + name.getShortClassName());
+            synchronized (mKeepAliveConnections) {
+                if (skipLocked(userId)) return;
+                KeepConnection conn = new KeepConnection(userId, record);
+                if (bindService(bindIntent, conn, Context.BIND_AUTO_CREATE)) {
+                    mKeepAliveConnections.put(userId, conn);
+                } else {
+                    Log.w(TAG, "Keep-alive bind declined");
                 }
-
-                @Override
-                public void onServiceDisconnected(ComponentName name) {
-                    Log.w(TAG, "Keep-alive disconnected for Muse Space " + userId + "; scheduling recovery");
-                    cleanupAndScheduleRecovery(userId);
-                }
-
-                @Override
-                public void onNullBinding(ComponentName name) {
-                    Log.w(TAG, "Keep-alive received null binding for Muse Space " + userId + "; scheduling recovery");
-                    cleanupAndScheduleRecovery(userId);
-                }
-            };
-            boolean bound = bindService(bindIntent, conn, Context.BIND_AUTO_CREATE);
-            if (bound) {
-                mKeepAliveConnections.put(userId, conn);
-                Log.i(TAG, "Warmed up and bound Muse Space " + userId + " (bpid=" + record.bpid + ")");
-            } else {
-                Log.w(TAG, "bindService returned false for Muse Space " + userId);
             }
         } catch (Throwable t) {
             Log.w(TAG, "Error warming up/binding Muse Space " + userId + ": " + t.getMessage());
         }
     }
 
-    private void cleanupAndScheduleRecovery(final int userId) {
-        ServiceConnection removed = mKeepAliveConnections.remove(userId);
-        if (removed != null) {
-            try {
-                unbindService(removed);
-            } catch (Throwable ignored) {
+    private final class KeepConnection implements ServiceConnection {
+        final int user;
+        final ProcessRecord record;
+        IBinder connected;
+
+        KeepConnection(int user, ProcessRecord record) {
+            this.user = user;
+            this.record = record;
+        }
+
+        @Override public void onServiceConnected(ComponentName name, IBinder service) {
+            synchronized (mKeepAliveConnections) {
+                if (mDestroyed || mKeepAliveConnections.get(user) != this) return;
+                connected = service;
+                if (SpaceTrace.enabled()) Log.i("MuseAudit", "event=keep_bound");
             }
         }
-        if (!mDestroyed) {
-            try {
-                mWarmupExecutor.schedule(() -> warmupAndBindSpace(userId), 5L, TimeUnit.SECONDS);
-            } catch (Throwable ignored) {
+
+        @Override public void onServiceDisconnected(ComponentName name) { recover(); }
+        @Override public void onNullBinding(ComponentName name) { recover(); }
+        @Override public void onBindingDied(ComponentName name) { recover(); }
+
+        private void recover() {
+            synchronized (mKeepAliveConnections) {
+                // Ignore late callbacks from a deliberately unbound or superseded connection.
+                if (mDestroyed || mKeepAliveConnections.get(user) != this) return;
+                mKeepAliveConnections.remove(user);
+                try { unbindService(this); } catch (RuntimeException ignored) {}
+                mWarmupExecutor.schedule(() -> warmupAndBindSpace(user), 5L, TimeUnit.SECONDS);
             }
         }
+    }
+
+    private boolean skipLocked(int user) {
+        return mDestroyed || mKeepAliveConnections.containsKey(user);
+    }
+
+    public static int control(int user, String scope, int op, DualRelay relay) {
+        DaemonService service = active;
+        if (!SpaceTrace.enabled() || service == null || service.mDestroyed || service.recovery == null)
+            return DualPause.UNAVAILABLE;
+        return service.recovery.control(user, scope, op, relay);
     }
 
     private void createNotificationChannel() {

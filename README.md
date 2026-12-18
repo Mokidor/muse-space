@@ -1,5 +1,7 @@
 # Muse Space
 
+> **1.2.2 (422) 候选源码**　请从当前目录打包，详见 [打包、Add shortcut 关联与真机验证](RELEASE-1.2.2.md)。下文的设备实测描述属于上游版本。此候选尚未在手机验证。
+
 A lightweight, minimal-permission, open-source Android virtual container tailored for running **multiple isolated native instances of Meta Muse (`com.facebook.aura`)** simultaneously on a single non-root Android device — verified on **Samsung Galaxy Z Fold6 (Android 17 / One UI 9)**.
 
 > 轻量、最小权限、开源的安卓多开沙盒容器，专为在单台未 Root 手机上同时运行 **4 个及以上原版 Muse App** 打造，已在 **Samsung Galaxy Z Fold6（Android 17 / One UI 9）** 实测验证。
@@ -53,22 +55,14 @@ Only the minimal permissions required to run Muse inside isolated spaces are dec
 
 ### Commands
 ```bash
-git clone https://github.com/leojinliu/muse-space.git
+unzip MuseSpace-1.2.2-source.zip
 cd muse-space
 ./gradlew :app:assembleRelease
 ```
 
-### Optional Custom Release Signing
-Create a gitignored `keystore.properties` in the project root (or pass `MUSE_KEYSTORE_FILE`, `MUSE_KEYSTORE_PASSWORD`, `MUSE_KEY_ALIAS`, `MUSE_KEY_PASSWORD` as environment variables):
+### Signing
 
-```properties
-storeFile=/path/to/your-release.jks
-storePassword=your_store_password
-keyAlias=your_key_alias
-keyPassword=your_key_password
-```
-
-You can also override the package ID at build time with `-PmuseAppId=io.github.leojinliu.musespace`.
+The release task builds an unsigned APK. Use the original release environment for upgrade signing. See [release instructions](RELEASE-1.2.2.md).
 
 ---
 

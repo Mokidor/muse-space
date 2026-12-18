@@ -1,5 +1,6 @@
 package top.niunaijun.blackbox.fake.service;
 
+import top.niunaijun.blackbox.SpaceTrace;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -104,7 +105,7 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
         List<Object> mActivityCallbacks = BRClientTransaction.get(clientTransaction).mActivityCallbacks();
 
         if (mActivityCallbacks == null) {
-            Slog.e(TAG, "mActivityCallbacks is null for clientTransaction: " + clientTransaction);
+            Slog.e(TAG, "mActivityCallbacks is null");
             return null;
         }
 
@@ -144,7 +145,20 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
 
         ProxyActivityRecord stubRecord = ProxyActivityRecord.create(intent);
         ActivityInfo activityInfo = stubRecord.mActivityInfo;
+        if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29
+                && intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-")) {
+            top.niunaijun.blackbox.DualAudit.wrapper(intent, activityInfo != null,
+                    stubRecord.mTarget != null, stubRecord.mActivityRecord != null, BActivityThread.getAppConfig() == null);
+            if (!top.niunaijun.blackbox.DualAudit.canDispatch(intent, stubRecord.mUserId,
+                    activityInfo == null ? null : activityInfo.packageName, stubRecord.mTarget != null,
+                    stubRecord.mActivityRecord != null && stubRecord.mActivityRecord.isBinderAlive(),
+                    BActivityThread.getAppConfig() != null)) return false;
+        }
         if (activityInfo != null) {
+            SpaceTrace.event(activityInfo.packageName, stubRecord.mUserId,
+                    BActivityThread.getAppConfig() == null ? "proxy.restart" :
+                    BActivityThread.currentActivityThread().isInit() ? "proxy.ready" : "proxy.bind",
+                    stubRecord.mTarget);
             if (BActivityThread.getAppConfig() == null) {
                 BlackBoxCore.getBActivityManager().restartProcess(activityInfo.packageName, activityInfo.processName, stubRecord.mUserId);
 
@@ -168,13 +182,41 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
             }
             
             if (!BActivityThread.currentActivityThread().isInit()) {
-                BActivityThread.currentActivityThread().bindApplication(activityInfo.packageName,
+                // Only after canDispatch and process setup. On this main-thread
+                // path bindApplication used to fetch GET_PROVIDERS, discard it,
+                // and then fetch it again in the synchronized bind.
+                boolean dual = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
+                        android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
+                        intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-") &&
+                        "com.facebook.aura".equals(activityInfo.packageName) &&
+                        activityInfo.packageName.equals(activityInfo.processName) &&
+                        stubRecord.mUserId == BActivityThread.getUserId() &&
+                        intent.getIntExtra("mt22.guard",0) == 1;
+                // Use the tested B behaviour only when starting a verified dual
+                // document. Never modify an already-running ordinary clone.
+                if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29 &&
+                        intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-") &&
+                        "com.facebook.aura".equals(activityInfo.packageName) &&
+                        activityInfo.packageName.equals(activityInfo.processName) &&
+                        stubRecord.mUserId == BActivityThread.getUserId()) SpaceTrace.dualBind();
+                if (dual) BActivityThread.currentActivityThread().bindDualApplication(
+                        activityInfo.packageName,activityInfo.processName);
+                else BActivityThread.currentActivityThread().bindApplication(activityInfo.packageName,
                         activityInfo.processName);
                 return true;
             }
 
             int taskId = BRIActivityManager.get(BRActivityManagerNative.get().getDefault()).getTaskForActivity(token, false);
+            if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29
+                    && intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-")) {
+                top.niunaijun.blackbox.DualAudit.associate(intent, stubRecord.mTarget, taskId, stubRecord.mUserId);
+            }
             BlackBoxCore.getBActivityManager().onActivityCreated(taskId, token, stubRecord.mActivityRecord);
+            if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29
+                    && intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-")) {
+                top.niunaijun.blackbox.DualWatch.attach(taskId, stubRecord.mActivityRecord, intent.getIdentifier(),
+                        intent.getIntExtra("mt22.guard", 0) == 1);
+            }
 
             if(BuildCompat.isTiramisu()){
                 LaunchActivityItemContext launchActivityItemContext = BRLaunchActivityItem.get(r);

@@ -42,6 +42,80 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         return sService;
     }
 
+    // One observer for each freshly created proxy record. Nothing persists across death.
+    private final Map<ActivityRecord, IBinder> dualObservers = new java.util.WeakHashMap<>();
+
+    private boolean dualEnabled() {
+        return android.os.Build.VERSION.SDK_INT >= 29
+                && Binder.getCallingUid() == BlackBoxCore.getHostUid()
+                && top.niunaijun.blackbox.SpaceTrace.shortcuts();
+    }
+
+    @Override
+    public Intent prepareDualTask(int userId, IBinder observer) throws RemoteException {
+        if (!dualEnabled() || userId < 0 || observer == null || !observer.isBinderAlive()) return null;
+        final String pkg = "com.facebook.aura";
+        if (!mPms.isInstalled(pkg, userId)) return null;
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        List<ResolveInfo> hits = mPms.queryIntentActivities(launcher, 0, null, userId);
+        android.content.pm.ActivityInfo info = DualLaunch.select(hits);
+        if (info == null) {
+            android.util.Log.i("MuseDual", "event=unsupported_launcher");
+            return null;
+        }
+        launcher.setClassName(pkg, info.name);
+        ActivityStack stack = getOrCreateSpaceLocked(userId).mStack;
+        synchronized (stack) {
+            ActivityRecord record = stack.newActivityRecord(launcher, info, null, userId);
+            Intent shadow = stack.startDualActivityProcess(userId, launcher, info, record);
+            synchronized (dualObservers) { dualObservers.put(record, observer); }
+            return DualLaunch.document(shadow);
+        }
+    }
+
+    @Override
+    public IBinder claimDualTask(int taskId, IBinder key) {
+        if (!dualEnabled() || !(key instanceof ActivityRecord)) return null;
+        ProcessRecord process = BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
+        ActivityRecord r = (ActivityRecord) key;
+        if (process == null || r.processRecord != process || r.userId != process.userId
+                || r.task == null || r.task.id != taskId || r.task.userId != r.userId || r.finished) return null;
+        IBinder observer;
+        synchronized (dualObservers) { observer = dualObservers.remove(r); }
+        if (observer != null && observer.isBinderAlive())
+            getOrCreateSpaceLocked(r.userId).mStack.noteDualClaim(r);
+        return observer;
+    }
+
+    private final top.niunaijun.blackbox.DualRelay dualRelay = new top.niunaijun.blackbox.DualRelay();
+
+    private boolean dualManager() {
+        return dualEnabled() && BProcessManagerService.get().findProcessByPid(Binder.getCallingPid()) == null;
+    }
+
+    @Override
+    public boolean setDualLink(int slot, int userId, String icon, Bundle link) {
+        return dualManager() && dualRelay.set(slot, userId, icon, link);
+    }
+
+    @Override
+    public Bundle getDualLink(int slot, int userId, String icon) {
+        if (!dualManager()) return null;
+        // A lookup must never start a new guest.
+        final String pkg = "com.facebook.aura";
+        ProcessRecord app = BProcessManagerService.get().findProcessRecord(pkg, pkg, userId);
+        if (app == null || app.userId != userId || !pkg.equals(app.getPackageName())
+                || app.bActivityThread == null || !app.bActivityThread.asBinder().isBinderAlive()) return null;
+        return dualRelay.get(slot, userId, icon);
+    }
+
+    @Override
+    public int dualKeepAlive(int userId, String scope, int operation) {
+        if (!dualManager() || userId < 0) return top.niunaijun.blackbox.DualPause.REJECTED;
+        return top.niunaijun.blackbox.core.system.DaemonService.control(userId, scope, operation, dualRelay);
+    }
+
     public BActivityManagerService() {
         mBroadcastManager = BroadcastManager.startSystem(this, mPms);
     }
@@ -127,7 +201,7 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         }
         UserSpace userSpace = getOrCreateSpaceLocked(process.userId);
         synchronized (userSpace.mStack) {
-            userSpace.mStack.onActivityResumed(process.userId, token);
+            userSpace.mStack.onActivityResumed(process.userId, token, process);
         }
     }
 

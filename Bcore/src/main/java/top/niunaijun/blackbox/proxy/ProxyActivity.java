@@ -29,6 +29,10 @@ public class ProxyActivity extends Activity {
         HookManager.get().checkEnv(HCallbackProxy.class);
 
 
+        if (top.niunaijun.blackbox.DualAudit.retained(getIntent())) {
+            top.niunaijun.blackbox.DualAudit.shell(getIntent(), savedInstanceState != null);
+            return;
+        }
         ProxyActivityRecord record = ProxyActivityRecord.create(getIntent());
         if (record.mTarget != null) {
             record.mTarget.setExtrasClassLoader(BlackBoxCore.getApplication().getClassLoader());

@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -128,12 +129,15 @@ public class ActivityStack {
             case ActivityInfo.LAUNCH_MULTIPLE:
             case ActivityInfo.LAUNCH_SINGLE_TASK:
                 taskRecord = findTaskRecordByTaskAffinityLocked(userId, taskAffinity);
-                if (taskRecord == null && !newTask) {
+                // A singleInstance source owns its task exclusively. As in ActivityStarter,
+                // select a separate task without rewriting the guest's Intent flags.
+                if (taskRecord == null && !newTask && (sourceRecord == null
+                        || sourceRecord.info.launchMode != ActivityInfo.LAUNCH_SINGLE_INSTANCE)) {
                     taskRecord = sourceTask;
                 }
                 break;
             case ActivityInfo.LAUNCH_SINGLE_INSTANCE:
-                taskRecord = findTaskRecordByTaskAffinityLocked(userId, taskAffinity);
+                taskRecord = findSingleInstanceTask(userId, taskAffinity, ComponentUtils.toComponentName(activityInfo));
                 break;
         }
 
@@ -157,11 +161,14 @@ public class ActivityStack {
             return 0;
 
         ActivityRecord topActivityRecord = taskRecord.getTopActivityRecord();
-        ActivityRecord targetActivityRecord = findActivityRecordByComponentName(userId, ComponentUtils.toComponentName(activityInfo));
         ActivityRecord newIntentRecord = null;
         boolean ignore = false;
 
-        if (clearTop) {
+        if (clearTop && singleTop && !clearTask && Intent.ACTION_VIEW.equals(intent.getAction())
+                && intent.getData() != null) {
+            newIntentRecord = clearTopForView(taskRecord, userId, ComponentUtils.toComponentName(activityInfo));
+        } else if (clearTop) {
+            ActivityRecord targetActivityRecord = findActivityRecordByComponentName(userId, ComponentUtils.toComponentName(activityInfo));
             if (targetActivityRecord != null) {
                 
                 synchronized (targetActivityRecord.task.activities) {
@@ -258,6 +265,41 @@ public class ActivityStack {
                 resolvedType, resultTo, resultWho, requestCode, flags, options, userId, topActivityRecord, activityInfo, launchModeFlags);
     }
 
+    // CLEAR_TOP | SINGLE_TOP reuses the nearest live instance in the selected task.
+    // Marking records alone leaves the real proxy activities covering that instance.
+    private ActivityRecord clearTopForView(TaskRecord task, int userId, ComponentName component) {
+        List<ActivityRecord> above = new LinkedList<>();
+        ActivityRecord target = null;
+        synchronized (task.activities) {
+            ListIterator<ActivityRecord> it = task.activities.listIterator(task.activities.size());
+            while (it.hasPrevious()) {
+                ActivityRecord record = it.previous();
+                if (record.finished || record.userId != userId) {
+                    continue;
+                }
+                if (component.equals(record.component)) {
+                    target = record;
+                    break;
+                }
+                above.add(record);
+            }
+            if (target == null) {
+                return null;
+            }
+            for (ActivityRecord record : above) {
+                record.finished = true;
+            }
+        }
+        for (ActivityRecord record : above) {
+            try {
+                record.processRecord.bActivityThread.finishActivity(record.token);
+            } catch (RemoteException e) {
+                Slog.w(TAG, "Unable to finish activity above VIEW target");
+            }
+        }
+        return target;
+    }
+
     private void deliverNewIntentLocked(ActivityRecord activityRecord, Intent intent) {
         try {
             activityRecord.processRecord.bActivityThread.handleNewIntent(activityRecord.token, intent);
@@ -266,7 +308,7 @@ public class ActivityStack {
         }
     }
 
-    private Intent startActivityProcess(int userId, Intent intent, ActivityInfo
+    Intent startActivityProcess(int userId, Intent intent, ActivityInfo
             info, ActivityRecord record) {
         ProxyActivityRecord stubRecord = new ProxyActivityRecord(userId, info, intent, record);
         ProcessRecord targetApp = BProcessManagerService.get().startProcessLocked(info.packageName, info.processName, userId, -1, Binder.getCallingPid());
@@ -334,6 +376,45 @@ public class ActivityStack {
                                                    int userId, ProxyActivityRecord target,
                                                    ActivityInfo activityInfo) {
         Intent shadow = new Intent();
+        return finishProxy(shadow, intent, vpid, target, isTranslucent(activityInfo));
+    }
+
+    // Only the already validated diagnostic document launch calls this.
+    // The worker reads a theme, never starts a process or mutates an Intent.
+    // The original Binder thread still chooses the process and builds the proxy.
+    Intent startDualActivityProcess(int userId, Intent intent, ActivityInfo info, ActivityRecord record) {
+        long start = System.nanoTime();
+        ProxyActivityRecord target = new ProxyActivityRecord(userId, info, intent, record);
+        java.util.concurrent.FutureTask<Boolean> theme = new java.util.concurrent.FutureTask<>(() -> {
+            boolean value = isTranslucent(info);
+            startTime("theme_done",start);
+            return value;
+        });
+        try {
+            try { new Thread(theme, "MuseDualTheme").start(); }
+            catch (RuntimeException refused) { theme.run(); }
+            ProcessRecord app = BProcessManagerService.get().startProcessLocked(
+                    info.packageName, info.processName, userId, -1, Binder.getCallingPid());
+            startTime("process_ready",start);
+            if (app == null) throw new IllegalStateException("Dual process unavailable");
+            boolean transparent = theme.get();
+            startTime("proxy_ready",start);
+            return finishProxy(new Intent(),intent,app.bpid,target,transparent);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Dual prepare interrupted",e);
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new IllegalStateException("Dual theme unavailable",e);
+        } finally {
+            theme.cancel(false);
+        }
+    }
+
+    private static void startTime(String phase,long start) {
+        Log.i("MuseDualStart","event=" + phase + " ms=" + (System.nanoTime()-start)/1000000L);
+    }
+
+    private boolean isTranslucent(ActivityInfo activityInfo) {
         TypedArray typedArray = null;
         try {
             Resources resources = PackageManagerCompat.getResources(BlackBoxCore.getContext(), activityInfo.applicationInfo);
@@ -345,21 +426,17 @@ public class ActivityStack {
             }
             assert resources != null;
             typedArray = resources.newTheme().obtainStyledAttributes(id, BRRstyleable.get().Window());
-            boolean windowIsTranslucent = typedArray.getBoolean(BRRstyleable.get().Window_windowIsTranslucent(), false);
-            if (windowIsTranslucent) {
-                shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.TransparentProxyActivity(vpid)));
-            } else {
-                shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyActivity(vpid)));
-            }
-            Slog.d(TAG, activityInfo + ", windowIsTranslucent: " + windowIsTranslucent);
+            return typedArray.getBoolean(BRRstyleable.get().Window_windowIsTranslucent(), false);
         } catch (Throwable e) {
-            e.printStackTrace();
-            shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), ProxyManifest.getProxyActivity(vpid)));
+            return false; // Same opaque fallback as the original stack.
         } finally {
-            if (typedArray != null) {
-                typedArray.recycle();
-            }
+            if (typedArray != null) typedArray.recycle();
         }
+    }
+
+    private Intent finishProxy(Intent shadow,Intent intent,int vpid,ProxyActivityRecord target,boolean transparent) {
+        shadow.setComponent(new ComponentName(BlackBoxCore.getHostPkg(), transparent
+                ? ProxyManifest.TransparentProxyActivity(vpid) : ProxyManifest.getProxyActivity(vpid)));
         ProxyActivityRecord.saveStub(shadow, intent, target.mActivityInfo, target.mActivityRecord, target.mUserId);
         return shadow;
     }
@@ -423,6 +500,20 @@ public class ActivityStack {
         return record;
     }
 
+    // Affinity can outlive its root. Never deliver the entry Intent to a different activity.
+    private TaskRecord findSingleInstanceTask(int userId, String affinity, ComponentName component) {
+        synchronized (mTasks) {
+            for (TaskRecord task : mTasks.values()) {
+                if (task.userId != userId || !affinity.equals(task.taskAffinity)) continue;
+                ActivityRecord top = task.getTopActivityRecord();
+                if (top != null && top.userId == userId && component.equals(top.component)) {
+                    return task;
+                }
+            }
+            return null;
+        }
+    }
+
     private TaskRecord findTaskRecordByTaskAffinityLocked(int userId, String taskAffinity) {
         synchronized (mTasks) {
             for (TaskRecord next : mTasks.values()) {
@@ -470,8 +561,35 @@ public class ActivityStack {
         }
     }
 
+    // Only a successfully claimed diagnostic document. A weak, one-use
+    // hint, never a substitute for a task lookup or a launch permission.
+    private java.lang.ref.WeakReference<ActivityRecord> firstResume;
+
+    void noteDualClaim(ActivityRecord r) {
+        synchronized (mTasks) { firstResume = new java.lang.ref.WeakReference<>(r); }
+    }
+
     public void onActivityResumed(int userId, IBinder token) {
+        onActivityResumed(userId,token,null);
+    }
+
+    void onActivityResumed(int userId, IBinder token, ProcessRecord caller) {
         synchronized (mTasks) {
+            if (firstResume != null) {
+                ActivityRecord r = firstResume.get();
+                firstResume = null;
+                // onActivityCreated already synchronized the stack and
+                // inserted this root. Removing and re-adding its only member
+                // is a no-op. All reads of recents order still synchronize.
+                if (r != null && caller != null && r.processRecord == caller &&
+                        token != null && r.token == token && r.userId == userId && !r.finished &&
+                        r.task != null && r.task.userId == userId && mTasks.get(r.task.id) == r.task &&
+                        r.intent != null && r.task.rootIntent == r.intent && r.task.activities.size() == 1 &&
+                        r.task.activities.get(0) == r) {
+                    Log.i("MuseDualResume","event=claimed_root");
+                    return;
+                }
+            }
             synchronizeTasks();
             ActivityRecord activityRecord = findActivityRecordByToken(userId, token);
             if (activityRecord == null) {

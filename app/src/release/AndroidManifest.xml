@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <service
+            android:name="top.niunaijun.blackbox.ColdWindowService"
+            android:enabled="${dualPinsEnabled}"
+            android:exported="false" />
+        <activity
+            android:name=".view.main.DualEntryActivity"
+            android:enabled="${dualPinsEnabled}"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="standard"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MuseSpace.Shortcut" />
+    </application>
+</manifest>
