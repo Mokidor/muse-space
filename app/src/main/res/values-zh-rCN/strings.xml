@@ -55,5 +55,5 @@
     <string name="help_source">GitHub 源码</string>
     <string name="help_no_browser">无法打开链接，请长按地址复制。</string>
     <string name="help_shortcuts">如何设置 Space 快捷方式</string>
-    <string name="help_steps">在 Muse 的目标 Space 菜单选择 Add shortcut。点桌面图标，关联对应的 A 或 B 任务。\n\n如果选择新建任务，请手动进入目标 Space，按 Home 键，再点同一图标确认。之后点击会恢复该任务上次停留的页面。进程退出后的恢复需在「Space 桌面直达」中另行设置。</string>
+    <string name="help_steps">在目标 Space 里选择 Add shortcut，按系统提示添加后直接点桌面图标。打开不对时，在 Muse Space 切到对应分身，点右上角菜单里的「一键修复快捷方式」。换账号前请在检查结果中点「清除记录」。</string>
 </resources>

@@ -6,6 +6,33 @@ import android.os.IBinder;
 /** Two volatile references held in the existing private service process. No task launch here. */
 public final class DualRelay {
     private final Bundle[] links = new Bundle[2];
+    // Session-only links are not part of the A/B authorization or daemon.
+    // Keys contain only the user and digest from the verified launcher pin.
+    private final java.util.Map<String,Bundle> sessions = new java.util.HashMap<>();
+
+    private boolean setSession(int user, String source, Bundle data) {
+        if (user >= 0 && "clear-sessions".equals(source) && data == null) {
+            java.util.Iterator<Bundle> it = sessions.values().iterator();
+            while (it.hasNext()) if (it.next().getInt("user",-1) == user) it.remove();
+            return true;
+        }
+        if (user < 0 || source == null || !source.matches("com[.]local[.]musespace[.]ADD[.]v1[.]"+user+"[.][a-f0-9]{64}"))
+            return false;
+        if (data == null) { sessions.remove(source); return true; }
+        String key = data.getString("key");
+        if (user != data.getInt("user",-1) || !source.equals(data.getString("icon")) ||
+            key == null || !key.matches("ms-space-[0-9a-f-]{36}") || data.getInt("task",-1)<0 ||
+            !live(data,"process") || !live(data,"instance") || !live(data,"observer")) return false;
+        java.util.Iterator<Bundle> it = sessions.values().iterator();
+        while (it.hasNext()) {
+            Bundle old = it.next();
+            if (!live(old,"process") || !live(old,"instance")) {it.remove(); continue;}
+            if (!source.equals(old.getString("icon")) && (old.getBinder("instance")==data.getBinder("instance") ||
+                    key.equals(old.getString("key")))) return false;
+        }
+        sessions.put(source,new Bundle(data));
+        return true;
+    }
 
     private static boolean live(Bundle b, String key) {
         IBinder token = b.getBinder(key);
@@ -13,6 +40,7 @@ public final class DualRelay {
     }
 
     public synchronized boolean set(int slot, int user, String icon, Bundle data) {
+        if (slot == 2) return setSession(user,icon,data);
         if (slot < 0 || slot >= links.length || user < 0 || icon == null ||
                 !icon.startsWith("mt3-" + "AB".charAt(slot) + "-")) return false;
         if (data == null) {
@@ -57,10 +85,10 @@ public final class DualRelay {
     }
 
     public Bundle get(int slot, int user, String icon) {
-        if (slot < 0 || slot >= links.length || icon == null) return null;
+        if (slot < 0 || slot > 2 || icon == null) return null;
         final Bundle data;
         synchronized (this) {
-            data = links[slot];
+            data = slot == 2 ? sessions.get(icon) : links[slot];
             if (data == null || user != data.getInt("user", -1) || !icon.equals(data.getString("icon"))
                     || !live(data, "process") || !live(data, "instance")) return null;
         }
@@ -69,7 +97,7 @@ public final class DualRelay {
         IBinder old = data.getBinder("observer");
         if (old == null || (old.isBinderAlive() && old.pingBinder())) return null;
         synchronized (this) {
-            return links[slot] == data ? new Bundle(data) : null;
+            return (slot == 2 ? sessions.get(icon) : links[slot]) == data ? new Bundle(data) : null;
         }
     }
 

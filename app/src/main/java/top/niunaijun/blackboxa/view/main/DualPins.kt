@@ -95,14 +95,7 @@ internal object DualPins {
     }
 
     fun expired(context: Context, action: String? = null) {
-        val hint = try {
-            (0..1).singleOrNull { index ->
-                val icon = DualLedger.read(context, index)
-                icon != null && action?.startsWith(DualBinding.prefix(icon.id)) == true
-            }
-        } catch (_: Exception) { null }
-        val text = if (hint == null) "旧图标或绑定已失效。请在原分身手动定位并重新绑定。"
-            else "请到原分身的Space 桌面直达修复 ${"AB"[hint]}，手动定位后确认绑定。"
+        val text = "请打开 Muse Space，在原分身右上角选择「一键修复快捷方式」"
         Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
     }
 }
@@ -282,23 +275,21 @@ class DualEntryActivity : ComponentActivity() {
         return selected?.takeIf { foreground && hasWindowFocus() && !isFinishing && !isDestroyed }
     }
 
-    internal suspend fun chooseSource(choices: Map<Int,String>) = prompt("设置这个 Space 图标",
-        "已有对应的 A 或 B？请关联同一账号下的正确任务。\n\n新建时，请在打开的 Muse 中手动进入目标 Space，按 Home，再点刚才的桌面图标确认。只需设置一次，无需再添加图标。", choices)
-
-    internal suspend fun confirmSource(index: Int) = prompt("确认关联任务 ${"AB"[index]}",
-        "请确认这个图标和任务对应同一个 Space、同一账号。关联后点击将恢复任务当前页面。\n\n这不会新增自动选择授权。需要进程退出或重启后自动恢复时，请在「Space 桌面直达」核对两个标签并单独授权。",
-        mapOf(index to "已核实，关联并打开")) == index
+    // The user confirms the page they left via Home, never an inferred slug or slot.
+    internal suspend fun rememberPage(name: String) = prompt("记住此页？",
+        "如果刚才停在「$name」对应的 Space，请确认记住。\n\n进程退出或手机重启后，点这个图标会尝试在原分身中选择已核对的标签。换号前请在「一键修复快捷方式」中清除记录。",
+        linkedMapOf(1 to "记住并打开", 0 to "仅打开，以后不再询问"))
 
     internal suspend fun confirmCold(label: Char, replace: Boolean, retry: Boolean = false): Boolean {
         if (!foreground || isFinishing || isDestroyed || !hasWindowFocus()) return false
         val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
         val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle(if (retry) "重新核对 $label？" else if (replace) "替换 $label 的旧任务？" else "核对目标 $label")
+            .setTitle(if (retry) "重新核对这个 Space？" else if (replace) "替换旧任务？" else "确认目标页面")
             .setMessage(if (retry)
                 "上次中断，未确认落点。请先核实账号及目标未变。确认后仅在原凭证、进程退出和任务卡全部通过复查时，允许重新替换原旧卡并尝试一次。若中断的新卡仍在，请手动核对，程序不会删除新卡。"
                 else if (replace)
                 "原进程已退出，系统仍保留一页记录。允许移除这张旧卡并打开原分身？不会选择标签或处理另一张卡。"
-                else "请本人确认刚才已在原账号中手动进入 $label，两个目标均存在且不重名。确认后沿用原图标，并允许下次失效时重建该任务。无法核实时请取消。")
+                else "请本人确认刚才已在原账号中手动进入目标 Space，两个目标均存在且不重名。确认后沿用原图标，并允许下次失效时重建该任务。无法核实时请取消。")
             .setPositiveButton(if (retry) "本人已核实，重新检查" else if (replace) "替换旧卡" else "已核实，恢复绑定") { _, _ -> answer.complete(true) }
             .setNegativeButton("取消") { _, _ -> answer.complete(false) }
             .setOnCancelListener { answer.complete(false) }.show()

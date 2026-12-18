@@ -48,6 +48,16 @@ public final class RestartChecks {
             extras.add(card);
             if(!clean()&&(!reduced()||k<3))am.tasks.add(card);
         }
+        if (Boolean.getBoolean("native.source")) {
+            // A running third session must never be considered an orphan A/B
+            // document, included in a restart grant or used for recovery.
+            ActivityManager.AppTask session=extra(125);
+            session.info.baseIntent.key="ms-space-"+UUID.randomUUID();
+            session.info.baseIntent.flags &= ~Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS;
+            session.info.numActivities=1;session.info.isRunning=true;
+            am.tasks.add(session);
+            extras.add(session);
+        }
         ActivityManager.AppTask x=extras.get(0);
         if(mode.equals("r26Direct")||mode.equals("r26Enroll")||mode.equals("r26Dialog")){
             ColdPermit current=store.load(host,7);
@@ -110,7 +120,10 @@ public final class RestartChecks {
                 default:throw new AssertionError(mode);
             }
             entry.onResume();
-            for(int j=0;j<2000&&!entry.finished;j++)Thread.sleep(5);
+            // An unavailable installation can take all nine 1.2 s service intervals.
+            // Bound the harness above that budget, without changing the app timeout.
+            int polls=mode.endsWith("Uninstall")?3000:2000;
+            for(int j=0;j<polls&&!entry.finished;j++)Thread.sleep(5);
             assert entry.finished&&BlackBoxCore.prepares==0&&Activity.launched.isEmpty():android.util.Log.events;
             assert am.moved.isEmpty()&&AccessibilityNodeInfo.total==0&&pins.requests==0&&pins.updates==0;
             assert Arrays.equals(seal,Files.readAllBytes(grant()));

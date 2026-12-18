@@ -10,13 +10,17 @@ import top.niunaijun.blackbox.DualWatch
  * A missing remote instance is never filled with a synthetic Binder or Slot. */
 @RequiresApi(34)
 internal class ColdDirect private constructor(val user: Int, val ids: List<ByteArray>,
-        val lives: Array<String>, val permit: ColdPermit?, pair: List<DualBinding>) {
+        val lives: Array<String>, val permit: ColdPermit?, pair: List<DualBinding>,
+        val extra: PageGrant? = null) {
+    constructor(s: PageGrant) : this(s.user,s.ids,
+        if (s is SessionRecovery) arrayOf(s.life,s.life) else emptyArray(),null,emptyList(),s)
     constructor(pair: List<DualBinding>, ids: List<ByteArray>, life: String) :
         this(pair.first().user,ids,arrayOf(life,life),null,pair)
     constructor(p: ColdPermit) : this(p.user,p.ids,Array(2) { p.plans[it].life },p,emptyList())
     val bindings = pair.toMutableList()
 
     fun valid(app: Context): Boolean {
+        if (extra != null) return extra.valid(app)
         if (permit != null) return permit.valid(app)
         val saved = MarkerLab.reference(app,user)
         return saved.indices.all { ids[it].contentEquals(saved[it]) } &&
@@ -41,7 +45,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
 
     class Run(val grant: ColdDirect, val i: Int, val previous: Any?, val timeline: Timeline) {
         val deadline = SystemClock.elapsedRealtime() + 30000
-        private val staged = grant.permit?.afterRestart() == true
+        private val staged = grant.extra != null || grant.permit?.afterRestart() == true
         private val token = Binder()
         private var sent = false
         private var release: (() -> Unit)? = null
@@ -98,13 +102,13 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         r.getBinder("process") === b.process && r.getBinder("instance") === b.instance &&
                         route in 0..1 && grant.ids[i].contentEquals(r.getByteArray("desired")) &&
                         grant.ids[1-i].contentEquals(r.getByteArray("alternate")) &&
-                        life != grant.lives[i] && (peerLife == null || peerLife == life) &&
+                        (grant.extra is FirstPage || life != grant.lives[i]) && (peerLife == null || peerLife == life) &&
                         DualLife.inspect(app,life) == DualLife.State.HELD)
                     if (m.what == DualWatch.COLD_READY && challenge == null) {
                         timeline.mark("ready_received")
                         if (staged) {
                             first = r.getLong("first",-1L)
-                            require(first >= start && first < DualWatch.Budget.firstBy(start,hard) &&
+                            require(first >= start && first < DualWatch.Budget.firstBy(start,hard,grant.extra != null) &&
                                 SystemClock.elapsedRealtime() >= first + 1000L)
                             until = DualWatch.Budget.finishBy(start,hard,first)
                         }
@@ -113,7 +117,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         branch = route
                         check(valid() && SystemClock.elapsedRealtime()+DualWatch.Budget.POST < until)
                         timeline.mark("commit")
-                        android.util.Log.i("MuseDual","slot=" + "AB"[i] + " event=cold_auto_ready")
+                        android.util.Log.i("MuseDual",if (grant.extra != null) "event=extra_ready" else "slot=" + "AB"[i] + " event=cold_auto_ready")
                         destination.send(envelope(DualWatch.COLD_COMMIT).apply {
                             data.putBinder("challenge",proof)
                         })
@@ -143,8 +147,12 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
             }
             check(valid())
             start = SystemClock.elapsedRealtime()
-            hard = minOf(deadline,start + if (staged) DualWatch.Budget.HARD else DualWatch.Budget.NORMAL)
-            check(!staged || DualWatch.Budget.firstBy(start,hard) > start)
+            hard = minOf(deadline,start + when {
+                grant.extra != null -> DualWatch.Budget.DOCUMENT
+                staged -> DualWatch.Budget.HARD
+                else -> DualWatch.Budget.NORMAL
+            })
+            check(!staged || DualWatch.Budget.firstBy(start,hard,grant.extra != null) > start)
             until = hard
             arm(minOf(deadline,hard+500L))
             timeline.mark("begin")
@@ -154,7 +162,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                 replyTo = Messenger(handler)
                 data.putBinder("observer",observer)
                 data.putString("key",b.key)
-                data.putString("markScope",b.icon.scope.toString())
+                data.putString("markScope",grant.extra?.scope ?: b.icon.scope.toString())
                 data.putByteArray("desired",grant.ids[i])
                 data.putByteArray("alternate",grant.ids[1-i])
                 if (staged) data.putLong("initStart",start)

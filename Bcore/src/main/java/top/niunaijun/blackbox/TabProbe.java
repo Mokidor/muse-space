@@ -91,6 +91,10 @@ final class TabProbe {
     }
 
     private int checkMarks(Bundle out, int frame) {
+        return checkMarks(out, frame, false);
+    }
+
+    private int checkMarks(Bundle out, int frame, boolean multi) {
         int tabs = items.size(), raw = tabs + pages;
         int selected = 0, clickable = 0, actions = 0, disabled = 0;
         for (Item item : items) {
@@ -118,7 +122,7 @@ final class TabProbe {
         if (duplicateName) return 11;
         if (conflict) return 2;
         if (tabs < 2) return pages == 1 ? 12 : 13;
-        if (tabs > 2) return 14;
+        if (tabs > (multi ? 10 : 2)) return 14;
         if (disabled != 0) return 15;
         if (selected > 1) return 16;
         // Only the exact passive page constant plus two proven complementary tab
@@ -901,11 +905,14 @@ final class TabProbe {
         }
         javax.crypto.SecretKey key;
         boolean closed;
-        int stage, at, selected, flags, page, postFlags, postPage, windowId;
+        int stage, at, selected, page, postPage, windowId;
+        long flags, postFlags;
+        private byte[][] order;
+        private final boolean multi;
         // Probe only the specifically guarded resume. Wait through a blank tree,
         // never through conflicting evidence or a change after the first match.
         private static final int[] PROBES = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500};
-        private static final int[] STARTUP = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900};
+        private static final int[] STARTUP = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
         private final long started = SystemClock.elapsedRealtime();
         private final long origin;
         private long commitBy, decision;
@@ -982,12 +989,13 @@ final class TabProbe {
                 throw new IllegalStateException();
             int hint = 0;
             if (!empty) {
+                if (order.length != 2) throw new IllegalStateException();
                 Item item = p.items.get(0);
                 boolean wanted = MessageDigest.isEqual(item.id,target);
                 reason = "mark_identity";
                 if (!wanted && !MessageDigest.isEqual(item.id,peer)) throw new IllegalStateException();
                 int index = wanted ? at : 1-at;
-                int original = (flags >> ((1-index)*5)) & 31;
+                int original = (int)(flags >> ((1-index)*5)) & 31;
                 reason = "mark_role";
                 if (wanted && (item.flags & 29) == 17) hint = item.flags;
                 else if (item.flags != original || (item.flags & 29) != 28) throw new IllegalStateException();
@@ -1068,9 +1076,11 @@ final class TabProbe {
             origin = input.getLong("timingOrigin",started);
             hard = end = input.getLong("end",0);
             initStart = input.getLong("initStart",-1);
-            firstBy = initStart < 0 ? end-6400L : DualWatch.Budget.firstBy(initStart,hard);
             target = input.getByteArray("desired");
             peer = input.getByteArray("alternate");
+            String document = input.getString("key");
+            multi = document != null && document.startsWith("ms-space-");
+            firstBy = initStart < 0 ? end-6400L : DualWatch.Budget.firstBy(initStart,hard,multi);
         }
 
         boolean ready() {
@@ -1090,7 +1100,7 @@ final class TabProbe {
             if (target == null || peer == null || target.length != 32 || peer.length != 32 ||
                     MessageDigest.isEqual(target,peer) || hard <= started ||
                     (initStart < 0 ? hard-started > 12000 :
-                        initStart > started || hard-initStart > DualWatch.Budget.HARD || firstBy <= initStart)) {
+                        initStart > started || hard-initStart > (multi ? DualWatch.Budget.DOCUMENT : DualWatch.Budget.HARD) || firstBy <= initStart)) {
                 fail("begin_invalid"); return;
             }
             decor.addOnAttachStateChangeListener(this);
@@ -1226,10 +1236,45 @@ final class TabProbe {
             request.replyTo.send(result);
         }
 
+        // The witness may load before the target on a cold start. Require
+        // monotonic growth, unchanged roles and order. Never act on a subset.
+        private byte[][] loading;
+        private int[] loadingFlags;
+        private boolean stillLoading(TabProbe p) {
+            int status = p.checkMarks(new Bundle(),2,multi);
+            if (!multi || initStart < 0)
+                return p.items.isEmpty() && status == 13;
+            if (status != 1 && status != 13) return false;
+            if (loading == null && p.items.isEmpty() && status == 13) return true;
+            int seen = 0;
+            boolean hasTarget = false, hasPeer = false;
+            for (Item item : p.items) {
+                if (loading != null && seen < loading.length && MessageDigest.isEqual(loading[seen],item.id)) {
+                    if (loadingFlags[seen] != item.flags) throw new IllegalStateException();
+                    seen++;
+                }
+                boolean wanted = MessageDigest.isEqual(item.id,target);
+                hasTarget |= wanted;
+                hasPeer |= MessageDigest.isEqual(item.id,peer);
+                int role = item.flags & 29;
+                if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
+            }
+            if (loading != null && seen != loading.length) throw new IllegalStateException();
+            if (hasTarget && hasPeer) return false;
+            if (p.pages != 0 || (!hasTarget && !hasPeer)) throw new IllegalStateException();
+            loading = new byte[p.items.size()][];
+            loadingFlags = new int[loading.length];
+            for (int i=0;i<loading.length;i++) {
+                loading[i] = p.items.get(i).id;
+                loadingFlags[i] = p.items.get(i).flags;
+            }
+            return true;
+        }
+
         private void sample(TabProbe p) throws Exception {
             reason = "sample_state";
             if (!ready()) throw new IllegalStateException();
-            int status = p.checkMarks(new Bundle(),2);
+            int status = p.checkMarks(new Bundle(),2,multi);
             if (status != 1) {
                 if (status == 12 || status == 13) {
                     missing(p);
@@ -1240,16 +1285,36 @@ final class TabProbe {
                 throw new IllegalStateException();
             }
             reason = "mark_identity";
-            Item x = p.items.get(0), y = p.items.get(1);
-            int pos = MessageDigest.isEqual(x.id,target) ? 0 : 1;
-            if (!MessageDigest.isEqual(p.items.get(pos).id,target) ||
-                    !MessageDigest.isEqual(p.items.get(1-pos).id,peer) ||
-                    (p.items.get(1-pos).flags & 29) != 28) throw new IllegalStateException();
+            // Extra documents may have more idle tabs. The enrolled witness must
+            // still be present. Freeze every identity and position for this run.
+            int pos = -1;
+            boolean witness = false;
+            long bits = 0;
+            int count = p.items.size();
+            if (order == null) {
+                if (stage != 0) throw new IllegalStateException();
+                order = new byte[count][];
+                maxPage = count;
+            }
+            if (order.length != count) throw new IllegalStateException();
+            for (int i=0; i<count; i++) {
+                Item item = p.items.get(i);
+                if (order[i] == null) order[i] = item.id;
+                if (!MessageDigest.isEqual(order[i],item.id)) throw new IllegalStateException();
+                bits = (bits << 5) | item.flags;
+                if (MessageDigest.isEqual(item.id,target)) {
+                    if (pos != -1) throw new IllegalStateException();
+                    pos = i;
+                } else {
+                    if ((item.flags & 29) != 28) throw new IllegalStateException();
+                    if (MessageDigest.isEqual(item.id,peer)) witness = true;
+                }
+            }
+            if (pos < 0 || !witness) throw new IllegalStateException();
             reason = "mark_role";
             int role = p.items.get(pos).flags & 29;
             if (role != 17 && role != 28) throw new IllegalStateException();
             int chosen = role == 17 ? pos : -1;
-            int bits = (x.flags << 5) | y.flags;
             if (stage == 0) {
                 if (p.window != initialWindow) throw new IllegalStateException();
                 candidateAt = SystemClock.elapsedRealtime();
@@ -1436,7 +1501,7 @@ final class TabProbe {
                             (checks == 0 ? "mid" : checks == 1 ? "late" : "end") :
                             stage == 3 ? "commit" : "post",SystemClock.elapsedRealtime()-walkStart,
                             SystemClock.currentThreadTimeMillis()-cpuStart);
-                    if (stage == 0 && p.items.isEmpty() && p.checkMarks(new Bundle(),2) == 13) {
+                    if (stage == 0 && stillLoading(p)) {
                         nextProbe();
                         return;
                     }
@@ -1501,6 +1566,42 @@ final class TabProbe {
         }
     }
 
+    // requestPinShortcut is synchronous. Re-read a fresh root for each pass;
+    // neither pass selects a tab or traverses the page body.
+    static byte[] pinSelection(View decor,javax.crypto.SecretKey key,BooleanSupplier live) throws Exception {
+        long until = SystemClock.elapsedRealtime()+300;
+        TabProbe prior=null;
+        for (int pass=1;pass<=2;pass++) {
+            if (!live.getAsBoolean()) return null;
+            AccessibilityNodeInfo root=decor.createAccessibilityNodeInfo();
+            TabProbe p=new TabProbe(live,until,root.getWindowId());
+            p.crossKey=key;
+            p.strict=true;
+            p.chat=true;
+            root.setQueryFromAppProcessEnabled(decor,true);
+            try { p.walk(root,0); }
+            finally { root.setQueryFromAppProcessEnabled(decor,false); }
+            if (!live.getAsBoolean() || SystemClock.elapsedRealtime()>=until ||
+                    p.checkMarks(new Bundle(),pass,true)!=1) return null;
+            if (prior==null) { prior=p; continue; }
+            if (p.window!=prior.window || p.pageAt!=prior.pageAt || p.items.size()!=prior.items.size()) return null;
+            int selected=-1;
+            for (int i=0;i<p.items.size();i++) {
+                Item item=p.items.get(i),previous=prior.items.get(i);
+                if (item.flags!=previous.flags || !MessageDigest.isEqual(item.id,previous.id)) return null;
+                int role=item.flags & 29;
+                if (role==17 && selected==-1) selected=i;
+                else if (role!=28) return null;
+            }
+            if (selected<0) return null;
+            byte[] result=new byte[64];
+            System.arraycopy(p.items.get(selected).id,0,result,0,32);
+            System.arraycopy(p.items.get(selected==0?1:0).id,0,result,32,32);
+            return result;
+        }
+        return null;
+    }
+
     static void compareMarks(Activity a, Message request, Message reply, BooleanSupplier live,
                              Runnable done) {
         View decor = a.getWindow().getDecorView();
@@ -1511,7 +1612,8 @@ final class TabProbe {
         Handler handler = new Handler(Looper.getMainLooper());
         handler.postDelayed(new Runnable() {
             byte[][] first;
-            int chosen, capabilities, pagePosition;
+            int chosen, pagePosition;
+            long capabilities;
             javax.crypto.SecretKey key;
 
             boolean ready() {
@@ -1549,10 +1651,13 @@ final class TabProbe {
                     finally { root.setQueryFromAppProcessEnabled(decor,false); }
                     if (!ready() || SystemClock.elapsedRealtime() >= until) { done.run(); return; }
                     int count = p.items.size();
-                    int status = p.checkMarks(reply.getData(),first == null ? 1 : 2);
+                    String document = input.getString("key");
+                    int status = p.checkMarks(reply.getData(),first == null ? 1 : 2,
+                            document != null && document.startsWith("ms-space-"));
                     if (status != 1) { finish(status); return; }
                     byte[][] ids = new byte[count][];
-                    int selected = -1, bits = 0, shape = 0;
+                    int selected = -1, shape = 0;
+                    long bits = 0;
                     for (int i=0; i<count; i++) {
                         Item item = p.items.get(i);
                         if ((item.flags & 16) == 0) { finish(2); return; }

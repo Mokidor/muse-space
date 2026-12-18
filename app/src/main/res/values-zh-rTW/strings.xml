@@ -55,5 +55,5 @@
     <string name="help_source">GitHub 原始碼</string>
     <string name="help_no_browser">無法開啟連結，請長按網址複製。</string>
     <string name="help_shortcuts">如何設定 Space 捷徑</string>
-    <string name="help_steps">在 Muse 的目標 Space 選單中選擇 Add shortcut。點選桌面圖示，連結對應的 A 或 B 工作。\n\n如果選擇新增工作，請手動進入目標 Space，按主畫面鍵，再點選同一圖示確認。之後點選會回到該工作上次停留的頁面。程序結束後的復原需在「Space 桌面直达」中另外設定。</string>
+    <string name="help_steps">在目標 Space 選擇 Add shortcut，加入桌面後點選圖示。若開啟錯誤頁面，在 Muse Space 切到對應分身，從右上角選單選擇「一键修复快捷方式」。換帳號前請在結果中點「清除记录」。</string>
 </resources>

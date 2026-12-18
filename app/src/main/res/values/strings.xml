@@ -57,6 +57,6 @@
     <string name="help_source">Source on GitHub</string>
     <string name="help_no_browser">Cannot open the link. Touch and hold the address to copy it.</string>
     <string name="help_shortcuts">Space shortcuts</string>
-    <string name="help_steps">In Muse, open the Space menu and choose Add shortcut. Tap the icon and link the matching A or B task.\n\nFor a new task, open the Space manually, press Home, then tap the same icon and confirm. A shortcut resumes the last page in its task. Recovery after process loss requires separate setup in Space 桌面直达.</string>
+    <string name="help_steps">Choose Add shortcut inside a Space, then tap its icon. If it opens the wrong page, switch to that clone in Muse Space and choose 一键修复快捷方式 from the top-right menu. Clear its records before changing accounts.</string>
     <string name="help_repo_url" translatable="false">https://github.com/leojinliu/muse-space</string>
 </resources>

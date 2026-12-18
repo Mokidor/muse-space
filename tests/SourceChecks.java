@@ -14,7 +14,7 @@ import static top.niunaijun.blackboxa.view.main.PinTest.*;
 
 public final class SourceChecks {
     static final String uri="https://agent.meta.ai/space/CaSe?color=AbC%2Ba&x=1#Exact";
-    static final ShortcutInfo[] original=new ShortcutInfo[2];
+    static final ShortcutInfo[] original=new ShortcutInfo[5];
     static ShortcutInfo input(int i,String raw){
         ShortcutInfo guest=new ShortcutInfo();
         guest.id="original-"+i;
@@ -53,22 +53,52 @@ public final class SourceChecks {
         Intent view=old.target;
         view.setComponent(new android.content.ComponentName(host,ShortcutActivity.class));
         view.setAction(Intent.ACTION_MAIN);
-        AlertDialog.accept=true;
-        MusePins.INSTANCE.offerUpgrade(host,8,()->true);
-        assert AlertDialog.prompts==0 && pins.updates==0;
-        MusePins.INSTANCE.offerUpgrade(host,7,()->false);
+        var m=MusePins.INSTANCE;
+        var clone=new ShortcutInfo();
+        clone.id="b_7_com.facebook.aura_clone";
+        clone.target=new Intent(host,ShortcutActivity.class).setAction(Intent.ACTION_MAIN)
+            .putExtra("pkg",SpacePin.MUSE).putExtra("userId",7);
+        pins.saved.put(clone.id,clone);
+        assert m.candidates(host,8).isEmpty();
+        assert m.candidates(host,7).equals(List.of(old));
+        assert m.repairOne(host,7,old,()->false)==MusePins.Result.UNAVAILABLE;
         assert pins.updates==0;
-        AlertDialog.accept=false;
-        MusePins.INSTANCE.offerUpgrade(host,7,()->true);
+        pins.ignore=true;
+        assert m.repairOne(host,7,old,()->true)==MusePins.Result.UNAVAILABLE;
         assert pins.updates==0;
-        AlertDialog.accept=true;
-        MusePins.INSTANCE.offerUpgrade(host,7,()->true);
+        pins.ignore=false;
+        assert m.repairOne(host,7,old,()->true)==(android.os.Build.VERSION.SDK_INT>=34?
+            MusePins.Result.ADD:MusePins.Result.UPDATED);
         assert pins.updates==1 && pins.requests==0;
         assert pins.last.id.equals(old.id);
-        assert MusePins.INSTANCE.valid(host,pins.last.target.action,pins.getPinnedShortcuts());
+        assert m.valid(host,pins.last.target.action,pins.getPinnedShortcuts());
+        assert (uri+0).equals(pins.last.target.getStringExtra("target_intent_uri"));
         assert DualLedger.read(host,0)==null && DualLedger.read(host,1)==null;
-        assert Activity.launched.isEmpty();
-        System.out.println("PASS legacy pin migration, wrong user, manager lost focus, cancel, update without auto-binding");
+        assert Activity.launched.isEmpty() && AlertDialog.prompts==0;
+        assert pins.saved.get(clone.id)==clone;
+        System.out.println("PASS one-tap legacy repair skips clone and other user, handles focus loss and ignored updates");
+        var other=publish(1);
+        var third=publish(2);
+        other.enabled=false;
+        third.target.setFlags(0).putExtra(NONCE,"keep-it");
+        for(var pin:m.candidates(host,7))m.repairOne(host,7,pin,()->true);
+        assert pins.updates==2 && pins.last.id.equals(third.id);
+        assert pins.last.target.getStringExtra(NONCE).equals("keep-it");
+        assert (uri+2).equals(pins.last.target.getStringExtra("target_intent_uri"));
+        assert (pins.last.target.flags&0x18810000)==0x18810000;
+        for(var pin:m.candidates(host,7))m.repairOne(host,7,pin,()->true);
+        assert pins.updates==2 && pins.requests==0 && !other.enabled;
+        System.out.println("PASS mixed identical names, third pin flag repair, nonce preserved, repeat without writes");
+        pins.saved.clear();
+        var older=publish(0);
+        older.target.setFlags(0);
+        var manager=DualLab.INSTANCE;
+        manager.show(host,()->7);
+        for(int i=0;i<500 && AlertDialog.prompts==0;i++)Thread.sleep(20);
+        assert AlertDialog.prompts==1 && AlertDialog.message.contains("已检查 1 个图标"):AlertDialog.message;
+        assert pins.updates==3 && pins.requests==0 && Activity.launched.isEmpty();
+        assert AlertDialog.message.contains("Add shortcut") && !AlertDialog.message.contains("CaSe");
+        System.out.println("PASS menu runs repair before its only result dialog, no incoming URI disclosed");
     }
 
     static void repair()throws Exception{
@@ -96,11 +126,17 @@ public final class SourceChecks {
         // but the association still points at the original private action.
         DualLedger ledger=DualLedger.read(host,0);
         DualLedger.link(host,ledger,pinned.target.action,previous,false);
-        reject(pinned.target);
-        assert top.niunaijun.blackbox.DualRelay.publish(0,7,a.binding.id,null);
-        a.pin();
+        String untouched=DualLedger.read(host,1).bound;
         assert start(pinned.target).finished;a.resume();
         assert am.moved.equals(List.of(41,41,42,41));
+        assert renewed.target.action.equals(DualLedger.read(host,0).bound);
+        DualLedger.link(host,ledger,pinned.target.action,previous,false);
+        System.out.println("PASS stale alias repaired on tap and original task restored without a dialog");
+        assert MusePins.INSTANCE.repairOne(host,7,pinned,()->true)==MusePins.Result.UPDATED;
+        assert MusePins.INSTANCE.repairOne(host,7,pinned,()->true)==MusePins.Result.CHECKED;
+        assert DualLedger.read(host,1).bound.equals(untouched) && pins.updates==1;
+        assert start(pinned.target).finished;a.resume();
+        assert am.moved.equals(List.of(41,41,42,41,41));
         System.out.println("PASS explicit repair of stale 1.2.1 record restores original alias");
 
         DualBinding next=new DualBinding(0,a.state,a.binding.key,a.binding.proxy,DualLedger.read(host,0));
@@ -120,12 +156,462 @@ public final class SourceChecks {
         System.out.println("PASS missing/disabled source and ineffective launcher update cannot rotate the association");
     }
 
-    static void setup()throws Exception{
-        ShortcutInfo a=publish(0);
+    static final SpaceSessions extra=SpaceSessions.INSTANCE;
+    static final SessionRecovery.Companion records=SessionRecovery.Companion;
+    static final String[] tags={"tab-a","tab-b","tab-c","tab-d","tab-e"};
+    static android.view.accessibility.AccessibilityNodeInfo[] tabs(AuraMainActivity g,int active,int count){
+        var nodes=new android.view.accessibility.AccessibilityNodeInfo[count];
+        for(int k=0;k<count;k++) nodes[k]=MarkChecks.item(tags[k],k==active);
+        TabChecks.tree(g.window.decor,nodes);
+        return nodes;
+    }
+
+    static void seedExtras()throws Exception{
+        MarkChecks.setup();
+        for(int i=0;i<5;i++){
+            var p=publish(i);
+            assert start(p.target).finished;
+            Intent doc=Activity.launched.get(i);
+            AuraMainActivity g=new AuraMainActivity();g.task=41+i;
+            DualWatch.attach(g.task,BlackBoxCore.observer,doc.key);
+            var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+            DualWatch.event(g,1);DualWatch.event(g,2);DualWatch.event(g,3);
+            assert doc.key.startsWith("ms-space-") && AlertDialog.prompts==i;
+            assert records.undecided(host,7,p.target.action);
+            tabs(g,i,Math.max(2,i+1));
+            android.os.Handler.advance(120000); // no countdown between Home and next desktop tap
+            assert start(p.target).finished && am.moved.get(i)==g.task;
+            assert AlertDialog.prompts==i+1;
+            assert !extra.idle():android.util.Log.events;
+            DualWatch.event(g,2);
+            android.os.Handler.advance(2700);
+            var grant=records.load(host,7,p.target.action);
+            assert extra.idle() && grant!=null:android.util.Log.events;
+            assert !grant.valid(host);
+            DualWatch.event(g,3);
+
+        }
+        assert android.view.accessibility.AccessibilityNodeInfo.total==0 && AlertDialog.prompts==5;
+        assert DualLedger.read(host,0)==null && DualLedger.read(host,1)==null;
+        System.out.println("PASS A through E use identical registration, one confirmation per icon after two minutes, no slots");
+        System.out.println("PASS live locks block cold launches, registration performs no selection");
+    }
+
+    static void recoverExtras(String mode)throws Exception{
+        MarkChecks.setup();
+        for(int i=0;i<5;i++)publish(i);
+        boolean again=mode.contains("Again");
+        if(mode.contains("Boot")) android.provider.Settings.Global.count+=again?2:1;
+        int[] order=mode.contains("Reverse")?new int[]{4,3,2,1,0}:new int[]{2,3,4,0,1};
+        for(int i:order){
+            Intent pin=original[i].target;
+            var saved=records.load(host,7,pin.action);
+            assert saved!=null;
+            int n=Activity.launched.size();
+            if(mode.equals("extraSwap")){
+                java.nio.file.Path dir=host.getNoBackupFilesDir().toPath();
+                String d=original[3].target.action;
+                var donor=dir.resolve("space-restore-v1-7-"+d.substring(d.lastIndexOf('.')+1));
+                var recipient=dir.resolve("space-restore-v1-7-"+pin.action.substring(pin.action.lastIndexOf('.')+1));
+                java.nio.file.Files.copy(donor,recipient,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                assert start(pin).finished && Activity.launched.size()==n;
+                System.out.println("PASS D grant cannot open C even under same user and title");return;
+            }
+            if(mode.equals("extraConflict")){
+                var conflict=am.new AppTask();conflict.info.taskId=41+i;
+                conflict.info.baseIntent=new Intent("test").setIdentifier("different");am.tasks.add(conflict);
+                assert !saved.valid(host) && start(pin).finished && Activity.launched.size()==n && am.moved.isEmpty();
+                System.out.println("PASS recycled task number blocks cold launch");return;
+            }
+            if(mode.equals("extraLostLock")){
+                java.nio.file.Files.delete(host.getNoBackupFilesDir().toPath().resolve("mt19-life-"+saved.getLife()));
+                assert !saved.valid(host) && start(pin).finished && Activity.launched.size()==n;
+                System.out.println("PASS missing lock does not prove guest death");return;
+            }
+            if(mode.equals("extraCorrupt")){
+                var f=new java.io.File(host.getNoBackupFilesDir(),"space-restore-v1-7-"+pin.action.substring(pin.action.lastIndexOf('.')+1));
+                PermitChecks.corrupt(f.toPath());
+                assert start(pin).finished && Activity.launched.size()==n;
+                System.out.println("PASS corrupt per-icon grant rejected");return;
+            }
+            assert saved.valid(host);
+            if(mode.equals("extraBootFlags"))pin.setFlags(0);
+            assert start(pin).finished;
+            if(mode.equals("extraBootFlags")){
+                assert pins.updates==n+1 && pins.last.id.equals(original[i].id) && pins.requests==0;
+                assert pins.last.target.getStringExtra("target_intent_uri").equals(uri+i);
+            }
+            assert Activity.launched.size()==n+1:android.util.Log.events;
+            Intent doc=Activity.launched.get(n);
+            assert doc.key.startsWith("ms-space-") && doc.watch==1;
+            AuraMainActivity g=new AuraMainActivity();g.task=(again?71:51)+i;
+            var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+            DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
+            boolean wrong=mode.equals("extraWrong"), kept=mode.equals("extraKept");
+            var nodes=tabs(g,wrong?1:kept?i:-1,5);
+            if(mode.equals("extraDuplicate"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[i],false),MarkChecks.item(tags[i],false),nodes[0]);
+            if(mode.equals("extraMissing"))TabChecks.tree(g.window.decor,nodes[0],nodes[1]);
+            if(mode.equals("extraBootSlow") || mode.equals("extraBootReorder") || mode.equals("extraBootExpired")){
+                TabChecks.tree(g.window.decor,nodes[i==0?1:0]);
+            }
+            if(mode.startsWith("extraBootRetry"))TabChecks.tree(g.window.decor,nodes[0],nodes[1]);
+            DualWatch.event(g,1);DualWatch.event(g,2);
+            if(mode.equals("extraBootSlow") || mode.equals("extraBootReorder") || mode.equals("extraBootExpired")){
+                android.os.Handler.advance(9000);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==n && !extra.idle():android.util.Log.events;
+                if(mode.equals("extraBootReorder")){
+                    TabChecks.tree(g.window.decor,nodes[1],nodes[0]);
+                    android.os.Handler.advance(1000);
+                    tabs(g,-1,5);android.os.Handler.advance(28000);
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0 && extra.idle();
+                    System.out.println("PASS partial loading order changed, no selection");return;
+                }
+                if(mode.equals("extraBootExpired")){
+                    android.os.Handler.advance(9500);
+                    tabs(g,-1,5);android.os.Handler.advance(18000);
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0 && extra.idle();
+                    System.out.println("PASS no selection after bounded startup cutoff");return;
+                }
+                nodes=tabs(g,-1,5);
+                android.os.Handler.advance(600);
+            }
+            if(mode.startsWith("extraBootRetry")){
+                android.os.Handler.advance(30000);
+                assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                DualWatch.event(g,3);
+                nodes=tabs(g,-1,5);
+                assert start(pin).finished && am.moved.equals(List.of(g.task)) && !extra.idle():android.util.Log.events;
+                assert Activity.launched.size()==1 && AlertDialog.prompts==0;
+                if(mode.equals("extraBootRetryLate"))android.os.Handler.advance(3600);
+                DualWatch.event(g,2);
+                if(mode.equals("extraBootRetryRevoke"))original[i].enabled=false;
+                if(mode.equals("extraBootRetryRevoke") || mode.equals("extraBootRetryLate")){
+                    android.os.Handler.advance(36000);
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                    System.out.println("PASS retry cancelled with expired ticket or disabled icon "+mode);return;
+                }
+            }
+            android.os.Handler.advance(550);
+            if(mode.equals("extraRevoke"))assert extra.clear(7);
+            if(mode.equals("extraPin"))original[i].enabled=false;
+            if(mode.equals("extraDrift"))TabChecks.tree(g.window.decor,nodes[1],nodes[0],nodes[2],nodes[3],nodes[4]);
+            android.os.Handler.advance(950);
+            if(wrong || List.of("extraRevoke","extraDrift","extraDuplicate","extraMissing","extraPin").contains(mode)){
+                android.os.Handler.advance(33000);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==0 && extra.idle();
+                if(mode.equals("extraRevoke"))for(int k=2;k<5;k++)assert records.load(host,7,original[k].target.action)==null;
+                System.out.println("PASS no action on "+mode);return;
+            }
+            for(int k=0;k<5;k++)assert nodes[k].clicks==((k==i&&!kept)?1:0):android.util.Log.events;
+            tabs(g,i,5);
+            android.os.Handler.advance(12000);
+            var refreshed=records.load(host,7,pin.action);
+            assert extra.idle() && !saved.getLife().equals(refreshed.getLife()):android.util.Log.events;
+            assert !refreshed.valid(host);
+            if(mode.equals("extraBootRetry")){
+                assert android.view.accessibility.AccessibilityNodeInfo.total==1 && Activity.launched.size()==1;
+                System.out.println("PASS automatic repair in the same stopped task after failed boot verification");return;
+            }
+            DualWatch.event(g,3);
+            assert start(pin).finished && am.moved.get(n)==g.task;
+            DualWatch.event(g,2);DualWatch.event(g,3);
+        }
+        assert AlertDialog.prompts==0 && Activity.launched.size()==5;
+        System.out.println("PASS all five recover and warm reentry "+mode);
+    }
+
+    static final String NONCE=top.niunaijun.blackbox.PinCapture.EXTRA;
+    static String nonce(ShortcutInfo p){return p.target.getStringExtra(NONCE);}
+    static ShortcutInfo request(int i,boolean update){
+        return Rewrite.run(input(i,uri+i),update);
+    }
+    static FirstPage first(ShortcutInfo p){
+        return FirstPage.Companion.find(host,7,p.target.action);
+    }
+    static void makeFresh(boolean persist)throws Exception{
+        var current=new AuraMainActivity();current.task=17;
+        DualWatch.event(current,2);
+        var list=new ArrayList<String>();
+        for(int i=0;i<5;i++){
+            tabs(current,i,5);
+            assert nonce(request(i,true))==null;
+            var pin=request(i,false);
+            assert nonce(pin)!=null:"no observed selection at pin index "+i;
+            assert first(pin)==null:"an unconfirmed request is not an icon";
+            pins.saved.put(pin.id,pin);
+            assert first(pin)!=null;
+            tabs(current,(i+1)%5,5);
+            var update=request(i,true);
+            assert nonce(update).equals(nonce(pin));
+            pins.saved.put(update.id,update);
+            original[i]=update;
+            list.add(nonce(update));
+        }
+        assert current.window.decor.queries.size()==10;
+        DualWatch.paused(current);
+        assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+        if(persist)java.nio.file.Files.write(host.getNoBackupFilesDir().toPath().resolve("test-launcher"),list);
+        System.out.println("PASS five selected pages on ordinary Muse window, updates preserve targets, zero actions at pin");
+    }
+    static void firstRun(String mode)throws Exception{
+        MarkChecks.setup();
+        if(mode.equals("firstBoot")){
+            android.provider.Settings.Global.count++;
+            var saved=java.nio.file.Files.readAllLines(host.getNoBackupFilesDir().toPath().resolve("test-launcher"));
+            for(int i=0;i<5;i++)publish(i).target.putExtra(NONCE,saved.get(i));
+        } else {
+            makeFresh(mode.equals("firstSeed"));
+            if(mode.equals("firstSeed"))return;
+        }
+        for(int i:new int[]{3,2,0,4,1}){
+            var p=original[i];
+            var grant=first(p);
+            assert grant!=null;
+            assert records.load(host,7,p.target.action)==null;
+            int n=Activity.launched.size();
+            Intent click=new Intent(host,DualEntryActivity.class).setAction(p.target.action)
+                .putExtra(NONCE,nonce(original[(i+1)%5]));
+            assert start(click).finished && Activity.launched.size()==n+1:android.util.Log.events;
+            Intent doc=Activity.launched.get(n);
+            assert doc.watch==1 && doc.key.startsWith("ms-space-") && AlertDialog.prompts==0;
+            AuraMainActivity g=new AuraMainActivity();g.task=60+i;
+            var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+            DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
+            boolean kept=mode.equals("firstKept");
+            var nodes=tabs(g,kept?i:-1,5);
+            if(mode.startsWith("firstRetry"))TabChecks.tree(g.window.decor,nodes[0]);
+            DualWatch.event(g,1);DualWatch.event(g,2);
+            if(mode.startsWith("firstRetry")){
+                android.os.Handler.advance(30000);
+                assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                DualWatch.event(g,3);
+                nodes=tabs(g,-1,5);
+                assert start(p.target).finished && am.moved.equals(List.of(g.task));
+                assert !extra.idle() && Activity.launched.size()==1 && AlertDialog.prompts==0;
+                DualWatch.event(g,2);
+                android.os.Handler.advance(550);
+                if(mode.equals("firstRetryInput")){
+                    g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                    android.os.Handler.advance(30000);
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                    assert records.load(host,7,p.target.action)==null;
+                    System.out.println("PASS user input cancels automatic retry before selection");return;
+                }
+                android.os.Handler.advance(950);
+                assert nodes[i].clicks==1 && android.view.accessibility.AccessibilityNodeInfo.total==1;
+                tabs(g,i,5);
+                android.os.Handler.advance(12000);
+                assert extra.idle() && records.load(host,7,p.target.action)!=null;
+                System.out.println("PASS first pin retries on next tap in original task with no setup dialog");return;
+            }
+            android.os.Handler.advance(550);
+            if(mode.equals("firstRevoke"))p.target.putExtra(NONCE,java.util.UUID.randomUUID().toString());
+            if(mode.equals("firstMissing"))tabs(g,-1,2);
+            android.os.Handler.advance(950);
+            if(mode.equals("firstRevoke") || mode.equals("firstMissing")){
+                android.os.Handler.advance(33000);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                assert records.load(host,7,p.target.action)==null && extra.idle();
+                DualWatch.event(g,3);
+                var fixed=MusePins.INSTANCE.repairOne(host,7,p,()->true);
+                if(mode.equals("firstMissing")){
+                    assert fixed==MusePins.Result.RETRY:fixed;
+                    assert MusePins.INSTANCE.repairOne(host,7,p,()->true)==MusePins.Result.CHECKED;
+                    assert Activity.launched.size()==n+1 && am.moved.isEmpty();
+                    assert start(p.target).finished && Activity.launched.size()==n+2;
+                    assert Activity.launched.get(n+1).watch==1 && AlertDialog.prompts==0;
+                    System.out.println("PASS failed first launch rearmed once, fresh protected document on next tap");
+                }else assert fixed==MusePins.Result.ADD:fixed;
+                System.out.println("PASS selection aborted before commit "+mode);
+                return;
+            }
+            for(int k=0;k<5;k++)assert nodes[k].clicks==((k==i&&!kept)?1:0):android.util.Log.events;
+            assert records.load(host,7,p.target.action)==null;
+            tabs(g,i,5);
+            android.os.Handler.advance(12000);
+            assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+            assert !grant.valid(host);
+            DualWatch.event(g,3);
+            assert start(p.target).finished && am.moved.get(n)==g.task;
+            DualWatch.event(g,2);DualWatch.event(g,3);
+        }
+        assert AlertDialog.prompts==0 && Activity.launched.size()==5 && pins.requests==0;
+        System.out.println("PASS first D/C/A/E/B and warm return without setup, incoming nonce ignored "+mode);
+    }
+
+    static void captureLimits()throws Exception{
+        MarkChecks.setup();
+        var g=new AuraMainActivity();g.task=17;
+        tabs(g,1,3);
+        assert nonce(request(0,false))==null;
+        DualWatch.event(g,2);
+        g.window.decor.focus(false);
+        assert nonce(request(0,false))==null;
+        g.window.decor.focus(true);
+        tabs(g,-1,3);
+        assert nonce(request(0,false))==null;
+        TabChecks.tree(g.window.decor,MarkChecks.item("x",true),MarkChecks.item("y",true));
+        assert nonce(request(0,false))==null;
+        TabChecks.tree(g.window.decor,MarkChecks.item("x",true),MarkChecks.item("x",false));
+        assert nonce(request(0,false))==null;
+        tabs(g,1,3)[1].resource=null;
+        assert nonce(request(0,false))==null;
+        tabs(g,1,3);
+        var pending=request(0,false);
+        assert nonce(pending)!=null && first(pending)==null;
+        DualWatch.paused(g);
+        var later=request(0,false);
+        assert nonce(later)==null;
+        pins.saved.put(later.id,later);
+        assert first(later)==null;
+        System.out.println("PASS absent/paused/unfocused, chat, duplicate, multi-selected, inconsistent, cancelled pin fall back");
+        pins.saved.clear();
+        DualWatch.event(g,2);
+        var x=request(0,false);pins.saved.put(x.id,x);
+        var y=request(1,false);pins.saved.put(y.id,y);
+        String old=nonce(y);
+        y.target.putExtra(NONCE,nonce(x));
+        assert first(y)==null;
+        y.target.putExtra(NONCE,old);
+        String raw=y.target.getStringExtra("target_intent_uri");
+        y.target.putExtra("target_intent_uri",raw+"x");assert first(y)==null;
+        y.target.putExtra("target_intent_uri",raw);
+        assert first(y)!=null;
+        extra.reset(host,7,y.target.action);
+        assert first(y)==null && first(x)!=null;
+        assert DualLab.INSTANCE.clearOwned(host,8) && first(x)!=null;
+        assert DualLab.INSTANCE.clearOwned(host,7) && first(x)==null;
+        System.out.println("PASS clear records scoped to selected profile, no cross-user change");
+        System.out.println("PASS nonce swap and URI change rejected, individual and profile reset invalidate pending proof");
+    }
+
+    static void options()throws Exception{
+        MarkChecks.setup();
+        var p=publish(0);
+        assert start(p.target).finished && AlertDialog.prompts==0;
+        var doc=Activity.launched.get(0);
+        var g=new AuraMainActivity();g.task=41;
+        var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+        DualWatch.attach(g.task,BlackBoxCore.observer,doc.key);
+        DualWatch.event(g,1);DualWatch.event(g,2);DualWatch.event(g,3);
+        String key=p.target.action;
         AlertDialog.cancel=true;
-        assert start(a.target).finished && AlertDialog.prompts==1;
-        assert Activity.launched.isEmpty() && DualLedger.read(host,0)==null;
+        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
         AlertDialog.cancel=false;
+        AlertDialog.during=()->p.enabled=false;
+        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
+        p.enabled=true;
+        AlertDialog.during=()->p.label="Changed";
+        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
+        p.label="Same title";
+        AlertDialog.during=()->card.info.taskId=42;
+        assert start(p.target).finished && am.moved.isEmpty() && records.undecided(host,7,key);
+        card.info.taskId=41;
+        System.out.println("PASS cancel or changed pin, label or task during consent has no side effects");
+        AlertDialog.choice=1;
+        assert start(p.target).finished && am.moved.size()==1 && extra.idle();
+        DualWatch.event(g,2);DualWatch.event(g,3);
+        int prompts=AlertDialog.prompts;
+        assert MusePins.INSTANCE.repairOne(host,7,p,()->true)==MusePins.Result.CHECKED;
+        assert !records.undecided(host,7,key) && records.load(host,7,key)==null;
+        assert start(p.target).finished && am.moved.size()==2 && AlertDialog.prompts==prompts;
+        DualWatch.event(g,2);DualWatch.event(g,3);
+        assert !records.undecided(host,7,key) && records.load(host,7,key)==null;
+        var other=publish(1);
+        assert records.undecided(host,7,other.target.action);
+        records.decline(host,7,other.target.action);
+        extra.reset(host,7,key);
+        assert records.undecided(host,7,key) && !records.undecided(host,7,other.target.action);
+        System.out.println("PASS decline is persistent, scoped to exact icon, individually reversible");
+        AlertDialog.choice=0;
+        tabs(g,-1,3);
+        assert start(p.target).finished && !extra.idle();
+        DualWatch.event(g,2);android.os.Handler.advance(2300);DualWatch.event(g,3);
+        assert extra.idle() && records.undecided(host,7,key);
+        android.os.Handler.advance(4200);
+        tabs(g,0,3);
+        assert start(p.target).finished && !extra.idle();
+        DualWatch.event(g,2);android.os.Handler.advance(2700);DualWatch.event(g,3);
+        assert extra.idle() && records.load(host,7,key)!=null;
+        assert start(p.target).finished && AlertDialog.prompts==prompts+2;
+        DualWatch.event(g,2);DualWatch.event(g,3);
+        assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+        System.out.println("PASS no target leaves consent unset, next retry survives stale timer, then no further prompt");
+        extra.reset(host,7,key);
+        assert records.undecided(host,7,key) && records.load(host,7,key)==null;
+        assert !records.undecided(host,7,other.target.action);
+        System.out.println("PASS per-icon revoke preserves sibling and leaves live page available");
+    }
+
+    static void multiple() throws Exception {
+        ShortcutInfo[] source=new ShortcutInfo[5];
+        AuraMainActivity[] guests=new AuraMainActivity[5];
+        android.os.Binder[] observers=new android.os.Binder[5];
+        for(int i=0;i<source.length;i++){
+            // Seed two classic links using the compatible pre-14 path, then upgrade.
+            android.os.Build.VERSION.SDK_INT=i<2?33:35;
+            AlertDialog.choice=i<2?0:1;
+            ShortcutInfo p=source[i]=publish(i);
+            assert start(p.target).finished;
+            assert Activity.launched.size()==i+1:android.util.Log.events;
+            assert AlertDialog.prompts==Math.max(0,i-2) && pins.requests==0;
+            Intent wrapper=Activity.launched.get(i);
+            assert wrapper.key.startsWith(i<2?"ms-dual-":"ms-space-");
+            assert ((wrapper.flags&Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS)!=0)==(i<2);
+            assert top.niunaijun.blackbox.DualAudit.retained(wrapper);
+            assert !top.niunaijun.blackbox.DualAudit.canDispatch(wrapper,7,"com.facebook.aura",true,false,true);
+            assert top.niunaijun.blackbox.DualAudit.canDispatch(wrapper,7,"com.facebook.aura",true,true,true);
+            AuraMainActivity g=guests[i]=new AuraMainActivity();g.task=41+i;
+            observers[i]=(android.os.Binder)BlackBoxCore.observer;
+            DualWatch.attach(g.task,BlackBoxCore.observer,wrapper.key);
+            DualWatch.event(g,1);DualWatch.event(g,2);DualWatch.event(g,3);
+            ActivityManager.AppTask task=am.new AppTask();
+            task.info.taskId=g.task;task.info.baseIntent=wrapper;am.tasks.add(task);
+            assert start(p.target).finished;
+            assert am.moved.size()==i+1 && am.moved.get(i)==41+i:am.moved;
+            DualWatch.event(g,2);DualWatch.event(g,3);
+        }
+        assert ColdCards.Companion.scan(host,null,null).getIssue().equals("docs_extra");
+        assert AlertDialog.prompts==3 && pins.requests==0 && pins.updates==0;
+        System.out.println("PASS five distinct original icons, same label/user, zero slot prompts or extra pins");
+        for(int i:new int[]{4,0,2,1,3,4,2,0,1}) {
+            int n=am.moved.size();
+            assert start(source[i].target).finished;
+            assert am.moved.size()==n+1 && am.moved.get(n)==41+i:am.moved;
+            DualWatch.event(guests[i],2);DualWatch.event(guests[i],3);
+        }
+        assert BlackBoxCore.prepares==5 && AlertDialog.prompts==3;
+        System.out.println("PASS warm E/A/C/B/D/E/C/A/B switch, no new launches");
+        Field f=SpaceSessions.class.getDeclaredField("sessions");f.setAccessible(true);
+        Map<?,?> sessions=(Map<?,?>)f.get(null);
+        assert sessions.size()==3;
+        observers[2].responding=false;
+        sessions.remove(source[2].target.action);
+        int n=am.moved.size();
+        assert start(source[2].target).finished;
+        assert am.moved.size()==n+1 && am.moved.get(n)==43 && BlackBoxCore.prepares==5:am.moved;
+        DualWatch.event(guests[2],2);DualWatch.event(guests[2],3);
+        System.out.println("PASS manager loss reattaches original C using live guest proof");
+        n=am.moved.size();
+        source[3].enabled=false;
+        assert start(source[3].target).finished;
+        source[3].enabled=true;
+        am.tasks.get(3).info.taskId=41;
+        assert start(source[3].target).finished;
+        am.tasks.get(3).info.taskId=44;
+        assert am.moved.size()==n && BlackBoxCore.prepares==5;
+        assert SpaceSessions.INSTANCE.clear(7) && sessions.isEmpty();
+        assert start(source[1].target).finished;
+        assert am.moved.get(n)==42 && BlackBoxCore.prepares==5;
+        DualWatch.event(guests[1],2);DualWatch.event(guests[1],3);
+        assert start(source[2].target).finished;
+        assert BlackBoxCore.prepares==6 && am.moved.size()==n+1;
+        System.out.println("PASS disabled and recycled task rejected, clear extras preserves A/B, C gets a fresh document");
+    }
+
+    static void setup()throws Exception{
+        android.os.Build.VERSION.SDK_INT=33;
+        ShortcutInfo a=publish(0);
         assert start(a.target).finished;
         assert Activity.launched.size()==1 && BlackBoxCore.prepares==1;
         assert DualLedger.read(host,0)==null;
@@ -140,27 +626,32 @@ public final class SourceChecks {
         assert am.moved.equals(List.of(41)):am.moved;
         assert DualLedger.read(host,0).primary;
         DualWatch.event(guest,2);DualWatch.event(guest,3);
-        assert start(a.target).finished && AlertDialog.prompts==3;
+        assert start(a.target).finished && AlertDialog.prompts==0;
         DualWatch.event(guest,2);DualWatch.event(guest,3);
         assert pins.requests==0 && am.moved.equals(List.of(41,41));
-        System.out.println("PASS cancel, first tap, new A, Home, confirm, resume without another pin or dialog");
+        System.out.println("PASS first tap, auto A, Home, automatic binding without another pin or dialog");
+        android.os.Build.VERSION.SDK_INT=35;
         Pair b=new Pair(1,42);
         b.pin();
         ShortcutInfo originalB=publish(1);
         assert start(originalB.target).finished;
-        b.resume();
-        assert !DualLedger.read(host,1).primary && AlertDialog.prompts==5;
-        assert start(originalB.target).finished;
-        b.resume();
-        assert AlertDialog.prompts==5 && pins.requests==1 && am.moved.equals(List.of(41,41,42,42));
-        System.out.println("PASS first tap, choose existing B, confirm, resume through alias, no extra pin");
+        assert DualLedger.read(host,1).source==null;
+        assert AlertDialog.prompts==0 && pins.requests==1 && am.moved.equals(List.of(41,41));
+        assert Activity.launched.size()==2 && Activity.launched.get(1).key.startsWith("ms-space-");
+        System.out.println("PASS new pin creates independent document without prompting or adopting old B");
     }
 
     public static void main(String[] args)throws Exception{
         slot=Class.forName(DualLab.class.getName()+"$Slot");
         Field f=DualLab.class.getDeclaredField("slots");f.setAccessible(true);
         slots=(Object[])f.get(null);
+        if(args[0].startsWith("first")){firstRun(args[0]);return;}
+        if(args[0].equals("captureLimits")){captureLimits();return;}
+        if(args[0].equals("options")){options();return;}
+        if(args[0].equals("extraSeed")){seedExtras();return;}
+        if(args[0].startsWith("extra")){recoverExtras(args[0]);return;}
         if(args[0].equals("legacy")){legacy();return;}
+        if(args[0].equals("multiple")){multiple();return;}
         if(args[0].equals("repair")){repair();return;}
         if(args[0].equals("setup")){setup();return;}
         for(String bad:List.of("http://agent.meta.ai/space/Ab","https://agent.meta.ai.evil/space/Ab",

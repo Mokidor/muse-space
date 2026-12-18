@@ -8,11 +8,13 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:orderInCategory="10"
         android:id="@+id/main_setting"
         android:title="@string/setting"
         app:showAsAction="never" />
 
     <item
+        android:orderInCategory="20"
         android:id="@+id/main_help"
         android:title="@string/help_title"
         app:showAsAction="never" />

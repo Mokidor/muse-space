@@ -200,11 +200,18 @@ public final class DualAudit {
         } catch (Exception ignored) { }
     }
 
+    // A/B owns all retained recovery documents. Other Space windows are
+    // session-only, but need the same observer handoff and replay protection.
+    public static boolean managed(String key) {
+        return key != null && (key.startsWith("ms-dual-") || key.startsWith("ms-space-"));
+    }
+
     // A retained, empty document must never fall through to a new launcher or a proxy resend.
     public static boolean retained(Intent intent) {
         return SpaceTrace.shortcuts() && Build.VERSION.SDK_INT >= 29 && intent != null
-                && intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-")
-                && (intent.getFlags() & Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS) != 0;
+                && managed(intent.getIdentifier())
+                && (intent.getIdentifier().startsWith("ms-space-") ||
+                    (intent.getFlags() & Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS) != 0);
     }
 
     public static boolean canDispatch(Intent wrapper, int user, String pkg, boolean hasTarget,

@@ -1,0 +1,228 @@
+package top.niunaijun.blackboxa.view.main
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.os.*
+import android.provider.Settings
+import android.util.AtomicFile
+import androidx.annotation.RequiresApi
+import top.niunaijun.blackbox.DualLife
+import top.niunaijun.blackbox.DualWatch
+import top.niunaijun.blackbox.MarkKey
+import java.io.*
+import java.security.MessageDigest
+import top.niunaijun.blackbox.PinCapture
+
+/** Initial pin and verified recovery are different authorities. Only a recovered
+ * document needs to show that its former guest process has actually exited. */
+@RequiresApi(34)
+internal sealed interface PageGrant {
+    val source: String
+    val user: Int
+    val scope: String
+    val ids: List<ByteArray>
+    fun valid(app: Context): Boolean
+}
+
+@RequiresApi(34)
+internal class FirstPage private constructor(override val source: String, override val user: Int,
+        override val scope: String, private val nonce: String, private val body: ByteArray) : PageGrant {
+    override val ids = listOf(body.copyOfRange(0,32),body.copyOfRange(32,64))
+
+    override fun valid(app: Context): Boolean {
+        val current = find(app,user,source) ?: return false
+        return current.scope == scope && nonce == current.nonce && MessageDigest.isEqual(current.body,body)
+    }
+
+    companion object {
+        fun find(app: Context, user: Int, source: String): FirstPage? = runCatching {
+            if (!SessionRecovery.undecided(app,user,source) || !ColdPlan.safe(app)) return null
+            val pins = MusePins.list(app)
+            if (MusePins.user(source) != user || MusePins.resolve(app,source,pins) != null) return null
+            val pin = pins.single { it.intent?.action == source }
+            val nonce = pin.intent?.getStringExtra(PinCapture.EXTRA) ?: return null
+            val body = PinCapture.read(app,user,source,pin) ?: return null
+            FirstPage(source,user,SessionRecovery.owner(user),nonce,body)
+        }.getOrNull()
+    }
+}
+
+@RequiresApi(34)
+internal class SessionRecovery private constructor(override val user: Int, override val source: String,
+        override val scope: String, val life: String, override val ids: List<ByteArray>, private val boot: Int,
+        private val task: Int, private val document: ByteArray, private val proxy: ByteArray) : PageGrant {
+    private fun bytes() = ByteArrayOutputStream().apply {
+        DataOutputStream(this).use { out ->
+            out.writeUTF(life)
+            out.writeInt(boot)
+            out.writeInt(task)
+            out.write(document)
+            out.write(proxy)
+            ids.forEach { out.write(it) }
+        }
+    }.toByteArray()
+
+    private fun sign(body: ByteArray) =
+        MarkKey.mac(MarkKey.derive(scope,"extra-record"),"v1/$user/$source",body)
+
+    fun matches(b: DualBinding) = b.index == 2 && b.user == user && b.task == task &&
+        hash(b.key).contentEquals(document) && hash((b.proxy as android.content.ComponentName).flattenToString()).contentEquals(proxy)
+
+    // The previous task is evidence only. Never remove it or launch by its old number.
+    override fun valid(app: Context): Boolean {
+        if (count(app) < boot || owner(user) != scope || !safe(app,user,source) ||
+            DualLife.inspect(app,life) != DualLife.State.RELEASED ||
+            load(app,user,source)?.bytes()?.contentEquals(bytes()) != true) return false
+        val tasks = app.getSystemService(ActivityManager::class.java).appTasks.map { requireNotNull(it.taskInfo) }
+        val found = tasks.filter {
+            it.taskId == task || requireNotNull(it.baseIntent).identifier?.let { key -> hash(key).contentEquals(document) } == true
+        }
+        if (found.isEmpty()) return true
+        val old = found.singleOrNull() ?: return false
+        val base = old.baseIntent ?: return false
+        val cmp = base.component ?: return false
+        return old.taskId == task && cmp.packageName == app.packageName &&
+            base.identifier?.let { hash(it).contentEquals(document) } == true &&
+            hash(cmp.flattenToString()).contentEquals(proxy) && base.action == null && base.data == null &&
+            base.flags and Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS == 0 &&
+            ((!old.isRunning && old.numActivities == 0 && old.topActivity == null) ||
+                (old.numActivities == 1 && (old.topActivity == null || old.topActivity == cmp) &&
+                    (count(app) == boot || (!old.isRunning && old.topActivity == null))))
+    }
+
+    companion object {
+        // Separate KeyStore domain. Resetting or learning A/B never rotates this key.
+        fun owner(user: Int) = PinCapture.scope(user)
+        private fun count(app: Context) = Settings.Global.getInt(app.contentResolver,Settings.Global.BOOT_COUNT,-1)
+        private fun hash(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
+        private fun prefix(user: Int) = "space-restore-v1-$user-"
+        private fun file(app: Context, user: Int, source: String): AtomicFile {
+            val digest = source.substringAfterLast('.')
+            require(MusePins.user(source) == user && digest.matches(Regex("[0-9a-f]{64}")))
+            return AtomicFile(File(app.noBackupFilesDir,prefix(user)+digest))
+        }
+
+        private fun skipFile(app: Context, user: Int, source: String) =
+            File(file(app,user,source).baseFile.path+".skip")
+
+        // A decline is local to this exact pin and can never grant a selection.
+        fun undecided(app: Context, user: Int, source: String) =
+            !file(app,user,source).baseFile.exists() && !skipFile(app,user,source).exists()
+
+        fun decline(app: Context, user: Int, source: String) {
+            check(safe(app,user,source) && undecided(app,user,source))
+            check(skipFile(app,user,source).createNewFile())
+        }
+
+        fun reset(app: Context, user: Int, source: String) {
+            check(safe(app,user,source))
+            PinCapture.discard(app,user,source)
+            file(app,user,source).delete()
+            skipFile(app,user,source).delete()
+            check(undecided(app,user,source))
+        }
+
+        fun label(pin: android.content.pm.ShortcutInfo) = pin.shortLabel?.toString()?.take(48)
+            ?.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: "Space"
+
+        fun clear(app: Context, user: Int): Boolean {
+            val files = app.noBackupFilesDir.listFiles() ?: return false
+            return files.filter { it.name.startsWith(prefix(user)) }.all { it.delete() || !it.exists() }
+        }
+
+        fun safe(app: Context, user: Int, source: String) = ColdPlan.safe(app) && ColdPlan.installed(user) &&
+            MusePins.user(source) == user && MusePins.resolve(app,source,MusePins.list(app)) == null
+
+        fun load(app: Context, user: Int, source: String): SessionRecovery? {
+            val store = file(app,user,source)
+            if (!store.baseFile.exists()) return null
+            val raw = store.openRead().use { input ->
+                require(input.channel.size() in 1L..512L)
+                input.readBytes()
+            }
+            val input = DataInputStream(raw.inputStream())
+            val life = input.readUTF()
+            val boot = input.readInt()
+            val task = input.readInt()
+            fun field() = ByteArray(32).also { input.readFully(it) }
+            val key = field()
+            val proxy = field()
+            val ids = listOf(field(),field())
+            val mac = field()
+            require(input.read() == -1 && boot >= 0 && task >= 0 && !ids[0].contentEquals(ids[1]))
+            val record = SessionRecovery(user,source,owner(user),life,ids,boot,task,key,proxy)
+            require(MessageDigest.isEqual(record.sign(record.bytes()),mac))
+            return record
+        }
+
+        fun save(app: Context, source: String, b: DualBinding, life: String, ids: List<ByteArray>) {
+            require(b.index == 2 && b.icon == null && safe(app,b.user,source) && count(app) >= 0 &&
+                DualLife.inspect(app,life) == DualLife.State.HELD)
+            val record = SessionRecovery(b.user,source,owner(b.user),life,ids,count(app),b.task,
+                hash(b.key),hash((b.proxy as android.content.ComponentName).flattenToString()))
+            val store = file(app,b.user,source)
+            val body = record.bytes()
+            val mac = record.sign(body)
+            val output = store.startWrite()
+            try {
+                output.write(body)
+                output.write(mac)
+                store.finishWrite(output)
+            } catch (e: Exception) {
+                store.failWrite(output)
+                throw e
+            }
+            check(load(app,b.user,source)?.bytes()?.contentEquals(body) == true)
+            PinCapture.discard(app,b.user,source)
+        }
+
+        // The visible guest has to prove the same unique selection twice, a second apart.
+        fun observe(app: Context, source: String, b: DualBinding, life: String, observer: IBinder,
+                    resume: IBinder, live: () -> Boolean, done: (Boolean) -> Unit) {
+            val scope = owner(b.user)
+            PinCapture.ensure(app,scope)
+            val ticket = Binder()
+            val end = SystemClock.elapsedRealtime()+6200L
+            val reply = Handler(Looper.getMainLooper()) { msg ->
+                if (!live()) return@Handler true
+                val ok = runCatching {
+                    val out = msg.data
+                    check(msg.what == DualWatch.MARKS && SystemClock.elapsedRealtime() < end &&
+                        b.confirms(msg.arg1,msg.arg2,out.getBinder("process"),out.getBinder("instance")) &&
+                        out.getBinder("resume") === resume && out.getBinder("markTicket") === ticket)
+                    fun n(k: String) = out.getInt("mark$k",-1)
+                    val size = n("Count")
+                    val at = n("Selected")
+                    check(size in 2..10 && at in 0 until size && n("Frame")==2 && n("Status")==1 &&
+                        n("Risk")==0 && n("On")==1 && n("Tabs")==size && n("Pages") in 0..1 &&
+                        n("Raw")==size+n("Pages") && n("Tags")==n("Raw") && n("Resources")==n("Raw") &&
+                        n("Clickable")==size-1 && n("Actions")==size-1 && !out.containsKey("mark$size"))
+                    val reserved = MarkKey.mac(MarkKey.derive(scope,"tags"),"marker",MarkKey.PAGE.toByteArray())
+                    val marks = List(size) { i ->
+                        val flags = n("Flags$i")
+                        check(flags in 16..31 && flags and 29 == (if (i==at) 17 else 28))
+                        requireNotNull(out.getByteArray("mark$i")).also { check(it.size==32 && !it.contentEquals(reserved)) }
+                    }
+                    check(marks.indices.all { i -> (0 until i).none { marks[i].contentEquals(marks[it]) } })
+                    check(owner(b.user)==scope && live() && SystemClock.elapsedRealtime()<end)
+                    save(app,source,b,life,listOf(marks[at],marks[if (at==0) 1 else 0]))
+                }.isSuccess
+                done(ok)
+                true
+            }
+            Messenger(b.instance as IBinder).send(Message.obtain(null,DualWatch.READ_MARKS,b.task,b.user).apply {
+                replyTo = Messenger(reply)
+                data.putBinder("markTicket",ticket)
+                data.putBinder("process",b.process as IBinder)
+                data.putBinder("instance",b.instance as IBinder)
+                data.putBinder("observer",observer)
+                data.putBinder("resume",resume)
+                data.putString("markScope",scope)
+                data.putString("key",b.key)
+                data.putLong("end",end)
+            })
+        }
+    }
+}

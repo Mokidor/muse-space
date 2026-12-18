@@ -168,6 +168,7 @@ public class IShortcutManagerProxy extends BinderInvocationStub {
                     launchIntent.setClassName(BlackBoxCore.getHostPkg(),
                             "top.niunaijun.blackboxa.view.main.DualEntryActivity");
                     launchIntent.setAction(key);
+                    top.niunaijun.blackbox.PinCapture.decorate(hostCtx,launchIntent,shortcutId,bUserId,update);
                     launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
                             | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                 } catch (Exception unavailable) {

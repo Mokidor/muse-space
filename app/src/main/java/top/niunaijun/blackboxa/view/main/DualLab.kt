@@ -41,7 +41,7 @@ internal object DualLab {
     private var lastDirect = ""
     private var lastUser = -1
 
-    fun limitIdle() = !busy && !dispatching && running == null && TabLab.idle() &&
+    fun limitIdle() = SpaceSessions.idle() && !busy && !dispatching && running == null && TabLab.idle() &&
         joining.none { it } && slots.none { it?.state?.pending() == true }
 
     fun directEnabled(user: Int) = direct?.user == user
@@ -399,8 +399,19 @@ internal object DualLab {
         }
     }
 
+    internal suspend fun confirmSession(binding: DualBinding, observer: IBinder?, life: ((String?) -> Unit)?): Boolean {
+        check(binding.index == 2 && binding.icon == null && binding.key.startsWith("ms-space-"))
+        return confirm(binding,observer,life=life)
+    }
+
+    internal suspend fun confirmRetry(binding: DualBinding, owner: IBinder, ticket: IBinder): Boolean {
+        check(binding.index == 2 && binding.icon == null && binding.key.startsWith("ms-space-"))
+        return confirm(binding,repair=owner to ticket)
+    }
+
     private suspend fun confirm(binding: DualBinding, observer: IBinder? = null, desktop: IBinder? = null,
-                                life: ((String?) -> Unit)? = null, replied: (() -> Unit)? = null): Boolean {
+                                life: ((String?) -> Unit)? = null, replied: (() -> Unit)? = null,
+                                repair: Pair<IBinder,IBinder>? = null): Boolean {
         val answer = CompletableDeferred<Boolean>()
         val receiver = Handler(Looper.getMainLooper()) { message ->
             if (!answer.isCompleted) {
@@ -408,12 +419,20 @@ internal object DualLab {
                 life?.invoke(message.data.getString("guestLife"))
             }
             answer.complete(message.what == DualWatch.CONFIRMED &&
+                (repair == null || message.data.getBinder("repairTicket") === repair.second) &&
                 binding.confirms(message.arg1, message.arg2, message.data.getBinder("process"),
                     message.data.getBinder("instance")))
             true
         }
         val request = Message.obtain(null, DualWatch.CHECK, binding.task, binding.user)
         request.replyTo = Messenger(receiver)
+        if (repair != null) {
+            request.data.putBinder("repairOwner",repair.first)
+            request.data.putBinder("repairTicket",repair.second)
+            request.data.putBinder("process",binding.process as IBinder)
+            request.data.putBinder("instance",binding.instance as IBinder)
+            request.data.putString("key",binding.key)
+        }
         if (life != null) request.data.putInt("lifeCheck",1)
         if (desktop != null) {
             request.data.putBinder("desktopTicket", desktop)
@@ -532,7 +551,7 @@ internal object DualLab {
     }
 
     suspend fun desktop(host: DualEntryActivity, action: String?): Boolean {
-        if (dispatching || running != null) return true // ignore overlapping deliveries without a stale-icon prompt
+        if (!SpaceSessions.idle() || dispatching || running != null) return true // ignore overlapping deliveries without a stale-icon prompt
         dispatching = true
         return try { dispatchOnce(host,action) } finally { dispatching = false }
     }
@@ -895,7 +914,7 @@ internal object DualLab {
                     Log.i("MuseDual","event=permit_invalid")
                     if (opted) {
                         Log.i("MuseDual","event=restart_block_seal")
-                        hint(host,"无法验证已解锁数据、密钥或原授权。未启动，请只读检查")
+                        hint(host,"请解锁手机后再试，或使用「一键修复快捷方式」")
                         return true
                     }
                     return false
@@ -928,7 +947,7 @@ internal object DualLab {
                         // then repeats the complete validation before any prepare.
                         saved.review(index)
                     } else if (!saved.fromThisBoot(index) || saved.state(host,index) != DualLife.State.HELD) {
-                        hint(host,"上次恢复中断，请先核对 " + "AB"[saved.interrupted] + "。未启动")
+                        hint(host,"上次恢复中断，请先检查最近任务")
                         return true
                     }
                 }
@@ -1081,7 +1100,7 @@ internal object DualLab {
             Log.i("MuseDual","slot=$label event=cold_block_$code")
             lastUser = permit.user
             lastDirect = "$label · 已停止 · $code"
-            hint(host,"$lastDirect。可在跨进程标签对照中只读检查任务卡")
+            hint(host,"未能恢复页面，请使用「一键修复快捷方式」")
             return true
         }
         if (permit?.interrupted != null && permit.interrupted >= 0 && !permit.reviewed(i))
@@ -1123,7 +1142,7 @@ internal object DualLab {
                     action == pending.action && ColdPlan.valid(host,pending.icon,action)
                 if (!stable()) return false
                 if (!host.confirmCold(label, false)) {
-                    hint(host,"未确认 $label，未绑定。核实后可再点同一图标")
+                    hint(host,"无法确认页面，请核对后再点图标")
                     return true
                 }
                 if (!stable()) return false
@@ -1139,7 +1158,7 @@ internal object DualLab {
                     ColdPlan.enroll(host,b,requireNotNull(life))
                 } catch (_: Exception) {
                     ColdPlan.clear(host,i)
-                    hint(host,"已恢复本次绑定，未续期按需重建")
+                    hint(host,"本次已恢复，下次可能需要重新添加图标")
                 }
                 old.log("cold_confirmed")
                 if (!current() || !ColdPlan.valid(host,pending.icon,action) || lookup(host,old) == null)
@@ -1157,7 +1176,7 @@ internal object DualLab {
                     DualLife.State.RELEASED -> "target_unverified"
                     else -> "target_lock_unknown"
                 })
-                hint(host,"未能核实原进程退出、图标或文档状态。已停止，请先找回原任务")
+                hint(host,"原页面仍可能在运行，请查看最近任务")
                 return true
             }
             val icon = req.icon
@@ -1253,7 +1272,7 @@ internal object DualLab {
             // Only a separate automatic grant covers the verified single-page remnant.
             // Ordinary mt19/21 consent still requires confirmation for this exact card.
             if (grant == null && req.kind == ColdPlan.Kind.RECORD && !host.confirmCold(label,true)) {
-                hint(host,"已取消，保留 $label 原卡和图标")
+                hint(host,"已取消，原页面和图标已保留")
                 return true
             }
             // With durable consent there was no dialog, suspension or
@@ -1323,7 +1342,7 @@ internal object DualLab {
                 if (grant != null) time.mark("launch")
                 next.log("cold_launch")
                 host.startActivity(intent)
-                if (grant == null) hint(host,"请核对账号并手动进入 $label，按 Home 再点同一图标确认。未自动选择标签")
+                if (grant == null) hint(host,"请进入目标 Space，按 Home 后再点同一图标确认")
                 return true
             } catch (e: Exception) {
                 running?.let { abort(it) }
@@ -1421,7 +1440,7 @@ internal object DualLab {
                 throw cancelled
             } catch (_: Exception) {
                 Log.i("MuseDual", "event=check_failed")
-                hint(host, "无法核对任务或图标，请检查原分身并单独修复")
+                hint(host, "未能检查快捷方式，请稍后重试")
             } finally {
                 busy = false
             }
@@ -1447,90 +1466,10 @@ internal object DualLab {
         }
     }
 
-    private fun bind(host: MainActivity, index: Int, user: Int, ready: () -> Boolean) {
-        val slot = slots[index]
-        if (slot == null || slot.state.user != user || slot.state.phase == Phase.INVALID)
-            return hint(host, "请先在原分身新建或修复任务，手动定位后按 Home")
-        val label = "AB"[index]
-        AlertDialog.Builder(host)
-            .setTitle("确认 Space $label 已定位")
-            .setMessage("请先确认任务 $label 已停在原图标对应的 Space。图标恢复任务当前页面，无法识别内容。已有本版图标将原位更新，没有图标才请求添加。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确认绑定") { _, _ ->
-                command(host) {
-                    fun current() = ready() && slots[index] === slot && slot.state.user == user && usable(host, slot)
-                    if (!current() || !confirm(slot.snapshot()) || !current()) {
-                        slot.log("pin_invalid")
-                        return@command DualPins.expired(host)
-                    }
-                    val icon = withContext(Dispatchers.IO) { DualLedger.reserve(host, index, user, slot.owner) }
-                    if (!current()) return@command DualPins.expired(host)
-                    val next = slot.snapshot(icon)
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        if (ColdPermit.present(host,user)) ColdPermit.clear(host,user)
-                        ColdPlan.clear(host,index)
-                    }
-                    slot.awaiting = null
-                    if (!revoke(icon)) return@command hint(host, "暂时无法核对旧绑定，请稍后再试")
-                    TabLab.invalidated(slot.binding)
-                    slot.binding = null
-                    val result = withContext(Dispatchers.IO) { DualPins.publish(host, next) }
-                    // The system pin dialog may have paused the manager by now.
-                    if (result == DualPins.Result.FAILED || slots[index] !== slot ||
-                        !next.durableMatch(host) || !usable(host, slot)) {
-                        slot.log("pin_failed")
-                        return@command hint(host, "绑定未确认。请稍后再试，检查桌面图标和原任务")
-                    }
-                    slot.binding = next
-                    if (!retain(slot, next)) hint(host, "本次可用，但管理进程退出后可能需要手动修复")
-                    if (result == DualPins.Result.UPDATED) {
-                        slot.log("pin_updated")
-                        hint(host, "桌面 $label 已更新，无需再次添加")
-                    } else slot.log("pin_requested")
-                }
-            }.show()
-    }
-
-    private fun open(host: MainActivity, index: Int, user: Int, rebuild: Boolean, ready: () -> Boolean) {
-        command(host) {
-            if (!ready()) return@command
-            var old = slots[index]
-            val other = slots[1 - index]
-            val saved = DualLedger.read(host, index)
-            val owner = DualLedger.scope(user, true)
-            val anchor = saved ?: DualLedger.read(host, 1 - index)
-            if (anchor?.ownedBy(user, owner) == false || slots.filterNotNull().any {
-                    it.state.user != user || it.owner != owner
-                }) return@command hint(host, "请切回原分身。原分身已删除时请先解除旧绑定")
-            if (!rebuild && old == null && saved != null) {
-                old = reconnect(host, saved, null)
-                if (old == null) {
-                    if (ready()) repair(host, index, user, ready)
-                    return@command
-                }
-            }
-            if (!rebuild && old != null && old.state.phase != Phase.INVALID) {
-                if (!usable(host, old)) return@command hint(host, "任务未就绪或已丢失，请稍后重试或单独修复")
-                val proof = old.snapshot()
-                if (!confirm(proof) || !ready() || slots[index] !== old || !usable(host, old)) {
-                    old.log("unconfirmed")
-                    return@command DualPins.expired(host)
-                }
-                val task = lookup(host, old)
-                if (task == null || !move(old, task, user, host)) DualPins.expired(host)
-                return@command
-            }
-            if (!rebuild && (saved != null || old != null)) {
-                return@command hint(host, "请选单槽修复，手动定位后确认绑定")
-            }
-            launchDocument(host,index,user,rebuild,owner,saved,old,other,null,ready)
-        }
-    }
-
-    /** First tap links an existing confirmed pin, or starts one manual
-     * document. Only a second foreground confirmation can bind a new one. */
+    /** Never infer a target from a title. Allocate a new document for this pin.
+     * Its next foreground tap after Home checks the same stopped instance. */
     suspend fun fromMuse(host: DualEntryActivity, key: String): String? {
-        if (!SpaceTrace.shortcuts() || busy || dispatching || running != null || joining.any { it }) return null
+        if (!SpaceTrace.shortcuts() || !SpaceSessions.idle() || busy || dispatching || running != null || joining.any { it }) return null
         val user = MusePins.user(key)
         val end = SystemClock.elapsedRealtime() + 90000
         val original = host.intent
@@ -1543,7 +1482,7 @@ internal object DualLab {
             host.awaitEntryFocus()
             check(active())
             val pinned = MusePins.list(host)
-            MusePins.resolve(host,key,pinned)?.let { return it }
+            MusePins.onTap(host,key,pinned,::ready)?.let { return it }
             val owner = DualLedger.scope(user,false)
             check(slots.filterNotNull().all { it.owner == owner && it.state.user == user })
             val draft = slots.filterNotNull().singleOrNull { it.sourceDraft == key && it.state.phase != Phase.INVALID }
@@ -1555,7 +1494,6 @@ internal object DualLab {
                     hint(host,"请先定位目标，按 Home 后再点同一图标")
                     return null
                 }
-                if (!host.confirmSource(i)) return null
                 check(background() && confirm(draft.snapshot()) && background())
                 val icon = DualLedger.reserve(host,i,user,owner)
                 val pending = draft.snapshot(icon)
@@ -1568,35 +1506,21 @@ internal object DualLab {
                 check(ready())
                 return requireNotNull(MusePins.resolve(host,key,MusePins.list(host)))
             }
+            if (SpaceSessions.resume(host,key,user,::ready)) return null
+            check(ready())
             val icons = (0..1).map { DualLedger.read(host,it) }
-            val choices = linkedMapOf<Int,String>()
-            for (i in 0..1) {
-                val label = "AB"[i]
-                val icon = icons[i]
-                if (icon == null && (slots[i] == null || slots[i]?.state?.phase == Phase.INVALID))
-                    choices[i] = "新建任务 $label"
-                else if (icon != null && icon.source == null && MusePins.action(host,icon,pinned) != null)
-                    choices[i] = "关联已绑定的 $label"
+            // Existing aliases were resolved above. Never guess an association
+            // with an older manual task, even when it is the only one present.
+            val free = icons.indices.firstOrNull {
+                icons[it] == null && (slots[it] == null || slots[it]?.state?.phase == Phase.INVALID)
             }
-            if (choices.isEmpty()) {
-                hint(host,"A/B 已占用或待修复。请到原分身的「Space 桌面直达」管理绑定")
-                return null
+            if (free == null || Build.VERSION.SDK_INT >= 34) {
+                SpaceSessions.create(host,key,user,::ready)
+            } else {
+                check(ready() && DualLedger.read(host,free) == null)
+                launchDocument(host,free,user,false,owner,null,slots[free],slots[1-free],key,::ready)
             }
-            val i = host.chooseSource(choices) ?: return null
-            check(i in choices && ready())
-            val icon = icons[i]
-            if (icon == null) {
-                check(DualLedger.read(host,i) == null && (slots[i] == null || slots[i]?.state?.phase == Phase.INVALID))
-                check(Build.VERSION.SDK_INT < 34 || !ColdPermit.present(host,user))
-                launchDocument(host,i,user,false,owner,null,slots[i],slots[1-i],key,::ready)
-                return null
-            }
-            val action = requireNotNull(MusePins.action(host,icon,pinned))
-            if (!host.confirmSource(i)) return null
-            check(ready() && DualLedger.read(host,i)?.source == null &&
-                MusePins.action(host,icon,MusePins.list(host)) == action)
-            DualLedger.link(host,icon,key,action,false)
-            return requireNotNull(MusePins.resolve(host,key,MusePins.list(host)))
+            return null
         } finally { busy = false }
     }
 
@@ -1635,44 +1559,12 @@ internal object DualLab {
             }
             slot.key = intent.identifier
             slot.proxy = intent.component
+            if (source != null) hint(host,"请进入目标 Space，按 Home 回桌面。下次点此图标即可返回")
             host.startActivity(intent)
         } catch (e: Exception) {
             slot.fail("launch_failed")
             throw e
         }
-    }
-
-    private fun forget(host: MainActivity, indices: IntRange) {
-        if (busy || running != null || joining.any { it }) return hint(host, "请等待当前操作完成")
-        try {
-            for (i in indices) {
-                TabLab.invalidated(slots[i]?.binding)
-                slots[i] = null
-                DualLedger.read(host, i)?.let {
-                    if (Build.VERSION.SDK_INT >= 34 && runCatching {
-                            it.ownedBy(it.user,DualLedger.scope(it.user,false))
-                        }.getOrDefault(false)) MarkerLab.revoke(host,it.user)
-                    runCatching { revoke(it) }
-                }
-                if (Build.VERSION.SDK_INT >= 34) ColdPlan.clear(host,i)
-                DualLedger.forget(host, i)
-                Log.i("MuseDual", "slot=${"AB"[i]} event=reset")
-            }
-            hint(host, "已解除绑定，旧图标失效。原任务未关闭")
-        } catch (_: Exception) { hint(host, "无法清除图标记录，请重试") }
-    }
-
-    private fun repair(host: MainActivity, index: Int, user: Int, ready: () -> Boolean) {
-        val label = "AB"[index]
-        AlertDialog.Builder(host)
-            .setTitle("单独修复 $label")
-            .setMessage("重建会新增任务，原卡片不会自动关闭。如原任务仍在，请优先点原图标或「找回任务」。仅重建 $label，保留原图标。请手动进入目标 Space，按 Home 回到这里，再选「确认绑定 $label」。不会关闭旧任务或更改另一槽。\n\n若要永久放弃此图标，可解除 $label 绑定。")
-            .setPositiveButton("重建 $label") { _, _ -> if (ready()) open(host, index, user, true, ready) }
-            .setNeutralButton("解除 $label 绑定") { _, _ ->
-                AlertDialog.Builder(host).setTitle("让原 $label 图标永久失效？")
-                    .setPositiveButton("解除") { _, _ -> if (ready()) forget(host, index..index) }
-                    .setNegativeButton("取消", null).show()
-            }.setNegativeButton("取消", null).show()
     }
 
     fun testRetained(host: MainActivity, user: Int, index: Int, ready: () -> Boolean) {
@@ -1780,53 +1672,84 @@ internal object DualLab {
         }
     }
 
+    // Reset is a separate, destructive opt-in. The two old slot files are
+    // shared by the host, so check both the virtual user and generation.
+    fun clearOwned(host: Context, user: Int): Boolean = runCatching {
+        check(user >= 0 && limitIdle())
+        val records = (0..1).mapNotNull { DualLedger.read(host,it) }.filter { it.user == user }
+        if (records.isNotEmpty() || slots.any { it?.state?.user == user }) {
+            val owner = DualLedger.scope(user,false)
+            check(records.all { it.ownedBy(user,owner) })
+            if (Build.VERSION.SDK_INT >= 34 && records.isNotEmpty()) MarkerLab.revoke(host,user)
+            for (icon in records) {
+                check(DualLedger.read(host,icon.index)?.id == icon.id && owner == DualLedger.scope(user,false))
+                check(revoke(icon))
+                if (Build.VERSION.SDK_INT >= 34) ColdPlan.clear(host,icon.index)
+                DualLedger.forget(host,icon.index)
+            }
+            for (s in slots.filterNotNull()) if (s.state.user == user && s.owner == owner) {
+                TabLab.invalidated(s.binding)
+                slots[s.index] = null
+            }
+        }
+        SpaceSessions.clear(user)
+    }.getOrDefault(false)
+
     fun show(host: MainActivity, selected: () -> Int) {
         if (!SpaceTrace.shortcuts()) return
         val user = selected()
-        if (user < 0) return hint(host, "请先选中已装 Muse 的分身")
-        fun ready() = host.lifecycle.currentState == Lifecycle.State.RESUMED &&
-            !host.isFinishing && selected() == user && SpaceTrace.shortcuts()
-        val repairOnly = BooleanArray(2)
-        val labels = Array(2) { i ->
-            val slot = slots[i]
-            val label = "AB"[i]
-            try {
-                val saved = DualLedger.read(host, i)
-                if (slot != null && slot.state.phase == Phase.BACKGROUND) usable(host, slot)
-                when {
-                    slot == null && saved == null -> "新建任务 $label"
-                    slot == null -> "找回任务 $label"
-                    slot.state.phase == Phase.INVALID -> { repairOnly[i] = true; "修复任务 $label" }
-                    else -> "${slot.label()} $label"
-                }
-            } catch (_: Exception) { repairOnly[i] = true; "修复任务 $label" }
-        } + arrayOf("确认绑定 A · 添加或更新图标", "确认绑定 B · 添加或更新图标",
-            "单独修复或解除 A", "单独修复或解除 B") +
-            (if (Build.VERSION.SDK_INT >= 34) arrayOf("标签核对与恢复授权", "手动恢复与取消登记") else emptyArray<String>()) +
-            arrayOf("接入旧版 Muse 图标", "使用说明")
-        AlertDialog.Builder(host)
-            .setTitle("Space 桌面直达")
-            .setItems(labels) { _, i ->
-                if (!ready()) return@setItems
-                if (busy) return@setItems hint(host, "请等待当前操作完成")
-                when {
-                    i == labels.lastIndex - 1 -> MusePins.offerUpgrade(host,user,::ready)
-                    i == labels.lastIndex -> AlertDialog.Builder(host)
-                        .setTitle("设置 Space A 和 B")
-                        .setMessage("在 Muse 里选择 Add shortcut，点新图标后按提示关联。旧图标可用「接入旧版 Muse 图标」。也可手动设置：\n\n1. 新建任务 A，手动进入目标 Space。按 Home 回桌面，重新打开 Muse Space，确认绑定 A 并添加图标。\n\n2. 用相同步骤绑定 B。请使用同一分身、同一账号和两个不同且不重名的 Space。\n\n3. 默认只恢复现有任务的当前页面。Android 14 及以上可在「标签核对与恢复授权」分别登记、核对并授权。授权后仅在你点原图标时按需恢复，重启后可能较慢。\n\n换账号前请撤销授权、清除登记并解除绑定。")
-                        .setPositiveButton("知道了",null).show()
-                    i == 6 && Build.VERSION.SDK_INT >= 34 -> MarkerLab.show(host,user,::ready)
-                    i == 7 && Build.VERSION.SDK_INT >= 34 -> coldSettings(host,user,::ready)
-                    i >= 4 -> repair(host, i - 4, user, ::ready)
-                    i >= 2 -> bind(host, i - 2, user, ::ready)
-                    repairOnly[i] -> repair(host, i, user, ::ready)
-                    else -> open(host, i, user, false, ::ready)
+        if (user < 0) return hint(host,"请先选中已安装 Muse 的分身")
+        fun visible() = !host.isFinishing && !host.isDestroyed && selected() == user &&
+            host.lifecycle.currentState == Lifecycle.State.RESUMED && SpaceTrace.shortcuts() &&
+            (Build.VERSION.SDK_INT < 34 || ColdPlan.safe(host))
+        if (!limitIdle()) return hint(host,"正在打开页面，请稍后再试")
+        command(host) {
+            // The overflow menu may still have focus when its callback runs.
+            repeat(20) { if (!host.hasWindowFocus()) delay(25) }
+            fun ready() = visible() && host.hasWindowFocus() && SpaceSessions.idle()
+            if (!ready()) return@command
+            if (!ColdPlan.installed(user)) return@command hint(host,"请切换到已安装 Muse 的分身")
+            val pins = withContext(Dispatchers.IO) { MusePins.candidates(host,user) }
+            val readd = mutableListOf<String>()
+            var failed = 0
+            var updated = 0
+            var retry = 0
+            for (pin in pins) {
+                kotlinx.coroutines.yield()
+                if (!ready()) return@command
+                when (MusePins.repairOne(host,user,pin,::ready)) {
+                    MusePins.Result.CHECKED -> Unit
+                    MusePins.Result.UPDATED -> updated++
+                    MusePins.Result.RETRY -> retry++
+                    MusePins.Result.UNAVAILABLE -> failed++
+                    MusePins.Result.ADD -> readd += pin.shortLabel?.toString()?.take(48)
+                        ?.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }
+                        ?.trim()?.takeIf { it.isNotEmpty() } ?: "Space"
                 }
             }
-            .setNeutralButton("解除全部绑定") { _, _ ->
-                AlertDialog.Builder(host).setTitle("让 A、B 两个图标都永久失效？")
-                    .setPositiveButton("全部解除") { _, _ -> if (ready()) forget(host, 0..1) }
-                    .setNegativeButton("取消", null).show()
-            }.setNegativeButton("取消", null).show()
+            if (!ready()) return@command
+            val message = buildList {
+                if (pins.isEmpty()) add("没有找到这个分身的 Space 图标。请在目标 Space 中选择 Add shortcut。")
+                else add("已检查 ${pins.size} 个图标" + if (updated > 0) "，修复了 $updated 个入口。" else "。")
+                if (retry > 0) add("$retry 个图标会在下次点击时重新尝试打开目标页面。")
+                if (readd.isNotEmpty()) add("请在以下 Space 中重新选择 Add shortcut：\n" + readd.joinToString("\n"))
+                if (failed > 0) add("$failed 个图标暂时无法核实，请稍后重试。")
+            }.joinToString("\n\n")
+            val dialog = AlertDialog.Builder(host).setTitle("快捷方式").setMessage(message)
+                .setPositiveButton("完成",null)
+            val scope = runCatching { DualLedger.scope(user,false) }.getOrNull()
+            if (scope != null) dialog.setNeutralButton("清除记录") { _,_ ->
+                if (!visible() || !limitIdle()) return@setNeutralButton
+                AlertDialog.Builder(host).setTitle("清除这个分身的快捷方式记录？")
+                    .setMessage("换账号前可使用此操作。桌面图标和登录状态会保留，原图标可能需要重新添加。其他分身不受影响。")
+                    .setNegativeButton("取消",null)
+                    .setPositiveButton("清除记录") { _,_ ->
+                        val cleared = visible() && scope == runCatching { DualLedger.scope(user,false) }.getOrNull() &&
+                            clearOwned(host,user)
+                        hint(host,if (cleared) "已清除这个分身的记录" else "未能确认清除，请稍后重试")
+                    }.show()
+            }
+            dialog.show()
+        }
     }
 }

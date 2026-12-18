@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import top.niunaijun.blackbox.SpacePin
+import top.niunaijun.blackbox.PinCapture
 
 /** Only trust a live, unique launcher entry. Never read the link from an exported Activity. */
 internal object MusePins {
@@ -23,12 +24,14 @@ internal object MusePins {
         val user = user(key)
         val pin = pins.single { it.intent?.action == key }
         val envelope = requireNotNull(pin.intent)
-        require(pin.isEnabled && !pin.isImmutable && envelope.data == null &&
+        require(pin.isEnabled && !pin.isImmutable && envelope.data == null && envelope.selector == null &&
             envelope.component == ComponentName(host,DualEntryActivity::class.java) &&
             envelope.getStringExtra("pkg") == SpacePin.MUSE && envelope.getIntExtra("userId",-1) == user)
         val raw = requireNotNull(envelope.getStringExtra("target_intent_uri"))
         val view = Intent.parseUri(raw,Intent.URI_INTENT_SCHEME)
-        require(SpacePin.accepts(SpacePin.MUSE,view.action,view.dataString))
+        require(SpacePin.accepts(SpacePin.MUSE,view.action,view.dataString) && view.selector == null &&
+            (view.component == null || view.component?.packageName == SpacePin.MUSE) &&
+            (view.`package` == null || view.`package` == SpacePin.MUSE))
         SpacePin.key(user,DualLedger.scope(user,false),pin.id,view.dataString) == key
     }.getOrDefault(false)
 
@@ -72,7 +75,7 @@ internal object MusePins {
         val wrapper = requireNotNull(pin.intent)
         require(pin.id.startsWith("b_${user}_${SpacePin.MUSE}_") && pin.isEnabled && !pin.isImmutable &&
             wrapper.component == ComponentName(host,ShortcutActivity::class.java) &&
-            wrapper.action == Intent.ACTION_MAIN && wrapper.data == null &&
+            wrapper.action == Intent.ACTION_MAIN && wrapper.data == null && wrapper.selector == null &&
             wrapper.getIntExtra("userId",-1) == user && wrapper.getStringExtra("pkg") == SpacePin.MUSE)
         val raw = requireNotNull(wrapper.getStringExtra("target_intent_uri"))
         val view = Intent.parseUri(raw,Intent.URI_INTENT_SCHEME)
@@ -82,37 +85,110 @@ internal object MusePins {
         raw
     }.getOrNull()
 
-    fun offerUpgrade(host: MainActivity,user: Int,ready: () -> Boolean) {
-        fun hint(text: String) = android.widget.Toast.makeText(host,text,android.widget.Toast.LENGTH_LONG).show()
-        val found = runCatching { list(host).mapNotNull { pin ->
-            legacy(host,user,pin)?.let { pin to it }
-        } }.getOrNull() ?: return hint("无法读取桌面图标")
-        if (found.isEmpty()) return hint("没有可接入的旧图标。请在 Muse 的目标 Space 选择 Add shortcut")
-        val labels = found.map { it.first.shortLabel?.toString()?.take(80) ?: "Space" }.toTypedArray()
-        val deadline = android.os.SystemClock.elapsedRealtime() + 60000
-        android.app.AlertDialog.Builder(host).setTitle("选择本分身的旧图标")
-            .setItems(labels) { _, index ->
-                if (!ready()) return@setItems
-                val (pin,raw) = found[index]
-                android.app.AlertDialog.Builder(host).setTitle("将这个图标用于桌面直达？")
-                    .setMessage("请确认是本分身、当前账号的目标 Space。保留原图标，点击时再关联 A 或 B。不会自动开启恢复。")
-                    .setNegativeButton("取消",null).setPositiveButton("确认接入") { _,_ ->
-                        val ok = runCatching {
-                            check(ready() && android.os.SystemClock.elapsedRealtime() < deadline)
-                            val current = list(host).single { it.id == pin.id }
-                            check(legacy(host,user,current) == raw)
-                            val uri = Intent.parseUri(raw,Intent.URI_INTENT_SCHEME).dataString
-                            val key = SpacePin.key(user,DualLedger.scope(user,true),pin.id,uri)
-                            val target = Intent(host,DualEntryActivity::class.java).setAction(key)
-                                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                                .putExtra("pkg",SpacePin.MUSE).putExtra("userId",user).putExtra("target_intent_uri",raw)
-                            val patch = ShortcutInfo.Builder(host,pin.id).setIntent(target).build()
-                            ready() && host.getSystemService(ShortcutManager::class.java).updateShortcuts(listOf(patch)) &&
-                                valid(host,key,list(host))
-                        }.getOrDefault(false)
-                        hint(if (ok) "已接入，请点原图标完成关联" else "未能确认更新，请在 Muse 内重新添加")
-                    }.show()
-            }.setNegativeButton("取消",null).show()
+    private const val FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS or Intent.FLAG_ACTIVITY_NO_ANIMATION
+
+    enum class Result { CHECKED, UPDATED, RETRY, ADD, UNAVAILABLE }
+
+    // A normal clone icon has no Space VIEW. An action supplied by an Activity
+    // or the display name is never a source of identity for a repair.
+    fun candidates(host: Context, user: Int) = list(host).filter { pin ->
+        if (!pin.id.startsWith("b_${user}_${SpacePin.MUSE}_")) return@filter false
+        val target = pin.intent ?: return@filter false
+        target.getIntExtra("userId",-1) == user && target.getStringExtra("pkg") == SpacePin.MUSE &&
+            (target.component == ComponentName(host,DualEntryActivity::class.java) ||
+                legacy(host,user,pin) != null)
+    }
+
+    // Only repair a proven private pin. No exported intent extras, migration,
+    // permission changes, duplicate pinning or scanning unrelated icons.
+    fun onTap(host: Context, key: String, pins: List<ShortcutInfo>, ready: () -> Boolean): String? {
+        check(valid(host,key,pins))
+        val pin = pins.single { it.intent?.action == key }
+        val result = runCatching { resolve(host,key,pins) }
+        if (result.isSuccess && requireNotNull(pin.intent).flags and FLAGS == FLAGS)
+            return result.getOrNull()
+        val owner = user(key)
+        check(ready())
+        val repaired = repair(host,owner,pin,true,ready)
+        check(ready())
+        val route = resolve(host,key,list(host))
+        if (repaired == Result.UPDATED) android.util.Log.i("MuseDual","event=pin_repaired")
+        return route
+    }
+
+    // Called on the main looper, one item per turn. Never grant selection,
+    // change an unknown key, create a launcher item or replace a task.
+    fun repairOne(host: Context, user: Int, seen: ShortcutInfo, ready: () -> Boolean): Result =
+        repair(host,user,seen,false,ready)
+
+    private fun repair(host: Context, user: Int, seen: ShortcutInfo, tap: Boolean, ready: () -> Boolean): Result {
+        try {
+            check(ready() && user >= 0 && ColdPlan.installed(user))
+            val pins = list(host)
+            val pin = pins.single { it.id == seen.id }
+            val target = requireNotNull(pin.intent)
+            val original = requireNotNull(seen.intent)
+            val raw = requireNotNull(target.getStringExtra("target_intent_uri"))
+            val nonce = target.getStringExtra(PinCapture.EXTRA)
+            check(pin.id.startsWith("b_${user}_${SpacePin.MUSE}_") && target.action == original.action &&
+                target.component == original.component && original.getStringExtra("target_intent_uri") == raw &&
+                nonce == original.getStringExtra(PinCapture.EXTRA) && pin.isEnabled && !pin.isImmutable)
+            val migrate = legacy(host,user,pin) != null
+            check(!tap || !migrate)
+            val key = if (migrate) {
+                check(ready())
+                SpacePin.key(user,DualLedger.scope(user,true),pin.id,
+                    Intent.parseUri(raw,Intent.URI_INTENT_SCHEME).dataString)
+            } else {
+                val k = requireNotNull(target.action)
+                if (target.getIntExtra("userId",-1) != user || !valid(host,k,pins)) return Result.ADD
+                k
+            }
+            val owner = DualLedger.scope(user,false)
+            fun current() = ready() && owner == DualLedger.scope(user,false)
+            val records = (0..1).mapNotNull { DualLedger.read(host,it) }
+            check(records.all { it.ownedBy(user,owner) })
+            val icon = records.filter { it.source == key }.also { check(it.size <= 1) }.singleOrNull()
+            var changed = false
+            if (migrate || target.flags and FLAGS != FLAGS) {
+                val wrapper = Intent(host,DualEntryActivity::class.java).setAction(key).setFlags(FLAGS)
+                    .putExtra("pkg",SpacePin.MUSE).putExtra("userId",user).putExtra("target_intent_uri",raw)
+                if (!migrate && nonce != null) wrapper.putExtra(PinCapture.EXTRA,nonce)
+                val patch = ShortcutInfo.Builder(host,pin.id).setIntent(wrapper).build()
+                check(current() && host.getSystemService(ShortcutManager::class.java).updateShortcuts(listOf(patch)))
+                val after = list(host)
+                val saved = requireNotNull(after.single { it.id == pin.id }.intent)
+                check(valid(host,key,after) && saved.action == key && saved.flags and FLAGS == FLAGS &&
+                    saved.getStringExtra("target_intent_uri") == raw &&
+                    saved.getStringExtra(PinCapture.EXTRA) == wrapper.getStringExtra(PinCapture.EXTRA))
+                changed = true
+            }
+            if (icon != null && !icon.primary) {
+                val live = list(host)
+                val next = action(host,icon,live) ?: return Result.ADD
+                if (next != icon.bound) {
+                    val suffix = next.removePrefix(DualBinding.prefix(icon.id))
+                    val uuid = java.util.UUID.fromString(suffix)
+                    check(uuid.version() == 4 && uuid.toString() == suffix && valid(host,key,live) &&
+                        live.count { it.intent?.action == next } == 1 && current() &&
+                        DualLedger.read(host,icon.index)?.bound == icon.bound)
+                    DualLedger.link(host,icon,key,next,false)
+                    check(resolve(host,key,list(host)) == next)
+                    changed = true
+                }
+            }
+            check(current())
+            if (!tap && android.os.Build.VERSION.SDK_INT >= 34 && resolve(host,key,list(host)) == null) {
+                if (SessionRecovery.undecided(host,user,key)) {
+                    val proof = FirstPage.find(host,user,key) ?: return Result.ADD
+                    if (current() && SpaceSessions.retryFirst(host,user,key,proof)) return Result.RETRY
+                } else {
+                    // A deliberate "open only" decision must never be overridden.
+                    SessionRecovery.load(host,user,key)
+                }
+            }
+            return if (changed) Result.UPDATED else Result.CHECKED
+        } catch (_: Exception) { return Result.UNAVAILABLE }
     }
 }

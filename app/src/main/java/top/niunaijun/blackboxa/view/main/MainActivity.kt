@@ -243,7 +243,7 @@ class MainActivity : LoadingActivity() {
         try {
             menuInflater.inflate(R.menu.menu_main, menu)
             if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29) {
-                menu?.add("Space 桌面直达")?.setOnMenuItemClickListener {
+                menu?.add("一键修复快捷方式")?.setOnMenuItemClickListener {
                     DualLab.show(this) {
                         fragmentList.getOrNull(viewBinding.viewPager.currentItem)
                             ?.arguments?.getInt("userID", -1) ?: -1

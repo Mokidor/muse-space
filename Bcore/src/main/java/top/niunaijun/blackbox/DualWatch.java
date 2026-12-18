@@ -28,8 +28,12 @@ public final class DualWatch {
     public static final class Budget {
         public static final long NORMAL = 11500, FIRST = 8500, VERIFY = 9500;
         public static final long HARD = FIRST + VERIFY, POST = 5300;
+        public static final long DOCUMENT = 18000L + VERIFY;
         public static long firstBy(long start,long limit) {
-            return Math.min(start+FIRST,limit-VERIFY);
+            return firstBy(start,limit,false);
+        }
+        public static long firstBy(long start,long limit,boolean document) {
+            return Math.min(start+(document ? DOCUMENT-VERIFY : FIRST),limit-VERIFY);
         }
         public static long finishBy(long start,long limit,long candidate) {
             return Math.min(limit,Math.max(start+NORMAL,candidate+VERIFY));
@@ -122,6 +126,9 @@ public final class DualWatch {
     }
 
     private IBinder pendingDesktop;
+    // Only the current observer may request a new guard on the next resume.
+    private IBinder repairTicket;
+    private long repairUntil;
     private long pendingUntil;
     private InputGuard guard;
 
@@ -206,6 +213,7 @@ public final class DualWatch {
     private long epoch;
 
     public static void paused(Activity a) {
+        if (android.os.Build.VERSION.SDK_INT >= 34) PinCapture.lifecycle(a,STOPPED);
         if (active.isEmpty()) return;
         for (DualWatch watch : active.values()) {
             if (watch.owner != null && watch.owner.get() == a) {
@@ -289,6 +297,7 @@ public final class DualWatch {
     }
 
     public static void event(Activity a, int phase) {
+        if (android.os.Build.VERSION.SDK_INT >= 34) PinCapture.lifecycle(a,phase);
         if (active.isEmpty()) return;
         try {
             int id = a.getTaskId();
@@ -307,7 +316,16 @@ public final class DualWatch {
             w.pendingDesktop = null;
             if (phase == RESUMED && next != null && android.os.SystemClock.elapsedRealtime() < w.pendingUntil)
                 w.startGuard(a, next);
+            IBinder repair = w.repairTicket;
+            w.repairTicket = null;
             w.resume = phase == RESUMED ? new Binder() : null;
+            if (phase == RESUMED && repair != null && next == null && !w.armFirst &&
+                    android.os.SystemClock.elapsedRealtime() < w.repairUntil && w.link == null) {
+                w.resume = repair;
+                w.link = w.new WindowLink();
+                w.link.open();
+                w.startGuard(a,repair);
+            }
             if (w.armFirst && phase != CREATED) {
                 w.armFirst = false;
                 if (phase == RESUMED && next == null) {
@@ -381,7 +399,7 @@ public final class DualWatch {
                 long limit = data.getLong("end",0);
                 long left = limit - android.os.SystemClock.elapsedRealtime();
                 // Independent of a blocked Looper. Never arm a stale request.
-                if (left <= 0 || left > Budget.HARD ||
+                if (left <= 0 || left > (document.startsWith("ms-space-") ? Budget.DOCUMENT : Budget.HARD) ||
                         !probe.postDelayed(g.expire,left+1000)) {
                     endSeries();
                     return true;
@@ -524,7 +542,21 @@ public final class DualWatch {
                 pendingDesktop = key;
                 pendingUntil = android.os.SystemClock.elapsedRealtime() + 3500;
             }
+            repairTicket = null;
+            IBinder retry = request.getData().getBinder("repairTicket");
+            if (retry != null) {
+                ok = ok && replacement == null && key == null && link == null && guard == null &&
+                        android.os.Build.VERSION.SDK_INT >= 34 && document != null && document.startsWith("ms-space-") &&
+                        document.equals(request.getData().getString("key")) && retry.isBinderAlive() &&
+                        host.getBinder() == request.getData().getBinder("repairOwner") &&
+                        process == request.getData().getBinder("process") && instance == request.getData().getBinder("instance");
+                if (ok) {
+                    repairTicket = retry;
+                    repairUntil = android.os.SystemClock.elapsedRealtime() + 3500;
+                }
+            }
             Message reply = message(id, ok ? CONFIRMED : LOST);
+            if (ok && retry != null) reply.getData().putBinder("repairTicket",retry);
             if (ok && request.getData().getInt("lifeCheck",0) == 1 && android.os.Build.VERSION.SDK_INT >= 34) {
                 String life = DualLife.hold();
                 if (life != null) reply.getData().putString("guestLife", life);

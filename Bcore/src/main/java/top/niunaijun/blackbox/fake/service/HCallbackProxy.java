@@ -146,7 +146,7 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
         ProxyActivityRecord stubRecord = ProxyActivityRecord.create(intent);
         ActivityInfo activityInfo = stubRecord.mActivityInfo;
         if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29
-                && intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-")) {
+                && top.niunaijun.blackbox.DualAudit.managed(intent.getIdentifier())) {
             top.niunaijun.blackbox.DualAudit.wrapper(intent, activityInfo != null,
                     stubRecord.mTarget != null, stubRecord.mActivityRecord != null, BActivityThread.getAppConfig() == null);
             if (!top.niunaijun.blackbox.DualAudit.canDispatch(intent, stubRecord.mUserId,
@@ -195,7 +195,7 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
                 // Use the tested B behaviour only when starting a verified dual
                 // document. Never modify an already-running ordinary clone.
                 if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29 &&
-                        intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-") &&
+                        top.niunaijun.blackbox.DualAudit.managed(intent.getIdentifier()) &&
                         "com.facebook.aura".equals(activityInfo.packageName) &&
                         activityInfo.packageName.equals(activityInfo.processName) &&
                         stubRecord.mUserId == BActivityThread.getUserId()) SpaceTrace.dualBind();
@@ -208,12 +208,12 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
 
             int taskId = BRIActivityManager.get(BRActivityManagerNative.get().getDefault()).getTaskForActivity(token, false);
             if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29
-                    && intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-")) {
+                    && top.niunaijun.blackbox.DualAudit.managed(intent.getIdentifier())) {
                 top.niunaijun.blackbox.DualAudit.associate(intent, stubRecord.mTarget, taskId, stubRecord.mUserId);
             }
             BlackBoxCore.getBActivityManager().onActivityCreated(taskId, token, stubRecord.mActivityRecord);
             if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29
-                    && intent.getIdentifier() != null && intent.getIdentifier().startsWith("ms-dual-")) {
+                    && top.niunaijun.blackbox.DualAudit.managed(intent.getIdentifier())) {
                 top.niunaijun.blackbox.DualWatch.attach(taskId, stubRecord.mActivityRecord, intent.getIdentifier(),
                         intent.getIntExtra("mt22.guard", 0) == 1);
             }

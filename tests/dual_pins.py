@@ -147,7 +147,7 @@ stubs = {
 }""",
 "android.os.IBinder": "interface IBinder { interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient d,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient d,int flags); boolean isBinderAlive(); boolean pingBinder(); }",
 "android.os.Binder": "class Binder implements IBinder {public DeathRecipient watch; public void linkToDeath(DeathRecipient d,int flags){assert watch==null;watch=d;} public boolean unlinkToDeath(DeathRecipient d,int flags){assert d==watch;watch=null;return true;} public boolean live=true,responding=true; public boolean pingBinder(){return live&&responding;} public boolean isBinderAlive(){return live;}}",
-"android.os.Looper": "class Looper {public static Looper myLooper(){return null;} public static Looper getMainLooper(){return new Looper();}}",
+"android.os.Looper": "class Looper {static final Looper MAIN=new Looper(); public static Looper myLooper(){return MAIN;} public static Looper getMainLooper(){return MAIN;}}",
 "android.os.Build": "class Build {public static class VERSION_CODES {public static final int O=26, UPSIDE_DOWN_CAKE=34;} public static class VERSION { public static int SDK_INT=35; }}",
 "android.os.Handler": """class Handler extends Binder {
  public interface Callback { boolean handleMessage(Message m); }
@@ -462,7 +462,9 @@ stubs = {
 }""",
 "android.app.AlertDialog": """class AlertDialog implements android.content.DialogInterface {
  public static boolean accept;
- public static int prompts;
+ public static volatile int prompts; public static int choice;
+ public static volatile String message;
+ public static Runnable during;
  public static boolean cancel;
  public static java.util.List<android.view.View.OnClickListener> presses=new java.util.ArrayList<>();
  android.content.DialogInterface.OnClickListener negative;
@@ -471,7 +473,10 @@ stubs = {
  public void show(){
   prompts++;
   if(cancel)negative.onClick(this,0);
-  else presses.get(0).onClick(new android.view.View());
+  else {
+   if(during!=null){Runnable action=during;during=null;action.run();}
+   presses.get(choice).onClick(new android.view.View());
+  }
   presses.clear();
  }
  public void dismiss(){}
@@ -479,7 +484,7 @@ stubs = {
   android.content.DialogInterface.OnClickListener yes,no;
   public Builder(android.content.Context c){}
   public Builder setTitle(CharSequence s){return this;}
-  public Builder setMessage(CharSequence s){return this;}
+  public Builder setMessage(CharSequence s){message=s.toString();return this;}
   public Builder setItems(CharSequence[] items,android.content.DialogInterface.OnClickListener l){assert items.length==1;yes=l;return this;}
   public Builder setView(android.view.View v){presses.clear();return this;}
   public AlertDialog create(){AlertDialog d=new AlertDialog();d.negative=no;return d;}
@@ -772,6 +777,10 @@ stubs = {
   public void moveToFront(){calls++;if(fail)throw new IllegalArgumentException();moved.add(info.taskId);}
  }
 }""",
+"androidx.lifecycle.Lifecycle": """class Lifecycle {
+ public enum State {DESTROYED,INITIALIZED,CREATED,STARTED,RESUMED}
+ public State getCurrentState(){return State.RESUMED;}
+}""",
 "androidx.lifecycle.LifecycleOwner": "interface LifecycleOwner {}",
 "androidx.lifecycle.LifecycleCoroutineScope": """class LifecycleCoroutineScope implements kotlinx.coroutines.CoroutineScope {
  public kotlin.coroutines.CoroutineContext getCoroutineContext(){return kotlinx.coroutines.Dispatchers.getUnconfined();}
@@ -863,7 +872,7 @@ stubs = {
 }""",
 "top.niunaijun.blackbox.proxy.ProxyActivity":"class ProxyActivity { public static class P0 {} public static class P1 {} }",
 pkg+".ShortcutActivity":"class ShortcutActivity extends android.app.Activity {}",
-pkg+".MainActivity":"class MainActivity extends androidx.activity.ComponentActivity {}",
+pkg+".MainActivity":"class MainActivity extends androidx.activity.ComponentActivity {public androidx.lifecycle.Lifecycle getLifecycle(){return new androidx.lifecycle.Lifecycle();}}",
 pkg+".WelcomeActivity":"class WelcomeActivity extends android.app.Activity {}",
 pkg+".AuraMainActivity":"class AuraMainActivity extends android.app.Activity {}",
 }
@@ -1482,7 +1491,7 @@ class Rewrite {
     # the manager JVM. Grant package access across loaders in the test copy only.
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
         "    static synchronized String hold()", "    public static synchronized String hold()"))
-    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",core/"SpacePin.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
                     root/"tests/SourceChecks.java",root/"tests/GapChecks.java",root/"tests/StartupChecks.java",root/"tests/WindowChecks.java",root/"tests/PaceChecks.java",root/"tests/PermitChecks.java",root/"tests/RestartChecks.java",root/"tests/DirectChecks.java",root/"tests/TabChecks.java",root/"tests/ColdChecks.java",root/"tests/MarkChecks.java",app/"DualState.java",app/"DualBinding.java",app/"DualLedger.java",*t.glob("*.java")],check=True)
@@ -1570,6 +1579,24 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        for first in ("firstNormal","firstKept","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
+            dest=t/first;dest.mkdir()
+            run_source(dest,first,"SourceChecks")
+            if first=="firstSeed":
+                run_source(dest,"firstBoot","SourceChecks")
+        options=t/"options";options.mkdir()
+        run_source(options,"options","SourceChecks")
+        extra_seed=t/"extra";extra_seed.mkdir()
+        run_source(extra_seed,"extraSeed","SourceChecks")
+        import shutil
+        for case in ("Same","BootReverse","BootSlow","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+            dst=t/("extra-"+case)
+            shutil.copytree(extra_seed,dst)
+            run_source(dst,"extra"+case,"SourceChecks")
+            if case=="BootReverse":
+                run_source(dst,"extraBootAgain","SourceChecks")
+        multiple=t/"multiple";multiple.mkdir()
+        run_source(multiple,"multiple","SourceChecks")
         repair=t/"repair";repair.mkdir()
         run_source(repair,"repair","SourceChecks")
         if os.environ.get("REPAIR_ONLY"):

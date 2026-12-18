@@ -25,9 +25,10 @@ final class DualBinding {
 
     private DualBinding(int index, DualState state, String key, Object proxy, DualLedger icon,
                         String originalAction, boolean observation, boolean verified) {
-        if ((index != 0 && index != 1) || state.phase != (observation ? DualState.Phase.VISIBLE : DualState.Phase.BACKGROUND)
+        boolean session = index == 2 && icon == null && originalAction == null;
+        if ((!session && index != 0 && index != 1) || state.phase != (observation ? DualState.Phase.VISIBLE : DualState.Phase.BACKGROUND)
                 || state.user < 0 || state.task < 0 || state.instance == null || state.process == null
-                || key == null || !key.startsWith("ms-dual-") || proxy == null)
+                || key == null || !key.startsWith(session ? "ms-space-" : "ms-dual-") || proxy == null)
             throw new IllegalArgumentException();
         this.index = index;
         original = observation && !verified ? null : state;
