@@ -35,6 +35,7 @@ import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.ISystemService;
 import top.niunaijun.blackbox.core.system.ProcessRecord;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
+import top.niunaijun.blackbox.core.system.proxy.BProxyManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
 import top.niunaijun.blackbox.core.system.user.BUserInfo;
 import top.niunaijun.blackbox.core.system.user.BUserManagerService;
@@ -534,6 +535,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 boolean removeApp = ps.getUserState().size() <= 1;
                 BProcessManagerService.get().killPackageAsUser(packageName, userId);
                 BNotificationManagerService.get().deletePackageNotification(packageName, userId);
+                BProxyManagerService.get().onPackageUninstalled(packageName, userId);
                 int i = BPackageInstallerService.get().uninstallPackageAsUser(ps, removeApp, userId);
                 if (i < 0) {
                     
@@ -559,6 +561,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 if (ps == null)
                     return;
                 BProcessManagerService.get().killAllByPackageName(packageName);
+                BProxyManagerService.get().onPackageUninstalledAllUsers(packageName);
                     for (Integer userId : ps.getUserIds()) {
                         BNotificationManagerService.get().deletePackageNotification(packageName, userId);
                         int i = BPackageInstallerService.get().uninstallPackageAsUser(ps, true, userId);

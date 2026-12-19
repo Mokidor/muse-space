@@ -415,6 +415,26 @@ public class BActivityThread extends IBActivityThread.Stub {
         }
 
         NativeCore.init(Build.VERSION.SDK_INT, BlackBoxCore.get().isEnableDeviceSpoof());
+        AppConfig proxyConfig = getAppConfig();
+        if (proxyConfig != null
+                && proxyConfig.proxyType > 0
+                && proxyConfig.proxyPort > 0
+                && !TextUtils.isEmpty(proxyConfig.proxyHost)) {
+            try {
+                NativeCore.enableProxyHook(
+                        proxyConfig.proxyType,
+                        proxyConfig.proxyHost,
+                        proxyConfig.proxyPort,
+                        proxyConfig.proxyUser != null ? proxyConfig.proxyUser : "",
+                        proxyConfig.proxyPass != null ? proxyConfig.proxyPass : ""
+                );
+                Slog.i(TAG, "Enabled native proxy hook for " + packageName
+                        + " (u" + proxyConfig.userId + ") -> type=" + proxyConfig.proxyType
+                        + " " + proxyConfig.proxyHost + ":" + proxyConfig.proxyPort);
+            } catch (Throwable t) {
+                Slog.e(TAG, "Failed to enable native proxy hook for " + packageName, t);
+            }
+        }
         assert packageContext != null;
         IOCore.get().enableRedirect(packageContext);
         bindStage(bindStart,"context");

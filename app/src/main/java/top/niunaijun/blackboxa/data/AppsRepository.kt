@@ -15,6 +15,8 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.core.GmsCore
+import top.niunaijun.blackbox.entity.proxy.AppProxyConfig
+import top.niunaijun.blackbox.fake.frameworks.BProxyManager
 import top.niunaijun.blackbox.utils.AbiUtils
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.App
@@ -206,20 +208,44 @@ class AppsRepository {
 
             val appInfoList = ArrayList<AppInfo>(sortedApplicationList.size)
             val googleList = ArrayList<AppInfo>()
+            var museGmsFollowLabel = ""
+            var fallbackGmsFollowLabel = ""
 
             for (app in sortedApplicationList) {
                 val pkg = app.packageName
                 if (pkg.isNullOrBlank()) continue
+                val proxyConfig: AppProxyConfig? = try {
+                    BProxyManager.get().getAppProxyConfig(pkg, userId)
+                } catch (_: Throwable) {
+                    null
+                }
+                val proxyLabel = if (proxyConfig != null && proxyConfig.enabled) {
+                    proxyConfig.displayLabel.orEmpty()
+                } else {
+                    ""
+                }
                 val info = AppInfo(
                     safeLoadAppLabel(app),
                     safeLoadAppIcon(app),
                     pkg,
                     app.sourceDir ?: "",
-                    false
+                    false,
+                    proxyLabel
                 )
                 if (isGoogleComponent(pkg)) {
                     googleList.add(info)
                 } else {
+                    if (proxyConfig != null &&
+                        proxyConfig.enabled &&
+                        proxyConfig.routeSpaceGms &&
+                        proxyLabel.isNotBlank()
+                    ) {
+                        if (pkg == MUSE_PKG) {
+                            museGmsFollowLabel = proxyLabel
+                        } else if (fallbackGmsFollowLabel.isBlank()) {
+                            fallbackGmsFollowLabel = proxyLabel
+                        }
+                    }
                     appInfoList.add(info)
                 }
             }
@@ -227,8 +253,12 @@ class AppsRepository {
             googleFolderApps[userId] = googleList
             if (googleList.isNotEmpty()) {
                 val folderIcon = ContextCompat.getDrawable(App.getContext(), R.drawable.ic_google_folder)
+                val googleProxyLabel = googleList
+                    .firstOrNull { it.proxyLabel.isNotBlank() }
+                    ?.proxyLabel
+                    ?: museGmsFollowLabel.ifBlank { fallbackGmsFollowLabel }
                 appInfoList.add(
-                    AppInfo("Google", folderIcon, GOOGLE_FOLDER_PKG, "", false)
+                    AppInfo("Google", folderIcon, GOOGLE_FOLDER_PKG, "", false, googleProxyLabel)
                 )
             }
 

@@ -30,6 +30,7 @@
         <activity android:name=".view.main.HelpActivity" android:exported="false" />
         <activity android:name=".view.setting.SettingActivity" />
         <activity android:name=".view.gms.GmsManagerActivity" />
+        <activity android:name=".view.proxy.ProxyManagerActivity" android:exported="false" />
         <activity
             android:name=".view.main.WelcomeActivity"
             android:exported="true"

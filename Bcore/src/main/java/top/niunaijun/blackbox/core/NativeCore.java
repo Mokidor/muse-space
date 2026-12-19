@@ -42,6 +42,8 @@ public class NativeCore {
     
     public static native boolean disableResourceLoading();
 
+    public static native void enableProxyHook(int proxyType, String host, int port, String username, String password);
+
 
     @Keep
     public static int getCallingUid(int origCallingUid) {

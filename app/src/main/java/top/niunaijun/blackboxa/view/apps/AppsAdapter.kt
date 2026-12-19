@@ -31,6 +31,18 @@ class AppsAdapter : RVHolderFactory() {
         override fun setContent(item: AppInfo, isSelected: Boolean, payload: Any?) {
             binding.icon.setImageDrawable(item.icon ?: PLACEHOLDER_ICON)
             binding.name.text = item.name.ifBlank { item.packageName }
+            val proxyLabel = item.proxyLabel.trim()
+            if (proxyLabel.isNotEmpty()) {
+                binding.proxyBadge.text = if (proxyLabel.startsWith("\uD83C\uDF10")) {
+                    proxyLabel
+                } else {
+                    "\uD83C\uDF10 $proxyLabel"
+                }
+                binding.proxyBadge.visibility = View.VISIBLE
+            } else {
+                binding.proxyBadge.text = ""
+                binding.proxyBadge.visibility = View.GONE
+            }
         }
     }
 }

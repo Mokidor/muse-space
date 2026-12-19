@@ -17,6 +17,12 @@ jobs:
           java-version: "21"
           cache: gradle
 
+      - name: Set up Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: Bcore/src/main/go/mihomo_jni/go.sum
+
       - name: Accept Android SDK licenses & install SDK/NDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"

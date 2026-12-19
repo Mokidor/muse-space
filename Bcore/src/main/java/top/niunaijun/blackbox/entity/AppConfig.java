@@ -17,6 +17,11 @@ public class AppConfig implements Parcelable {
     public int userId;
     public int callingBUid;
     public IBinder token;
+    public int proxyType;
+    public String proxyHost;
+    public int proxyPort;
+    public String proxyUser;
+    public String proxyPass;
 
     @Override
     public int describeContents() {
@@ -33,6 +38,11 @@ public class AppConfig implements Parcelable {
         dest.writeInt(this.userId);
         dest.writeInt(this.callingBUid);
         dest.writeStrongBinder(token);
+        dest.writeInt(this.proxyType);
+        dest.writeString(this.proxyHost);
+        dest.writeInt(this.proxyPort);
+        dest.writeString(this.proxyUser);
+        dest.writeString(this.proxyPass);
     }
 
     public AppConfig() {
@@ -47,6 +57,11 @@ public class AppConfig implements Parcelable {
         this.userId = in.readInt();
         this.callingBUid = in.readInt();
         this.token = in.readStrongBinder();
+        this.proxyType = in.readInt();
+        this.proxyHost = in.readString();
+        this.proxyPort = in.readInt();
+        this.proxyUser = in.readString();
+        this.proxyPass = in.readString();
     }
 
     public static final Parcelable.Creator<AppConfig> CREATOR = new Parcelable.Creator<AppConfig>() {

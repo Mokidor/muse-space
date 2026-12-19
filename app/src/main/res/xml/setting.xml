@@ -10,6 +10,11 @@
             android:title="@string/gms_manager" />
 
         <Preference
+            android:key="proxy_manager"
+            android:summary="@string/proxy_manager_summary"
+            android:title="@string/proxy_manager_title" />
+
+        <Preference
             android:key="runtime_permissions"
             android:title="@string/runtime_permissions_title" />
 

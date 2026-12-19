@@ -35,6 +35,7 @@ import top.niunaijun.blackboxa.util.inflate
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.base.LoadingActivity
 import top.niunaijun.blackboxa.view.main.MainActivity
+import top.niunaijun.blackboxa.view.proxy.ProxyManagerActivity
 import java.util.*
 import kotlin.math.abs
 
@@ -499,6 +500,15 @@ class AppsFragment : Fragment() {
                         it.setOnMenuItemClickListener { item ->
                             try {
                                 when (item.itemId) {
+                                    R.id.app_proxy -> {
+                                        ProxyManagerActivity.startForApp(
+                                            requireContext(),
+                                            userID,
+                                            data.packageName,
+                                            data.name
+                                        )
+                                    }
+
                                     R.id.app_remove -> {
                                         if (data.isXpModule) {
                                             toast(R.string.uninstall_module_toast)

@@ -57,6 +57,11 @@ android {
             useLegacyPackaging true
         }
     }
+    sourceSets {
+        main {
+            jniLibs.srcDirs += "$buildDir/generated/mihomoJniLibs"
+        }
+    }
     lintOptions {
 
         checkReleaseBuilds false
@@ -67,6 +72,120 @@ android {
         textReport false
         checkOnly 'NewApi', 'InlinedApi'
     }
+}
+
+def mihomoGoDir = file("src/main/go/mihomo_jni")
+def mihomoSoFile = file("$buildDir/generated/mihomoJniLibs/arm64-v8a/libmihomo.so")
+
+tasks.register("buildMihomoJni") {
+    inputs.dir(mihomoGoDir)
+    outputs.file(mihomoSoFile)
+
+    doLast {
+        def targetNdkVersion = "29.0.13846066"
+        def sdkRoot = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+        if (!sdkRoot) {
+            def localPropsFile = rootProject.file("local.properties")
+            if (localPropsFile.exists()) {
+                def props = new Properties()
+                localPropsFile.withInputStream { props.load(it) }
+                sdkRoot = props.getProperty("sdk.dir")
+            }
+        }
+
+        File ndkDir = null
+        if (sdkRoot) {
+            def candidate = new File(sdkRoot, "ndk/${targetNdkVersion}")
+            if (candidate.exists()) {
+                ndkDir = candidate
+            }
+        }
+        if (ndkDir == null || !ndkDir.exists()) {
+            try {
+                if (android.ndkDirectory != null && android.ndkDirectory.exists()) {
+                    ndkDir = android.ndkDirectory
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (ndkDir == null || !ndkDir.exists()) {
+            throw new GradleException("Android NDK ${targetNdkVersion} not found (set ANDROID_HOME or local.properties sdk.dir)")
+        }
+
+        def osName = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT)
+        def isWindows = osName.contains("windows")
+        def hostTag = isWindows ? "windows-x86_64" : (osName.contains("mac") ? "darwin-x86_64" : "linux-x86_64")
+        def prebuiltDir = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}")
+        if (!prebuiltDir.exists() && osName.contains("mac")) {
+            def armDir = new File(ndkDir, "toolchains/llvm/prebuilt/darwin-arm64")
+            if (armDir.exists()) {
+                prebuiltDir = armDir
+            }
+        }
+        def clangName = isWindows ? "aarch64-linux-android21-clang.cmd" : "aarch64-linux-android21-clang"
+        def clangFile = new File(prebuiltDir, "bin/${clangName}")
+        def sysrootInclude = new File(prebuiltDir, "sysroot/usr/include")
+        if (!clangFile.exists()) {
+            throw new GradleException("NDK clang not found at ${clangFile}")
+        }
+
+        def goExecutable = isWindows ? "go.exe" : "go"
+        if (!isWindows) {
+            def envPath = System.getenv("PATH") ?: ""
+            def foundGo = envPath.split(File.pathSeparator)
+                    .collect { new File(it, "go") }
+                    .find { it.exists() && it.canExecute() }
+            if (foundGo != null) {
+                goExecutable = foundGo.absolutePath
+            } else if (new File("/usr/local/go/bin/go").exists()) {
+                goExecutable = "/usr/local/go/bin/go"
+            }
+        }
+
+        def tmpDir = file("$buildDir/tmp/mihomoJni")
+        tmpDir.mkdirs()
+        def tmpSoFile = new File(tmpDir, "libmihomo.so")
+
+        def pb = new ProcessBuilder(
+                goExecutable,
+                "build",
+                "-tags", "with_gvisor",
+                "-buildmode=c-shared",
+                "-trimpath",
+                "-ldflags=-s -w -checklinkname=0",
+                "-o", tmpSoFile.absolutePath,
+                "."
+        )
+        pb.directory(mihomoGoDir)
+        def env = pb.environment()
+        env.put("CGO_ENABLED", "1")
+        env.put("GOOS", "android")
+        env.put("GOARCH", "arm64")
+        env.put("CC", clangFile.absolutePath)
+        def includePath = isWindows ? sysrootInclude.absolutePath.replace('\\', '/') : sysrootInclude.absolutePath
+        env.put("CGO_CFLAGS", "-I${includePath}".toString())
+        env.put("CGO_LDFLAGS", "-Wl,-z,max-page-size=16384 -llog")
+        pb.redirectErrorStream(true)
+
+        def proc = pb.start()
+        def output = proc.inputStream.getText("UTF-8")
+        def exitCode = proc.waitFor()
+        if (exitCode != 0) {
+            throw new GradleException("buildMihomoJni failed (exit ${exitCode}):\n${output}")
+        }
+
+        mihomoSoFile.parentFile.mkdirs()
+        java.nio.file.Files.copy(
+                tmpSoFile.toPath(),
+                mihomoSoFile.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+    }
+}
+
+preBuild.dependsOn("buildMihomoJni")
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn("buildMihomoJni")
 }
 
 

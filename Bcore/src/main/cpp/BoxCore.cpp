@@ -15,6 +15,7 @@
 #include <Hook/RuntimeHook.h>
 #include "Utils/HexDump.h"
 #include "Utils/VirtualSpoof.h"
+#include "Utils/ProxyHook.h"
 #include "hidden_api.h"
 
 struct {
@@ -135,9 +136,31 @@ bool disableResourceLoading(JNIEnv *env, jclass clazz) {
     return true;
 }
 
+static std::string jstringToStdString(JNIEnv *env, jstring str) {
+    if (str == nullptr) {
+        return {};
+    }
+    const char *chars = env->GetStringUTFChars(str, nullptr);
+    if (chars == nullptr) {
+        return {};
+    }
+    std::string result(chars);
+    env->ReleaseStringUTFChars(str, chars);
+    return result;
+}
+
+void enableProxyHook(JNIEnv *env, jclass clazz, jint proxy_type, jstring host,
+                     jint port, jstring username, jstring password) {
+    std::string hostStr = jstringToStdString(env, host);
+    std::string userStr = jstringToStdString(env, username);
+    std::string passStr = jstringToStdString(env, password);
+    ProxyHook::configure(proxy_type, hostStr, port, userStr, passStr);
+}
+
 static JNINativeMethod gMethods[] = {
         {"disableHiddenApi", "()Z",                               (void *) disableHiddenApi},
         {"disableResourceLoading", "()Z",                         (void *) disableResourceLoading},
+        {"enableProxyHook", "(ILjava/lang/String;ILjava/lang/String;Ljava/lang/String;)V", (void *) enableProxyHook},
         {"hideXposed", "()V",                                     (void *) hideXposed},
         {"addIORule",  "(Ljava/lang/String;Ljava/lang/String;)V", (void *) addIORule},
         {"enableIO",   "()V",                                     (void *) enableIO},

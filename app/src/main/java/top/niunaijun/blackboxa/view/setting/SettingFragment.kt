@@ -17,6 +17,7 @@ import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.util.HostPermissionHelper
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.gms.GmsManagerActivity
+import top.niunaijun.blackboxa.view.proxy.ProxyManagerActivity
 
 class SettingFragment : PreferenceFragmentCompat() {
 
@@ -29,6 +30,7 @@ class SettingFragment : PreferenceFragmentCompat() {
         setPreferencesFromResource(R.xml.setting, rootKey)
 
         initGms()
+        initProxyManager()
         initRuntimePermissions()
         initBatteryKeepAlive()
 
@@ -72,6 +74,13 @@ class SettingFragment : PreferenceFragmentCompat() {
         } else {
             gmsManagerPreference.summary = getString(R.string.no_gms)
             gmsManagerPreference.isEnabled = false
+        }
+    }
+
+    private fun initProxyManager() {
+        findPreference<Preference>("proxy_manager")?.setOnPreferenceClickListener {
+            ProxyManagerActivity.startGlobal(requireContext())
+            true
         }
     }
 
