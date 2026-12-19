@@ -48,6 +48,45 @@ public final class SourceChecks {
         assert binding.action.equals(MusePins.INSTANCE.resolve(host,source.target.action,pins.getPinnedShortcuts()));
     }
 
+    static void limits()throws Exception{
+        MarkChecks.setup();
+        var source=new AuraMainActivity();source.task=31;
+        DualWatch.event(source,2);
+        var nodes=new android.view.accessibility.AccessibilityNodeInfo[11];
+        for(int i=0;i<nodes.length;i++)nodes[i]=MarkChecks.item("limit-"+i,i==9);
+        TabChecks.tree(source.window.decor,nodes);
+        assert nonce(request(0,false))==null;
+        TabChecks.tree(source.window.decor,Arrays.copyOf(nodes,10));
+        var pin=publish(0);
+        assert first(pin)!=null;
+        DualWatch.paused(source);
+        assert start(pin.target).finished && AlertDialog.prompts==0;
+        var doc=Activity.launched.get(0);
+        var g=new AuraMainActivity();g.task=63;
+        var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+        DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
+        nodes=Arrays.copyOf(nodes,10);
+        nodes[9]=MarkChecks.item("limit-9",false);
+        Collections.reverse(Arrays.asList(nodes));
+        TabChecks.tree(g.window.decor,nodes);
+        DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(1350);
+        assert nodes[0].clicks==1 && android.view.accessibility.AccessibilityNodeInfo.total==1;
+        nodes[0]=MarkChecks.item("limit-9",true);
+        TabChecks.tree(g.window.decor,nodes);android.os.Handler.advance(12000);
+        assert extra.idle() && records.load(host,7,pin.target.action)!=null;
+        System.out.println("PASS 10 visible Space tags reordered, 11 rejected without truncation");
+    }
+
+    static void emptyReset()throws Exception{
+        DualLab.INSTANCE.show(host,()->7);
+        for(int i=0;i<500 && AlertDialog.prompts==0;i++)Thread.sleep(20);
+        assert AlertDialog.prompts==1 && "Reset shortcut".equals(AlertDialog.title);
+        assert AlertDialog.message.equals("No Space shortcuts found for this profile. Open a Space in Muse and choose Add shortcut.");
+        assert "Done".equals(AlertDialog.positive) && AlertDialog.neutral==null;
+        assert pins.updates==0 && pins.requests==0 && Activity.launched.isEmpty();
+        System.out.println("PASS English Reset shortcut empty state without pin or record changes");
+    }
+
     static void legacy()throws Exception{
         ShortcutInfo old=publish(0);
         Intent view=old.target;
@@ -95,9 +134,11 @@ public final class SourceChecks {
         var manager=DualLab.INSTANCE;
         manager.show(host,()->7);
         for(int i=0;i<500 && AlertDialog.prompts==0;i++)Thread.sleep(20);
-        assert AlertDialog.prompts==1 && AlertDialog.message.contains("已检查 1 个图标"):AlertDialog.message;
+        assert AlertDialog.prompts==1 && AlertDialog.message.contains("Checked 1 shortcut."):AlertDialog.message;
         assert pins.updates==3 && pins.requests==0 && Activity.launched.isEmpty();
         assert AlertDialog.message.contains("Add shortcut") && !AlertDialog.message.contains("CaSe");
+        assert "Reset shortcut".equals(AlertDialog.title) && "Done".equals(AlertDialog.positive);
+        assert "Clear records".equals(AlertDialog.neutral);
         System.out.println("PASS menu runs repair before its only result dialog, no incoming URI disclosed");
     }
 
@@ -770,9 +811,8 @@ public final class SourceChecks {
             DualWatch.event(g,2);DualWatch.event(g,3);
         }
         assert AlertDialog.prompts==0 && Activity.launched.size()==5 && pins.requests==0;
-        String check=(String)extra.getClass().getMethod("latestCheck").invoke(extra);
-        assert check.lines().count()==2 && check.contains("已核对") && !check.contains("tab-") &&
-            !check.contains("CaSe") && !check.contains("Same title") && !check.contains("com.");
+        assert android.util.Log.events.stream().noneMatch(e->e.contains("tab-") ||
+                e.contains("CaSe") || e.contains("Same title"));
         System.out.println("PASS first D/C/A/E/B and warm return without setup, incoming nonce ignored "+mode);
     }
 
@@ -877,6 +917,74 @@ public final class SourceChecks {
         tabs(g,0,1);android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,fresh.target.action)!=null;
         System.out.println("PASS replace unverified pin with live chat task, use new first proof without setup");
+    }
+
+    // A legacy A/B pair in one profile must neither block nor supply a
+    // document in another profile. Reuse IDs, titles, URIs and tab names.
+    static void growing(String mode)throws Exception{
+        MarkChecks.setup();
+        boolean boot=mode.equals("growthBoot");
+        boolean legacy=!mode.equals("growthClean");
+        if(boot)android.provider.Settings.Global.count++;
+        if(legacy&&!boot){
+            var a=new Pair(0,41);var b=new Pair(1,42);
+            a.pin();b.pin();convert(a,false);convert(b,true);
+        }
+        String prior=legacy?DualLedger.read(host,0).id:null;
+        BActivityThread.user=8;
+        var icons=new ShortcutInfo[3];
+        var guests=new AuraMainActivity[3];
+        var source=new AuraMainActivity();source.task=20;
+        for(int i=0;i<3;i++){
+            if(!boot){
+                DualWatch.event(source,2);
+                tabs(source,i,i+1);
+            }
+            var icon=icons[i]=request(i,false);
+            pins.saved.put(icon.id,icon);
+            if(!boot){
+                DualWatch.paused(source);
+                assert nonce(icon)!=null && FirstPage.Companion.find(host,8,icon.target.action)!=null:
+                        "missing independent profile proof "+i;
+            }else assert records.load(host,8,icon.target.action).valid(host);
+            assert MusePins.INSTANCE.repairOne(host,8,icon,()->true)==MusePins.Result.CHECKED;
+        }
+        assert MusePins.INSTANCE.candidates(host,8).size()==3;
+        for(int i:new int[]{2,0,1,0,2,1}){
+            int n=Activity.launched.size();
+            var icon=icons[i];
+            assert start(icon.target).finished && AlertDialog.prompts==0;
+            if(guests[i]!=null){
+                var g=guests[i];
+                assert Activity.launched.size()==n && am.moved.get(am.moved.size()-1)==g.task;
+                DualWatch.event(g,2);android.os.Handler.advance(12000);DualWatch.event(g,3);
+                assert extra.idle();
+                continue;
+            }
+            assert Activity.launched.size()==n+1:android.util.Log.events;
+            var doc=Activity.launched.get(n);
+            assert doc.watch==1 && doc.key.startsWith("ms-space-");
+            var g=guests[i]=new AuraMainActivity();g.task=(boot?91:81)+i;
+            var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+            DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
+            var nodes=tabs(g,-1,3);
+            TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
+            DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(1350);
+            for(int k=0;k<3;k++)assert nodes[k].clicks==(i==k?1:0);
+            nodes=tabs(g,i,3);
+            TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
+            android.os.Handler.advance(12000);
+            assert extra.idle() && records.load(host,8,icon.target.action)!=null;
+            DualWatch.event(g,3);
+        }
+        assert android.view.accessibility.AccessibilityNodeInfo.total==3;
+        assert am.moved.size()==3 && AlertDialog.prompts==0;
+        if(legacy)assert DualLedger.read(host,0).id.equals(prior) && DualLedger.read(host,1).user==7;
+        if(boot){
+            assert DualLab.INSTANCE.clearOwned(host,8);
+            assert DualLedger.read(host,0).id.equals(prior) && DualLedger.read(host,1).user==7;
+        }
+        System.out.println("PASS second profile 1 to 2 to 3 Spaces, changed order, exact targets and warm reuse "+mode);
     }
 
     static void twoProfiles()throws Exception{
@@ -1133,12 +1241,15 @@ public final class SourceChecks {
         slots=(Object[])f.get(null);
         if(args[0].startsWith("single")){single(args[0]);return;}
         if(args[0].equals("repin")){repin();return;}
+        if(args[0].startsWith("growth")){growing(args[0]);return;}
         if(args[0].equals("twoProfiles")){twoProfiles();return;}
         if(args[0].startsWith("first")){firstRun(args[0]);return;}
         if(args[0].equals("captureLimits")){captureLimits();return;}
         if(args[0].equals("options")){options();return;}
         if(args[0].equals("extraSeed")){seedExtras();return;}
         if(args[0].startsWith("extra")){recoverExtras(args[0]);return;}
+        if(args[0].equals("limits")){limits();return;}
+        if(args[0].equals("emptyReset")){emptyReset();return;}
         if(args[0].equals("legacy")){legacy();return;}
         if(args[0].equals("multiple")){multiple();return;}
         if(args[0].equals("repair")){repair();return;}

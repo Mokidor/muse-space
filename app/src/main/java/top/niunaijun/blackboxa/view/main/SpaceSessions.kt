@@ -29,37 +29,6 @@ internal object SpaceSessions {
     private val main = Handler(Looper.getMainLooper())
     private val document = Regex("ms-space-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 
-    // Anonymous, in-memory only. No source, account, tag, task ID or text
-    // from Muse belongs on the Help page. Never consulted for navigation.
-    private val checks = mutableListOf<String>()
-    fun latestCheck(): String = checks.joinToString("\n")
-    private fun report(first: Boolean, success: Boolean, run: ColdDirect.Run?, elapsed: Long) {
-        fun seconds(ms: Long) = "${ms / 1000}.${ms % 1000 / 100} 秒"
-        val outcome = when {
-            success -> "已核对"
-            run?.stopKind == 1 -> "已交由你操作"
-            run?.stopKind == 2 -> "窗口已切换"
-            run?.stopKind == 3 -> "等待标签超时"
-            run?.stopKind == 4 -> "无法读取页面"
-            run?.stopKind == 5 -> "标签状态变化"
-            run?.stopKind == 6 -> "页面变化，未完成复核"
-            run?.stopKind == 7 -> "窗口核对中断"
-            run == null -> "任务未就绪"
-            else -> "记录未确认"
-        }
-        val timing = run?.commitMs?.takeIf { it >= 0 }?.let {
-            val phase = if (run.alreadySelected) "已在目标页，核对" else "切换前核对"
-            "$phase ${seconds(it)}"
-        }
-            ?: "用时 ${seconds(elapsed.coerceAtLeast(0))}"
-        note((if (first) "首次打开" else "恢复") + " · $outcome · $timing")
-    }
-
-    private fun note(status: String) {
-        checks.add(0,status)
-        if (checks.size > 2) checks.removeAt(2)
-    }
-
     private var recent: Session? = null
     private var pending: Session? = null
     fun idle() = pending == null
@@ -95,7 +64,6 @@ internal object SpaceSessions {
         // Suppresses only a redundant setup prompt for the exact live page.
         // This is not an enrollment, a target grant or a navigation permission.
         var userTookOver = false
-        private var started = 0L
         var retry: PageGrant? = null
         var ticket: IBinder? = null
         var grant: PageGrant? = null
@@ -106,7 +74,6 @@ internal object SpaceSessions {
 
         fun waitForProof(ms: Long) {
             check(pending == null)
-            started = SystemClock.elapsedRealtime()
             pending = this
             val current = ++attempt
             main.postDelayed({ if (pending === this && current == attempt) finish(false) },ms)
@@ -117,7 +84,6 @@ internal object SpaceSessions {
             val learning = enroll != null
             val first = grant is FirstPage
             if (grant != null) {
-                report(first,success,runner,SystemClock.elapsedRealtime()-started)
                 userTookOver = !success && runner?.seenBeforeInput == true
             }
             if (first) failedFirst = !success && !userTookOver
@@ -134,7 +100,7 @@ internal object SpaceSessions {
             // An interrupted final check cannot establish which page is
             // visible. Only explicit "remember" operations need a toast.
             if (learning) hint(BlackBoxCore.getContext(),if (success)
-                "已记住此页，重启后可点原图标恢复" else "未记住。请停在目标 Space，按 Home 后再点图标")
+                "Space saved. Use this shortcut after a restart." else "Space not saved. Open the target Space, press Home and tap the shortcut again.")
         }
 
         @RequiresApi(34)
@@ -260,7 +226,6 @@ internal object SpaceSessions {
     }
 
     fun clear(user: Int): Boolean {
-        checks.clear()
         exits.entries.removeAll { it.value.user == user }
         if (pending?.user == user) pending?.finish(false)
         if (recent?.user == user) recent = null
@@ -286,7 +251,7 @@ internal object SpaceSessions {
             if (old == null) {
                 if (Build.VERSION.SDK_INT < 34) return false
                 val saved = try { SessionRecovery.load(host,user,source) } catch (_: Exception) {
-                    hint(host,"记录不可用，请在 Muse Space 中选择「一键修复快捷方式」")
+                    hint(host,"Shortcut record unavailable. Choose Reset shortcut in Muse Space.")
                     return true
                 } ?: FirstPage.find(host,user,source) ?: return false
                 var next: PageGrant = saved
@@ -307,17 +272,9 @@ internal object SpaceSessions {
                         }
                     }
                 }
-                if (!ready()) {
-                    note("恢复 · 入口已切换")
-                    return true
-                }
+                if (!ready()) return true
                 if (!verified) {
-                    note(when {
-                        exits[source] != null -> "恢复 · 原任务退出未确认"
-                        saved is FirstPage -> "首次打开 · 图标记录变化"
-                        else -> "恢复 · 缺少可核实的退出记录"
-                    })
-                    hint(host,"暂时无法核实原页面，请在 Muse Space 的帮助页查看状态")
+                    hint(host,"Could not verify the previous task. Try again or choose Reset shortcut in Muse Space.")
                     return true
                 }
                 create(host,source,user,ready,next)
@@ -340,12 +297,12 @@ internal object SpaceSessions {
             }
         }
         if (s.state.phase != Phase.BACKGROUND) {
-            hint(host,"请在对应的 Space 按 Home 回桌面，再点同一图标")
+            hint(host,"Press Home in the target Space, then tap this shortcut again.")
             return true
         }
         fun valid() = ready() && s.user == user && (if (rejoin) sessions[source] == null else sessions[source] === s)
         if (!valid() || s.task(host) == null) {
-            hint(host,"无法核实原任务，请先查看最近任务。未打开其他 Space")
+            hint(host,"Could not verify the original task. Check your recent apps.")
             return true
         }
         val proof = DualBinding(CHANNEL,s.state,s.key,s.proxy,null)
@@ -400,7 +357,7 @@ internal object SpaceSessions {
                 if (learning) ({ value -> life = value }) else null)
         if (!confirmed || !valid() || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
             !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
-            hint(host,"原任务未确认，未切换页面")
+            hint(host,"Could not verify the original task. No Space was opened.")
             return true
         }
         val task = s.task(host) ?: return true
@@ -419,7 +376,7 @@ internal object SpaceSessions {
                 } else if (learning && life != null) {
                     s.enroll = life
                     s.waitForProof(8000)
-                } else if (learning) hint(host,"无法核对原进程，未开启恢复")
+                } else if (learning) hint(host,"Could not verify Muse. Restore is still off.")
                 task.moveToFront()
                 s.timeout(8000)
             } catch (e: Exception) {
@@ -440,7 +397,7 @@ internal object SpaceSessions {
             intent.identifier?.startsWith("ms-dual-") != true || intent.flags != 0x18082000 ||
             intent.action != null || intent.data != null || intent.selector != null ||
             intent.clipData != null || intent.type != null || !intent.categories.isNullOrEmpty() || intent.`package` != null || !ready()) {
-            hint(host,"无法创建独立任务，请确认原分身里的 Muse 可用")
+            hint(host,"Could not open this Space. Check that Muse works in this profile.")
             return
         }
         val key = "ms-space-" + requireNotNull(intent.identifier).removePrefix("ms-dual-")
@@ -464,9 +421,8 @@ internal object SpaceSessions {
         try {
             if (saved == null) {
                 if (Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source)) {
-                    note("首次打开 · 缺少有效的添加记录")
-                    hint(host,"进入目标 Space 后按 Home，再点同一图标，选择「记住并打开」")
-                } else hint(host,"进入目标 Space 后按 Home，再点此图标即可返回")
+                    hint(host,"Open the target Space, press Home, then tap this shortcut and choose Remember and open.")
+                } else hint(host,"Press Home in the target Space, then tap this shortcut to return.")
             }
             host.startActivity(intent)
             s.timeout(30000)

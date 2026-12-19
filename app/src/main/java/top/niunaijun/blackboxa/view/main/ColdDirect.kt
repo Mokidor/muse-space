@@ -47,13 +47,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
         val deadline = SystemClock.elapsedRealtime() + 30000
         private val staged = grant.extra != null || grant.permit?.afterRestart() == true
         private val token = Binder()
-        var stopKind = 0
-            private set
         var seenBeforeInput = false
-            private set
-        var alreadySelected = false
-            private set
-        var commitMs = -1L
             private set
         private var sent = false
         private var release: (() -> Unit)? = null
@@ -94,7 +88,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         if (m.arg1 == b.task && m.arg2 == b.user && r.getInt("slot",-1) == i &&
                             r.getBinder("grant") === token && r.getBinder("resume") === resume &&
                             r.getBinder("process") === b.process && r.getBinder("instance") === b.instance) {
-                            stopKind = r.getInt("stopKind",0).takeIf { it in 1..7 } ?: 0
+                            val stopKind = r.getInt("stopKind",0).takeIf { it in 1..7 } ?: 0
                             seenBeforeInput = stopKind == 1 && challenge != null && r.getInt("targetSeen",0) == 1
                             timeline.mark("guest_stop")
                             finish(null,-1)
@@ -131,8 +125,6 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         guestLife = life
                         branch = route
                         check(valid() && SystemClock.elapsedRealtime()+DualWatch.Budget.POST < until)
-                        alreadySelected = route == 0
-                        commitMs = SystemClock.elapsedRealtime() - timeline.origin
                         timeline.mark("commit")
                         android.util.Log.i("MuseDual",if (grant.extra != null) "event=extra_ready" else "slot=" + "AB"[i] + " event=cold_auto_ready")
                         destination.send(envelope(DualWatch.COLD_COMMIT).apply {

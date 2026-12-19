@@ -17,13 +17,6 @@ class HelpActivity : BaseActivity() {
         setContentView(binding.root)
         initToolbar(binding.toolbarLayout.toolbar, R.string.help_title, showBack = true)
         binding.version.text = getString(R.string.help_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
-        if (android.os.Build.VERSION.SDK_INT >= 34) {
-            val result = SpaceSessions.latestCheck()
-            if (result.isNotBlank()) {
-                binding.shortcutResult.text = result
-                binding.shortcutResult.visibility = android.view.View.VISIBLE
-            }
-        }
         binding.repository.setOnClickListener {
             val address = Uri.parse(getString(R.string.help_repo_url))
             try {

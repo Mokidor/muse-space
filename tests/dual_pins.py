@@ -463,7 +463,7 @@ stubs = {
 "android.app.AlertDialog": """class AlertDialog implements android.content.DialogInterface {
  public static boolean accept;
  public static volatile int prompts; public static int choice;
- public static volatile String message;
+ public static volatile String message,title,positive,neutral;
  public static Runnable during;
  public static boolean cancel;
  public static java.util.List<android.view.View.OnClickListener> presses=new java.util.ArrayList<>();
@@ -483,14 +483,14 @@ stubs = {
  public static class Builder {
   android.content.DialogInterface.OnClickListener yes,no;
   public Builder(android.content.Context c){}
-  public Builder setTitle(CharSequence s){return this;}
+  public Builder setTitle(CharSequence s){title=s.toString();return this;}
   public Builder setMessage(CharSequence s){message=s.toString();return this;}
   public Builder setItems(CharSequence[] items,android.content.DialogInterface.OnClickListener l){assert items.length==1;yes=l;return this;}
   public Builder setView(android.view.View v){presses.clear();return this;}
   public AlertDialog create(){AlertDialog d=new AlertDialog();d.negative=no;return d;}
   public Builder setOnCancelListener(android.content.DialogInterface.OnCancelListener l){return this;}
-  public Builder setPositiveButton(CharSequence s,android.content.DialogInterface.OnClickListener l){yes=l;return this;}
-  public Builder setNeutralButton(CharSequence s,android.content.DialogInterface.OnClickListener l){return this;}
+  public Builder setPositiveButton(CharSequence s,android.content.DialogInterface.OnClickListener l){positive=s.toString();yes=l;return this;}
+  public Builder setNeutralButton(CharSequence s,android.content.DialogInterface.OnClickListener l){neutral=s.toString();return this;}
   public Builder setNegativeButton(CharSequence s,android.content.DialogInterface.OnClickListener l){no=l;return this;}
   public AlertDialog show(){prompts++;AlertDialog d=new AlertDialog();if((accept?yes:no)!=null)(accept?yes:no).onClick(d,0);return d;}
  }
@@ -1615,12 +1615,17 @@ class Rewrite {
         assert not baseline
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
-               "-Dprofiles="+str(mode=="twoProfiles").lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
-        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","repin"):
+               "-Dprofiles="+str(mode=="twoProfiles" or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
                 run_source(folder,"singleBoot","SourceChecks")
+        for case in ("growthClean","growthSeed"):
+            folder=t/case; folder.mkdir()
+            run_source(folder,case,"SourceChecks")
+            if case=="growthSeed":
+                run_source(folder,"growthBoot","SourceChecks")
         for first in ("firstNormal","firstKept","firstTakeover","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
             dest=t/first;dest.mkdir()
             run_source(dest,first,"SourceChecks")

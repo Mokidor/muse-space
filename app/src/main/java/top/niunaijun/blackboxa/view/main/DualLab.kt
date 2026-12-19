@@ -914,7 +914,7 @@ internal object DualLab {
                     Log.i("MuseDual","event=permit_invalid")
                     if (opted) {
                         Log.i("MuseDual","event=restart_block_seal")
-                        hint(host,"请解锁手机后再试，或使用「一键修复快捷方式」")
+                        hint(host,"Unlock your phone and try again, or choose Reset shortcut.")
                         return true
                     }
                     return false
@@ -1100,7 +1100,7 @@ internal object DualLab {
             Log.i("MuseDual","slot=$label event=cold_block_$code")
             lastUser = permit.user
             lastDirect = "$label · 已停止 · $code"
-            hint(host,"未能恢复页面，请使用「一键修复快捷方式」")
+            hint(host,"Could not restore this Space. Choose Reset shortcut in Muse Space.")
             return true
         }
         if (permit?.interrupted != null && permit.interrupted >= 0 && !permit.reviewed(i))
@@ -1431,7 +1431,7 @@ internal object DualLab {
     // Main thread serializes user commands. A single failed document never resets its sibling.
     private var busy = false
     private fun command(host: MainActivity, action: suspend () -> Unit) {
-        if (busy || running != null || joining.any { it }) return hint(host, "正在核对任务，请稍后再试")
+        if (busy || running != null || joining.any { it }) return hint(host, "A shortcut check is in progress. Try again shortly.")
         host.lifecycleScope.launch {
             busy = true
             try {
@@ -1440,7 +1440,7 @@ internal object DualLab {
                 throw cancelled
             } catch (_: Exception) {
                 Log.i("MuseDual", "event=check_failed")
-                hint(host, "未能检查快捷方式，请稍后重试")
+                hint(host, "Could not check shortcuts. Try again shortly.")
             } finally {
                 busy = false
             }
@@ -1483,9 +1483,21 @@ internal object DualLab {
             check(active())
             val pinned = MusePins.list(host)
             MusePins.onTap(host,key,pinned,::ready)?.let { return it }
+            // A launcher entry can outlive the guest install. A separate
+            // profile’s A/B binding proves nothing about this guest.
+            if (Build.VERSION.SDK_INT >= 34) check(ColdPlan.installed(user) && ready())
             val owner = DualLedger.scope(user,false)
-            check(slots.filterNotNull().all { it.owner == owner && it.state.user == user })
-            val draft = slots.filterNotNull().singleOrNull { it.sourceDraft == key && it.state.phase != Phase.INVALID }
+            val liveSlots = slots.filterNotNull()
+            val local = liveSlots.filter { it.state.user == user }
+            check(local.all { it.owner == owner })
+            if (local.size != liveSlots.size) {
+                // Only independent documents may coexist with another
+                // profile's legacy slots. No foreign slot may be adopted.
+                check(Build.VERSION.SDK_INT >= 34 && local.isEmpty() &&
+                    liveSlots.all { it.state.user == liveSlots.first().state.user &&
+                        it.owner == liveSlots.first().owner && it.sourceDraft != key })
+            }
+            val draft = local.singleOrNull { it.sourceDraft == key && it.state.phase != Phase.INVALID }
             if (draft != null) {
                 val i = draft.index
                 fun background() = ready() && slots[i] === draft && draft.sourceDraft == key &&
@@ -1695,20 +1707,22 @@ internal object DualLab {
         SpaceSessions.clear(user)
     }.getOrDefault(false)
 
+    const val RESET_TITLE = "Reset shortcut"
+
     fun show(host: MainActivity, selected: () -> Int) {
         if (!SpaceTrace.shortcuts()) return
         val user = selected()
-        if (user < 0) return hint(host,"请先选中已安装 Muse 的分身")
+        if (user < 0) return hint(host,"Select a profile with Muse installed.")
         fun visible() = !host.isFinishing && !host.isDestroyed && selected() == user &&
             host.lifecycle.currentState == Lifecycle.State.RESUMED && SpaceTrace.shortcuts() &&
             (Build.VERSION.SDK_INT < 34 || ColdPlan.safe(host))
-        if (!limitIdle()) return hint(host,"正在打开页面，请稍后再试")
+        if (!limitIdle()) return hint(host,"A Space is opening. Try again shortly.")
         command(host) {
             // The overflow menu may still have focus when its callback runs.
             repeat(20) { if (!host.hasWindowFocus()) delay(25) }
             fun ready() = visible() && host.hasWindowFocus() && SpaceSessions.idle()
             if (!ready()) return@command
-            if (!ColdPlan.installed(user)) return@command hint(host,"请切换到已安装 Muse 的分身")
+            if (!ColdPlan.installed(user)) return@command hint(host,"Switch to a profile with Muse installed.")
             val pins = withContext(Dispatchers.IO) { MusePins.candidates(host,user) }
             val readd = mutableListOf<String>()
             var failed = 0
@@ -1729,24 +1743,26 @@ internal object DualLab {
             }
             if (!ready()) return@command
             val message = buildList {
-                if (pins.isEmpty()) add("没有找到这个分身的 Space 图标。请在目标 Space 中选择 Add shortcut。")
-                else add("已检查 ${pins.size} 个图标" + if (updated > 0) "，修复了 $updated 个入口。" else "。")
-                if (retry > 0) add("$retry 个图标会在下次点击时重新尝试打开目标页面。")
-                if (readd.isNotEmpty()) add("请在以下 Space 中重新选择 Add shortcut：\n" + readd.joinToString("\n"))
-                if (failed > 0) add("$failed 个图标暂时无法核实，请稍后重试。")
+                if (pins.isEmpty()) add("No Space shortcuts found for this profile. Open a Space in Muse and choose Add shortcut.")
+                else add("Checked ${pins.size} " + (if (pins.size == 1) "shortcut." else "shortcuts.") +
+                    if (updated > 0) " Repaired $updated." else "")
+                if (retry > 0) add("Ready to retry on the next tap: $retry.")
+                if (readd.isNotEmpty()) add("Remove the following shortcuts from your home screen. Open each Space in Muse and choose Add shortcut.\n\n" +
+                    readd.joinToString("\n") { "• $it" })
+                if (failed > 0) add("Could not verify $failed. Try again shortly.")
             }.joinToString("\n\n")
-            val dialog = AlertDialog.Builder(host).setTitle("快捷方式").setMessage(message)
-                .setPositiveButton("完成",null)
+            val dialog = AlertDialog.Builder(host).setTitle(RESET_TITLE).setMessage(message)
+                .setPositiveButton("Done",null)
             val scope = runCatching { DualLedger.scope(user,false) }.getOrNull()
-            if (scope != null) dialog.setNeutralButton("清除记录") { _,_ ->
+            if (scope != null) dialog.setNeutralButton("Clear records") { _,_ ->
                 if (!visible() || !limitIdle()) return@setNeutralButton
-                AlertDialog.Builder(host).setTitle("清除这个分身的快捷方式记录？")
-                    .setMessage("换账号前可使用此操作。桌面图标和登录状态会保留，原图标可能需要重新添加。其他分身不受影响。")
-                    .setNegativeButton("取消",null)
-                    .setPositiveButton("清除记录") { _,_ ->
+                AlertDialog.Builder(host).setTitle("Clear shortcut records for this profile?")
+                    .setMessage("Use this before switching accounts. You will stay signed in. Home screen icons will remain, but you may need to add them again. Other profiles are unaffected.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Clear records") { _,_ ->
                         val cleared = visible() && scope == runCatching { DualLedger.scope(user,false) }.getOrNull() &&
                             clearOwned(host,user)
-                        hint(host,if (cleared) "已清除这个分身的记录" else "未能确认清除，请稍后重试")
+                        hint(host,if (cleared) "Shortcut records cleared for this profile." else "Could not confirm that records were cleared. Try again shortly.")
                     }.show()
             }
             dialog.show()

@@ -19,32 +19,18 @@
             android:orientation="vertical"
             android:padding="24dp">
             <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/app_name"
-                android:textColor="@color/primary_text"
-                android:textSize="26sp"
-                android:textStyle="bold" />
-            <TextView
                 android:id="@+id/version"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:textColor="@color/secondary_text"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/primary_text"
                 android:textIsSelectable="true"
                 android:textSize="16sp" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="28dp"
-                android:text="@string/help_source"
-                android:textColor="@color/primary_text"
-                android:textSize="18sp"
-                android:textStyle="bold" />
             <TextView
                 android:id="@+id/repository"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
                 android:background="?attr/selectableItemBackground"
                 android:clickable="true"
                 android:focusable="true"
@@ -55,32 +41,6 @@
                 android:textColor="@color/subtitle_accent"
                 android:textIsSelectable="true"
                 android:textSize="16sp" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:text="@string/help_shortcuts"
-                android:textColor="@color/primary_text"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:lineSpacingExtra="4dp"
-                android:text="@string/help_steps"
-                android:textColor="@color/primary_text"
-                android:textSize="16sp" />
-            <TextView
-                android:id="@+id/shortcut_result"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:lineSpacingExtra="4dp"
-                android:textColor="@color/secondary_text"
-                android:textIsSelectable="true"
-                android:textSize="14sp"
-                android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

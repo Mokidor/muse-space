@@ -52,8 +52,5 @@
     <string name="battery_keep_alive_summary">前往系统应用设置，将电池设为“不受限制”以提升通知稳定性</string>
     <string name="help_title">帮助</string>
     <string name="help_version">版本 %1$s（构建号 %2$d）</string>
-    <string name="help_source">GitHub 源码</string>
     <string name="help_no_browser">无法打开链接，请长按地址复制。</string>
-    <string name="help_shortcuts">如何设置 Space 快捷方式</string>
-    <string name="help_steps">在目标 Space 里选择 Add shortcut，按系统提示添加后直接点桌面图标。打开不对时，在 Muse Space 切到对应分身，点右上角菜单里的「一键修复快捷方式」。换账号前请在检查结果中点「清除记录」。</string>
 </resources>
