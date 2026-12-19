@@ -17,11 +17,15 @@ final class SpaceEntrance {
     private final View decor;
     private final Handler handler;
     private final BooleanSupplier current;
-    private final java.util.function.Consumer<Boolean> leave;
+    private final java.util.function.Consumer<TabProbe.Landing> leave;
     private final Runnable timeout = this::reveal;
     private final OnBackInvokedCallback back = this::back;
     private OnBackInvokedDispatcher dispatcher;
     private TabProbe.Landing landing;
+    private final long started = android.os.SystemClock.elapsedRealtime();
+    private void mark(String phase) {
+        DualWatch.coldTime(phase, android.os.SystemClock.elapsedRealtime() - started);
+    }
     private boolean closed;
     private Cover cover;
 
@@ -50,7 +54,7 @@ final class SpaceEntrance {
         }
     }
 
-    SpaceEntrance(Activity activity, Handler handler, BooleanSupplier current, java.util.function.Consumer<Boolean> leave) {
+    SpaceEntrance(Activity activity, Handler handler, BooleanSupplier current, java.util.function.Consumer<TabProbe.Landing> leave) {
         this.activity = activity;
         this.handler = handler;
         this.current = current;
@@ -75,6 +79,7 @@ final class SpaceEntrance {
         Cover old = cover;
         if (old == null) return;
         cover = null;
+        mark("entry_revealed");
         handler.removeCallbacks(timeout);
         try { decor.removeOnLayoutChangeListener(old); }
         catch (RuntimeException | LinkageError ignored) { }
@@ -84,7 +89,7 @@ final class SpaceEntrance {
 
     boolean armed() { return !closed && dispatcher != null; }
 
-    void selected(TabProbe.Landing proof) {
+    void selected(TabProbe.Landing proof, boolean restored) {
         reveal();
         if (closed || proof == null || dispatcher != null) return;
         try {
@@ -92,6 +97,7 @@ final class SpaceEntrance {
             landing = proof;
             dispatcher = activity.getOnBackInvokedDispatcher();
             dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+            mark(restored ? "back_restored" : "back_selected");
         } catch (RuntimeException | LinkageError ignored) { close(); }
     }
 
@@ -101,6 +107,7 @@ final class SpaceEntrance {
         landing = null;
         OnBackInvokedDispatcher old = dispatcher;
         dispatcher = null;
+        if (old != null) mark("back_disarmed");
         if (old != null) try { old.unregisterOnBackInvokedCallback(back); }
         catch (RuntimeException | LinkageError ignored) { }
     }
@@ -108,13 +115,19 @@ final class SpaceEntrance {
     @SuppressWarnings("deprecation")
     private void back() {
         if (!armed()) return;
+        TabProbe.Landing proof = landing;
         boolean parked = false;
+        String outcome = "back_changed";
         try {
             if (current.getAsBoolean() && landing.matches(activity, decor, current) &&
-                    current.getAsBoolean()) parked = activity.moveTaskToBack(false);
+                    current.getAsBoolean()) {
+                parked = activity.moveTaskToBack(false);
+                outcome = parked ? "back_parked" : "back_refused";
+            }
         } catch (Exception | LinkageError ignored) { /* Let Muse handle this Back below. */ }
+        mark(outcome);
         close();
-        leave.accept(parked);
+        leave.accept(parked ? proof : null);
         if (!parked && !activity.isDestroyed() && !activity.isFinishing()) activity.onBackPressed();
     }
 }

@@ -866,6 +866,19 @@ final class TabProbe {
             for (int i=0; i<order.length; i++) order[i] = p.items.get(i).local;
         }
 
+        // Call only after checkMarks succeeded on this scan. A parked
+        // snapshot can enable Back, never a selection or a new grant.
+        boolean sameRoot(TabProbe p, IBinder currentToken, int selected) {
+            if (token == null || token != currentToken || p.window != window || selected != position ||
+                    p.items.size() != order.length || (hadPage && p.pages != 1)) return false;
+            for (int i=0; i<order.length; i++) {
+                Item item = p.items.get(i);
+                if (!MessageDigest.isEqual(order[i],item.local) ||
+                        (item.flags & 29) != (i == position ? 17 : 28)) return false;
+            }
+            return true;
+        }
+
         boolean matches(Activity a, View decor, BooleanSupplier current) throws Exception {
             BooleanSupplier valid = () -> current.getAsBoolean() && token != null &&
                     token == decor.getWindowToken() && a.getWindow().getDecorView() == decor &&
@@ -883,14 +896,8 @@ final class TabProbe {
             root.setQueryFromAppProcessEnabled(decor,true);
             try { p.walk(root,0); }
             finally { root.setQueryFromAppProcessEnabled(decor,false); }
-            if (p.checkMarks(new Bundle(),2,true) != 1 || p.items.size() != order.length ||
-                    (hadPage && p.pages != 1)) return false;
-            for (int i=0; i<order.length; i++) {
-                Item item = p.items.get(i);
-                if (!MessageDigest.isEqual(order[i],item.local) ||
-                        (item.flags & 29) != (i == position ? 17 : 28)) return false;
-            }
-            return valid.getAsBoolean() && SystemClock.elapsedRealtime() < end;
+            return p.checkMarks(new Bundle(),2,true) == 1 && sameRoot(p,token,position) &&
+                    valid.getAsBoolean() && SystemClock.elapsedRealtime() < end;
         }
     }
 
@@ -958,11 +965,15 @@ final class TabProbe {
         private byte[][] order;
         private final boolean multi;
         SpaceEntrance entrance;
-        boolean parkedResume;
+        Landing parkedResume;
+        private boolean waitingForLink;
         // Probe only the specifically guarded resume. Wait through a blank tree,
         // never through conflicting evidence or a change after the first match.
         private static final int[] PROBES = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500};
         private static final int[] STARTUP = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
+        // Race the first frame with a shorter fallback on independent documents.
+        // Fill early gaps only. Preserve the long-load backoff and hard deadline.
+        private static final int[] DOCUMENT_STARTUP = {80,180,280,400,540,700,850,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
         private final long started = SystemClock.elapsedRealtime();
         private final long origin;
         private long commitBy, decision;
@@ -1175,10 +1186,25 @@ final class TabProbe {
             requestFrame();
         }
 
+        // If the first frame beat the authenticated connection, resume the
+        // read on a later UI turn. Do not displace a nearer timer. run() still
+        // checks the exact endpoint, lifecycle, deadline, focus and task.
+        void linkReady() {
+            if (!multi || closed || !waitingForLink || stage != 0 || initStart < 0) return;
+            waitingForLink = false;
+            long now = SystemClock.elapsedRealtime();
+            if (due <= now + 16 || now + 16 >= firstBy || !a.hasWindowFocus() ||
+                    !decor.hasWindowFocus()) return;
+            observations.removeCallbacks(this);
+            if (probe > 0) probe--;
+            mark("link_ready_probe");
+            schedule(16);
+        }
+
         private void nextProbe() {
             long now = SystemClock.elapsedRealtime();
             // Bound work on a busy UI thread. Never replay a burst of missed probes.
-            int[] times = initStart < 0 ? PROBES : STARTUP;
+            int[] times = initStart < 0 ? PROBES : (multi ? DOCUMENT_STARTUP : STARTUP);
             while (probe < times.length && started + times[probe] < now) probe++;
             if (now >= firstBy) { fail(pending.getAsBoolean() ? "link_timeout" : "probe_timeout"); return; }
             if (probe == times.length || started + times[probe] >= firstBy) {
@@ -1430,11 +1456,14 @@ final class TabProbe {
                 if (postFlags != bits || postPage != p.pageAt) throw new IllegalStateException();
             }
             if (multi && entrance != null && chosen == at) {
-                // Already selected on entry: reveal immediately. Only a fresh
-                // action or an untouched parked root can gain Back handling.
-                entrance.reveal();
-                if (stage >= 4 && (acted || parkedResume) && !entrance.armed())
-                    entrance.selected(new Landing(p,at,window));
+                // An untouched parked root already passed Back verification.
+                // Arm on the first complete matching read, before the user can
+                // start a gesture. All selection and persistence checks continue.
+                boolean restored = stage == 0 && parkedResume != null &&
+                        parkedResume.sameRoot(p,window,at);
+                if (restored || (stage >= 4 && acted && !entrance.armed()))
+                    entrance.selected(new Landing(p,at,window),restored);
+                else entrance.reveal();
             }
             if (!positive && chosen == at) {
                 positive = true;
@@ -1515,7 +1544,12 @@ final class TabProbe {
                     fail(pending.getAsBoolean() ? "link_timeout" : "probe_timeout");
                     return;
                 }
-                if (stage == 0 && pending.getAsBoolean()) { mark("link_wait"); nextProbe(); return; }
+                if (stage == 0 && pending.getAsBoolean()) {
+                    waitingForLink = true;
+                    mark("link_wait");
+                    nextProbe();
+                    return;
+                }
                 // A cold Activity may not have a window token until resume returns.
                 if (stage == 0 && window == null) window = decor.getWindowToken();
                 if (stage == 0 && !focused && !closed && live.getAsBoolean() &&

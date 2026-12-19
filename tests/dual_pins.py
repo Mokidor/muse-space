@@ -397,7 +397,7 @@ stubs = {
    }
    if(t.equals("MuseDualBoot")){assert m.matches("event=entry_created ms=[0-9]+"):m;return 0;}
    if(t.equals("MuseDualTime")){
-     assert m.matches("event=(dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
+     assert m.matches("event=(entry_revealed|back_restored|back_selected|back_disarmed|back_parked|back_changed|back_refused|link_ready_probe|dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
        "consume_start|consumed|ready_received|begin_sent|guard_ready|probe_entry|key_wait|key_ready|candidate_done|mid_done|late_done|relay_verified|sample_mid|sample_late|sample_end|frame|commit|live_pair|live_peer|move|restored|service_wait|service_ready|cards_stable|launch|resumed|" +
        "begin|guest|focused|candidate|stable|action|positive|check_one|check_two|final_check|verified|bound|stop|" +
        "action_call|timer_failed|action_stalled|queue_stalled|sample_stalled|check_due|check_stop|action_false|action_return|" +
@@ -1626,7 +1626,7 @@ class Rewrite {
         extra_seed=t/"extra";extra_seed.mkdir()
         run_source(extra_seed,"extraSeed","SourceChecks")
         import shutil
-        for case in ("DoorBack","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingChanged","BootPace","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+        for case in ("DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extra"+case,"SourceChecks")

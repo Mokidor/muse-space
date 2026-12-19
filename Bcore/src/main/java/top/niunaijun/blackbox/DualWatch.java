@@ -69,6 +69,7 @@ public final class DualWatch {
                     !observer.isBinderAlive()) { fail("link_invalid"); return; }
             remote = endpoint;
             Log.i("MuseDual","event=link_connected");
+            if (link == this && coldRun != null) coldRun.linkReady();
         }
         @Override public void onNullBinding(android.content.ComponentName n) { fail("link_null"); }
         @Override public void onBindingDied(android.content.ComponentName n) { fail("link_died"); }
@@ -135,7 +136,9 @@ public final class DualWatch {
     private InputGuard guard;
 
     private InputGuard landingGuard;
-    private boolean parked;
+    // A single successful Back carries only local tab fingerprints and
+    // window identity through STOPPED. No Activity, View or grant is retained.
+    private TabProbe.Landing parked;
 
     // Attach only on the specifically challenged resume. Never read coordinates,
     // key values or text. Only a gesture started on the opaque cover is
@@ -145,7 +148,7 @@ public final class DualWatch {
         final android.view.Window.Callback delegate;
         final IBinder ticket;
         SpaceEntrance entrance;
-        boolean parkedResume;
+        TabProbe.Landing parkedResume;
         boolean dismissGesture;
 
         void document(Activity a) {
@@ -158,8 +161,8 @@ public final class DualWatch {
                     SpaceTrace.shortcuts() && user == BActivityThread.getUserId() &&
                     "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
                     a.getTaskId() == task && !a.isDestroyed() && !a.isFinishing() &&
-                    host.getBinder().isBinderAlive(), moved -> {
-                        parked = moved;
+                    host.getBinder().isBinderAlive(), proof -> {
+                        parked = proof;
                         disarm();
                         interrupt();
                     });
@@ -415,7 +418,7 @@ public final class DualWatch {
                 }
                 else if (w.link != null) w.link.close();
             }
-            if (phase != STOPPED) w.parked = false;
+            if (phase != STOPPED) w.parked = null;
             w.stopped = phase == STOPPED;
             w.resumed = phase == RESUMED;
             w.consumed = false;
