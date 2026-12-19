@@ -578,15 +578,39 @@ stubs = {
 "android.graphics.drawable.Icon": "class Icon {public static Icon createWithAdaptiveBitmap(android.graphics.Bitmap b){return new Icon();}}",
 "android.graphics.Color": "class Color {public static int rgb(int x,int y,int z){return 0;}}",
 "android.graphics.Typeface": "class Typeface {public static Typeface DEFAULT_BOLD=new Typeface();}",
-"android.graphics.Paint": """class Paint {public Paint(int flags){}public enum Align{CENTER}
+"android.graphics.Paint": """class Paint {public static final int ANTI_ALIAS_FLAG=1; public Paint(int flags){}public enum Align{CENTER}
  public void setTextAlign(Align a){} public void setColor(int c){} public void setTextSize(float f){}
  public Typeface setTypeface(Typeface t){return t;} public float ascent(){return 0;} public float descent(){return 0;}
 }""",
-"android.graphics.Canvas": """class Canvas {public Canvas(Bitmap b){}public void drawColor(int c){}
+"android.graphics.Canvas": """class Canvas {public void drawCircle(float x,float y,float r,Paint p){} public Canvas(Bitmap b){}public void drawColor(int c){}
  public void drawText(String s,float x,float y,Paint p){assert s.equals("A")||s.equals("B");}
 }""",
 "android.view.Display":"class Display { public static final int DEFAULT_DISPLAY=0; public int getDisplayId(){return 0;} }",
-"android.view.MotionEvent":"class MotionEvent {}",
+"android.view.MotionEvent":"""class MotionEvent {
+ public static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_CANCEL=3,ACTION_POINTER_DOWN=5;
+ final int action;
+ public MotionEvent(){this(1);} public MotionEvent(int n){action=n;}
+ public int getActionMasked(){return action;}
+}""",
+"android.graphics.drawable.ColorDrawable":"""class ColorDrawable {
+ public ColorDrawable(int color){}
+ public void draw(android.graphics.Canvas c){}
+ public void setBounds(int a,int b,int c,int d){}
+}""",
+"android.view.ViewOverlay":"""class ViewOverlay {
+ public android.graphics.drawable.ColorDrawable cover;
+ public void add(android.graphics.drawable.ColorDrawable d){assert cover==null;cover=d;}
+ public void remove(android.graphics.drawable.ColorDrawable d){assert cover==d;cover=null;}
+}""",
+"android.window.OnBackInvokedCallback":"interface OnBackInvokedCallback {void onBackInvoked();}",
+"android.window.OnBackInvokedDispatcher":"""class OnBackInvokedDispatcher {
+ public static final int PRIORITY_DEFAULT=0;
+ public OnBackInvokedCallback pending;
+ public void registerOnBackInvokedCallback(int priority,OnBackInvokedCallback cb){
+  assert priority==0 && pending==null;pending=cb;
+ }
+ public void unregisterOnBackInvokedCallback(OnBackInvokedCallback cb){assert pending==cb;pending=null;}
+}""",
 "android.view.KeyEvent":"class KeyEvent {}",
 "android.view.Window":"""class Window {
  public View decor=new View();public View getDecorView(){return decor;}
@@ -648,6 +672,13 @@ stubs = {
  public void setOnClickListener(OnClickListener listener){android.app.AlertDialog.presses.add(listener);}
 }""",
 "android.view.View":"""class View {
+ public interface OnLayoutChangeListener {void onLayoutChange(View v,int a,int b,int c,int d,int e,int f,int g,int h);}
+ public ViewOverlay overlay=new ViewOverlay(); public ViewOverlay getOverlay(){return overlay;}
+ public OnLayoutChangeListener layout;
+ public void addOnLayoutChangeListener(OnLayoutChangeListener l){assert layout==null;layout=l;}
+ public void removeOnLayoutChangeListener(OnLayoutChangeListener l){assert layout==l;layout=null;}
+ public int getWidth(){return 720;} public int getHeight(){return 1768;}
+ public android.content.res.Resources getResources(){return new android.content.res.Resources();}
  public interface OnClickListener {void onClick(View v);}
  public interface OnAttachStateChangeListener {void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}
  public OnAttachStateChangeListener attachment;
@@ -735,6 +766,11 @@ stubs = {
  }
 }""",
 "android.app.Activity": """class Activity extends android.content.Context {
+ public final android.window.OnBackInvokedDispatcher backs=new android.window.OnBackInvokedDispatcher();
+ public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher(){return backs;}
+ public int parked,nativeBack;public boolean canPark=true;
+ public boolean moveTaskToBack(boolean nonroot){assert !nonroot;if(canPark)parked++;return canPark;}
+ public void onBackPressed(){nativeBack++;}
  public android.view.Window window=new android.view.Window();
  public static java.util.List<android.content.Intent> launched=new java.util.ArrayList<>();
  public void startActivity(android.content.Intent i){launched.add(i);}
@@ -1492,7 +1528,7 @@ class Rewrite {
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
         "    static synchronized String hold()", "    public static synchronized String hold()").replace(
         "    static synchronized String current()", "    public static synchronized String current()"))
-    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
                     root/"tests/SourceChecks.java",root/"tests/GapChecks.java",root/"tests/StartupChecks.java",root/"tests/WindowChecks.java",root/"tests/PaceChecks.java",root/"tests/PermitChecks.java",root/"tests/RestartChecks.java",root/"tests/DirectChecks.java",root/"tests/TabChecks.java",root/"tests/ColdChecks.java",root/"tests/MarkChecks.java",app/"DualState.java",app/"DualBinding.java",app/"DualLedger.java",*t.glob("*.java")],check=True)
@@ -1590,7 +1626,7 @@ class Rewrite {
         extra_seed=t/"extra";extra_seed.mkdir()
         run_source(extra_seed,"extraSeed","SourceChecks")
         import shutil
-        for case in ("Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingChanged","BootPace","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+        for case in ("DoorBack","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingChanged","BootPace","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extra"+case,"SourceChecks")

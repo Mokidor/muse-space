@@ -255,6 +255,8 @@ public final class SourceChecks {
                 TabChecks.tree(g.window.decor,nodes[i==0?1:0]);
             }
             if(mode.startsWith("extraBootRetry"))TabChecks.tree(g.window.decor,nodes[0],nodes[1]);
+            if(mode.equals("extraDoorTimeout")) TabChecks.tree(g.window.decor,nodes[0]);
+            if(mode.equals("extraDoorStay")) nodes=tabs(g,i,5);
             if(mode.startsWith("extraBootLoading"))
                 for(var node:nodes){node.clickable=false;node.enabled=false;node.action=false;}
             long tick=android.os.SystemClock.now;
@@ -270,11 +272,77 @@ public final class SourceChecks {
                     System.out.println("PASS replaced placeholder order rejected before selection");return;
                 }
             }
+            if(mode.startsWith("extraDoor")){
+                var v=g.window.decor;
+                assert v.overlay.cover!=null && v.layout!=null && g.backs.pending==null;
+                if(mode.endsWith("Early")){
+                    g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                    assert v.overlay.cover==null && v.layout==null;
+                    g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
+                    assert g.window.forwarded==0 && g.window.callback==g.window.base;
+                    g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                    g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
+                    assert g.window.forwarded==2;
+                    android.os.Handler.advance(8000);
+                    assert nodes[i].clicks==0 && g.backs.pending==null;
+                }else if(mode.endsWith("Timeout")){
+                    android.os.Handler.advance(1590);
+                    assert v.overlay.cover!=null;
+                    android.os.Handler.advance(20);
+                    assert v.overlay.cover==null && v.layout==null && g.backs.pending==null;
+                }else if(mode.endsWith("Stay")){
+                    android.os.Handler.advance(8000);
+                    assert v.overlay.cover==null && g.backs.pending==null && nodes[i].clicks==0;
+                }else{
+                    android.os.Handler.advance(590);
+                    assert nodes[i].clicks==1 && g.backs.pending==null && v.overlay.cover!=null;
+                    tabs(g,i,5);
+                    android.os.Handler.advance(140);
+                    assert v.overlay.cover==null && v.layout==null && g.backs.pending!=null;
+                    var originalBack=g.backs.pending;
+                    if(mode.endsWith("Tap")){
+                        g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                        g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
+                        assert g.window.forwarded==2 && g.backs.pending==null;
+                        originalBack.onBackInvoked();
+                        assert g.parked==0 && g.nativeBack==0;
+                    }else if(mode.endsWith("Pause") || mode.endsWith("Lost")){
+                        if(mode.endsWith("Pause"))DualWatch.paused(g);
+                        else g.window.callback.onWindowFocusChanged(false);
+                        assert g.backs.pending==null;
+                        originalBack.onBackInvoked();
+                        assert g.parked==0;
+                    }else if(mode.endsWith("Drift") || mode.endsWith("Refused") || mode.endsWith("Window")){
+                        if(mode.endsWith("Drift"))tabs(g,0,5);
+                        if(mode.endsWith("Refused"))g.canPark=false;
+                        if(mode.endsWith("Window"))v.token=new android.os.Binder();
+                        originalBack.onBackInvoked();
+                        assert g.parked==0 && g.nativeBack==1 && g.backs.pending==null;
+                    }else{
+                        if(mode.endsWith("Warm"))android.os.Handler.advance(9000);
+                        g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                        g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(3));
+                        assert g.backs.pending==originalBack;
+                        originalBack.onBackInvoked();
+                        assert g.parked==1 && g.nativeBack==0 && g.backs.pending==null;
+                        DualWatch.event(g,3);
+                        assert start(pin).finished && am.moved.equals(List.of(g.task));
+                        DualWatch.event(g,2);
+                        android.os.Handler.advance(1000);
+                        assert g.backs.pending!=null && v.overlay.cover==null;
+                        g.backs.pending.onBackInvoked();
+                        assert g.parked==2 && Activity.launched.size()==1;
+                    }
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==1;
+                    assert g.window.callback==g.window.base;
+                }
+                System.out.println("PASS document entrance "+mode);return;
+            }
             if(mode.equals("extraBootPace")){
                 for(int ms=0;ms<2000&&nodes[i].clicks==0;ms+=10)android.os.Handler.advance(10);
                 long ms=android.os.SystemClock.now-tick;
                 System.out.println("SIMULATED ready-to-action ms="+ms);
-                assert nodes[i].clicks==1 && ms>=620 && ms<=700;
+                assert nodes[i].clicks==1 && ms>=564 && ms<=590;
                 assert g.window.decor.queries.size()>=5;
                 System.out.println("PASS ready document verified four times plus fresh commit scan");return;
             }

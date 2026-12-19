@@ -28,7 +28,7 @@ public final class DualWatch {
     public static final class Budget {
         public static final long NORMAL = 11500, FIRST = 8500, VERIFY = 9500;
         public static final long HARD = FIRST + VERIFY, POST = 5300;
-        public static final long DOCUMENT_STEP = 160L;
+        public static final long DOCUMENT_STEP = 128L;
         public static final long DOCUMENT_STABLE = DOCUMENT_STEP * 3;
         public static final long DOCUMENT = 18000L + VERIFY;
         public static long firstBy(long start,long limit) {
@@ -134,12 +134,46 @@ public final class DualWatch {
     private long pendingUntil;
     private InputGuard guard;
 
+    private InputGuard landingGuard;
+    private boolean parked;
+
     // Attach only on the specifically challenged resume. Never read coordinates,
-    // key values or text. Forward every original event exactly once.
+    // key values or text. Only a gesture started on the opaque cover is
+    // consumed: removing it must never click an unseen control underneath.
     private final class InputGuard extends androidx.appcompat.view.WindowCallbackWrapper {
         final android.view.Window original;
         final android.view.Window.Callback delegate;
         final IBinder ticket;
+        SpaceEntrance entrance;
+        boolean parkedResume;
+        boolean dismissGesture;
+
+        void document(Activity a) {
+            if (DualWatch.this.document == null || !DualWatch.this.document.startsWith("ms-space-")) return;
+            parkedResume = parked;
+            int task = a.getTaskId(), user = BActivityThread.getUserId();
+            entrance = new SpaceEntrance(a,probe,() ->
+                    (guard == this || landingGuard == this) && original.getCallback() == this &&
+                    resumed && resume == ticket && owner.get() == a && active.get(task) == DualWatch.this &&
+                    SpaceTrace.shortcuts() && user == BActivityThread.getUserId() &&
+                    "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
+                    a.getTaskId() == task && !a.isDestroyed() && !a.isFinishing() &&
+                    host.getBinder().isBinderAlive(), moved -> {
+                        parked = moved;
+                        disarm();
+                        interrupt();
+                    });
+            entrance.show();
+        }
+
+        void disarm() {
+            dismissGesture = false;
+            if (entrance != null) entrance.close();
+            if (landingGuard == this) {
+                landingGuard = null;
+                if (original.getCallback() == this) original.setCallback(delegate);
+            }
+        }
         final Runnable expire = () -> {
             if (guard != this || series != null) return;
             if (coldRun != null) coldRun.fail("guard_timeout");
@@ -163,23 +197,49 @@ public final class DualWatch {
             releaseGuard();
         }
         @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+            if (entrance != null && e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                if (dismissGesture) disarm(); // missing UP or CANCEL
+                if (entrance.covered()) {
+                    dismissGesture = true;
+                    entrance.close();
+                    interrupt();
+                    return true;
+                }
+            }
+            if (dismissGesture) {
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP ||
+                        e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) disarm();
+                return true;
+            }
+            // A system edge swipe normally sends DOWN then CANCEL. Never
+            // inspect coordinates. A completed app touch yields Back to Muse.
+            if (entrance != null) {
+                entrance.reveal();
+                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP ||
+                        e.getActionMasked() == android.view.MotionEvent.ACTION_POINTER_DOWN)
+                    disarm();
+            }
             interrupt();
             return super.dispatchTouchEvent(e);
         }
         @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+            disarm();
             interrupt();
             return super.dispatchKeyEvent(e);
         }
         @Override public boolean dispatchGenericMotionEvent(android.view.MotionEvent e) {
+            disarm();
             interrupt();
             return super.dispatchGenericMotionEvent(e);
         }
         @Override public boolean dispatchTrackballEvent(android.view.MotionEvent e) {
+            disarm();
             interrupt();
             return super.dispatchTrackballEvent(e);
         }
         @Override public void onWindowFocusChanged(boolean focus) {
             if (focus && guard == this && claimedAt != 0L) age("window_focus");
+            if (!focus) disarm();
             if (!focus && guard == this) {
                 if (coldRun != null) coldRun.fail("focus_lost");
                 else if (link != null) Log.i("MuseDual","event=guard_focus");
@@ -195,7 +255,15 @@ public final class DualWatch {
         guard = null;
         if (old == null) return;
         probe.removeCallbacks(old.expire);
-        if (old.original.getCallback() == old) old.original.setCallback(old.delegate);
+        if (old.entrance != null && (old.dismissGesture || old.entrance.armed()) &&
+                old.original.getCallback() == old) {
+            // Keep only the Back callback and the input veto. The IPC guard,
+            // all action privileges and the original timeout have ended.
+            landingGuard = old;
+        } else {
+            old.disarm();
+            if (old.original.getCallback() == old) old.original.setCallback(old.delegate);
+        }
     }
 
     private void startGuard(Activity a, IBinder key) {
@@ -207,6 +275,8 @@ public final class DualWatch {
     }
 
     private void endSeries() {
+        if (landingGuard != null) landingGuard.disarm();
+        if (guard != null) guard.disarm();
         if (coldRun != null) coldRun.fail("lifecycle");
         if (series != null) series.stop(true);
         releaseGuard();
@@ -332,6 +402,7 @@ public final class DualWatch {
                 w.link = w.new WindowLink();
                 w.link.open();
                 w.startGuard(a,repair);
+                if (w.guard != null) w.guard.document(a);
             }
             if (w.armFirst && phase != CREATED) {
                 w.armFirst = false;
@@ -340,9 +411,11 @@ public final class DualWatch {
                     w.resumeCpu = android.os.SystemClock.currentThreadTimeMillis();
                     w.measureResume = true;
                     w.startGuard(a,w.resume);
+                    if (w.guard != null) w.guard.document(a);
                 }
                 else if (w.link != null) w.link.close();
             }
+            if (phase != STOPPED) w.parked = false;
             w.stopped = phase == STOPPED;
             w.resumed = phase == RESUMED;
             w.consumed = false;
@@ -437,6 +510,8 @@ public final class DualWatch {
                     user == BActivityThread.getUserId() && SpaceTrace.shortcuts() && grant.isBinderAlive() &&
                     "com.facebook.aura".equals(BActivityThread.getAppPackageName()),
                     () -> { coldRun = null; if (guard == g) releaseGuard(); });
+                coldRun.entrance = g.entrance;
+                coldRun.parkedResume = g.parkedResume;
                 coldRun.begin();
             } catch (Exception | LinkageError ignored) {
                 Log.i("MuseDual","event=begin_error");

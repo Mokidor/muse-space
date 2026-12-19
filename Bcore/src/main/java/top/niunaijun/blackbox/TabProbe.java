@@ -29,7 +29,7 @@ final class TabProbe {
     }
 
     private static final class Item {
-        final byte[] id, name;
+        final byte[] id, name, local;
         final int flags, shape;
         Item(String tag, AccessibilityNodeInfo node) throws Exception { this(tag,node,null); }
         Item(String tag, AccessibilityNodeInfo node, javax.crypto.SecretKey cross) throws Exception {
@@ -44,6 +44,9 @@ final class TabProbe {
             }
             id = cross == null ? digest("id/" + tag) :
                     MarkKey.mac(cross,"marker",tag.getBytes(StandardCharsets.UTF_8));
+            // Process-local comparison for the optional Back callback. Do not
+            // keep a scoped comparison key, raw tab name or node after a run.
+            local = cross == null ? null : digest("entrance/" + tag);
             // Only after an exact Space marker. This vetoes collisions, never identifies a tab.
             CharSequence description = node.getContentDescription();
             String display = description == null ? "" : Normalizer.normalize(description,
@@ -846,6 +849,51 @@ final class TabProbe {
     // case-sensitive tag. Never keep a String in the snapshot or return one via IPC.
     // Cold-only protocol. One process-local transaction, no retained nodes or retries.
     // A passive two-frame comparison cannot itself authorize an action.
+    // A single read-only check on a committed Back, on the same root and
+    // window. Never inspect the contents of the Space or perform a UI action.
+    static final class Landing {
+        final IBinder token;
+        final int window, position;
+        final byte[][] order;
+        final boolean hadPage;
+
+        Landing(TabProbe p, int selected, IBinder token) {
+            this.token = token;
+            window = p.window;
+            position = selected;
+            hadPage = p.pages == 1;
+            order = new byte[p.items.size()][];
+            for (int i=0; i<order.length; i++) order[i] = p.items.get(i).local;
+        }
+
+        boolean matches(Activity a, View decor, BooleanSupplier current) throws Exception {
+            BooleanSupplier valid = () -> current.getAsBoolean() && token != null &&
+                    token == decor.getWindowToken() && a.getWindow().getDecorView() == decor &&
+                    decor.isAttachedToWindow() && decor.hasWindowFocus() && a.hasWindowFocus() &&
+                    !a.isChangingConfigurations() && !a.isInPictureInPictureMode() &&
+                    !a.isInMultiWindowMode() && a.isTaskRoot();
+            if (!valid.getAsBoolean()) return false;
+            long end = SystemClock.elapsedRealtime() + 100;
+            AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
+            if (root.getWindowId() != window) return false;
+            TabProbe p = new TabProbe(valid,end,window);
+            p.chat = p.strict = true;
+            // This scan compares only process-local fingerprints, never grants.
+            p.crossKey = new SecretKeySpec(secret,"HmacSHA256");
+            root.setQueryFromAppProcessEnabled(decor,true);
+            try { p.walk(root,0); }
+            finally { root.setQueryFromAppProcessEnabled(decor,false); }
+            if (p.checkMarks(new Bundle(),2,true) != 1 || p.items.size() != order.length ||
+                    (hadPage && p.pages != 1)) return false;
+            for (int i=0; i<order.length; i++) {
+                Item item = p.items.get(i);
+                if (!MessageDigest.isEqual(order[i],item.local) ||
+                        (item.flags & 29) != (i == position ? 17 : 28)) return false;
+            }
+            return valid.getAsBoolean() && SystemClock.elapsedRealtime() < end;
+        }
+    }
+
     static final class ColdRun implements Runnable, android.view.ViewTreeObserver.OnWindowFocusChangeListener,
             View.OnAttachStateChangeListener {
         final Activity a;
@@ -909,6 +957,8 @@ final class TabProbe {
         long flags, postFlags;
         private byte[][] order;
         private final boolean multi;
+        SpaceEntrance entrance;
+        boolean parkedResume;
         // Probe only the specifically guarded resume. Wait through a blank tree,
         // never through conflicting evidence or a change after the first match.
         private static final int[] PROBES = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500};
@@ -1178,6 +1228,7 @@ final class TabProbe {
 
         void fail(String event) {
             if (closed) return;
+            if (entrance != null && !"input".equals(event)) entrance.close();
             mark(stage < 3 ? "before_commit" : stage == 3 ? "at_commit" :
                     stage == 4 && early < FIRST_CHECK ? "early_stop" : stage == 7 ? "finish_stop" : "check_stop");
             mark(event);
@@ -1378,6 +1429,13 @@ final class TabProbe {
                 reason = "post_changed";
                 if (postFlags != bits || postPage != p.pageAt) throw new IllegalStateException();
             }
+            if (multi && entrance != null && chosen == at) {
+                // Already selected on entry: reveal immediately. Only a fresh
+                // action or an untouched parked root can gain Back handling.
+                entrance.reveal();
+                if (stage >= 4 && (acted || parkedResume) && !entrance.armed())
+                    entrance.selected(new Landing(p,at,window));
+            }
             if (!positive && chosen == at) {
                 positive = true;
                 postFlags = bits;
@@ -1537,7 +1595,7 @@ final class TabProbe {
                 reason = "send_failed";
                 if (stage == 1) {
                     // Same four complete reads plus a fresh commit scan.
-                    // Independent documents use 0/160/320/480 ms. Existing
+                    // Independent documents use 0/128/256/384 ms. Existing
                     // two-slot timings and all postconditions are unchanged.
                     long next = candidateAt + (multi ? DualWatch.Budget.DOCUMENT_STABLE -
                             (2-checks)*DualWatch.Budget.DOCUMENT_STEP : 500L + checks * 250L);
@@ -1564,7 +1622,7 @@ final class TabProbe {
                     report(DualWatch.COLD_READY);
                 } else if (before == 3) {
                     if (!acted) decision = SystemClock.elapsedRealtime();
-                    schedule(Math.max(0,decision + POST[0] - SystemClock.elapsedRealtime()));
+                    schedule(Math.max(0,decision + (multi ? 96 : POST[0]) - SystemClock.elapsedRealtime()));
                     mark("early_queued");
                 } else if (stage == 4) {
                     if (awaitingRead) report(DualWatch.COLD_GAP);

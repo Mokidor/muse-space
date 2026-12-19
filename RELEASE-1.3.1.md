@@ -1,20 +1,27 @@
-# Muse Space 1.3.0 打包与验证
+# Muse Space 1.3.1 打包与验证
 
-请直接用压缩包里的 muse-space 目录构建。目标为 com.local.musespace，versionName 1.3.0，versionCode 430，arm64-v8a，入口 WelcomeActivity。请使用 :app:assembleRelease。调试变体 .dev 不开启这条直达路径。保留原包名和原签名，先复核 1.1.8 的独有改动，再安排覆盖测试。不要卸载已有应用或清除数据。诊断版 .spacetrace 的图标、任务、账号和授权不迁移。
+请直接用压缩包里的 muse-space 目录构建。目标为 com.local.musespace，versionName 1.3.1，versionCode 431，arm64-v8a，入口 WelcomeActivity。请使用 :app:assembleRelease。调试变体 .dev 不开启这条直达路径。保留原包名和原签名，先复核 1.1.8 的独有改动，再安排覆盖测试。不要卸载已有应用或清除数据。诊断版 .spacetrace 的图标、任务、账号和授权不迁移。
 
 ## 用户怎么操作
 
 1. 打开 Muse 的目标 Space，等页面稳定后选 Add shortcut，按系统提示添加到桌面。直接点图标。其他 Space 同样操作，不需要给图标分配位置。
-2. 手机重启并解锁后，直接点原图标。目标 Space 内容出现后可以直接操作。当桌面图标刚打开且仍在聊天界面时，主动触屏或切换窗口会停止本次自动核对。正常情况下不需要打开容器的修复菜单。
+2. 手机重启并解锁后，直接点原图标。目标 Space 内容出现后可以直接操作。当桌面图标刚打开且仍在核对时，主动触屏或切换窗口会停止本次自动核对。正常情况下不需要打开容器的修复菜单。
 3. 如果核对超时且停在 Main Chat，按 Home 再点同一图标。保留原任务时会尝试在原页面重新核对，不需要选择 A/B。若仍未恢复，可从 Muse Space 对应分身右上角菜单选「一键修复快捷方式」。只有提示重新添加时，才从桌面移除列出的旧图标，再进入对应 Space 添加。
 4. 「清除记录」仅用于换号或主动放弃当前分身全部快捷方式记录。需要另行确认。不会删除登录数据或桌面图标。旧版手动任务图标可能因此失效。
 
-## 1.3.0 的变化
+## 1.3.1 的变化
+
+从 1.3.0（430）的完整源码继续开发。保留原有图标、包名、记录格式和账户隔离规则。无需重新添加图标或调整设置。三个变化仅针对 Android 14 以上经验证的独立 Space 文档。普通分身入口与旧式手动 A/B 流程保持原行为。
+
+- 打开时，使用同一 Activity 内的深色三点过渡画面，减少 Main Chat 在等待标签期间的闪现。看到目标选中即撤下，失焦、离开、核对失败也撤下，主线程正常调度时最长约 1.6 秒。过渡中触屏会取消本次核对并关闭过渡，避免点到遮挡下的按钮。从下一次触摸起正常操作。系统任务快照、主线程阻塞、超时后的画面和 Muse 自己的 Building 加载页仍可能可见。过渡不提供屏幕保密保证。
+- 本次自动选中目标后，若尚未在页内操作，使用系统返回手势可将原任务移到后台。重新打开同一图标时复用该任务并核对原目标，不重复选择已选中的标签。返回时会再次核对窗口、任务根、标签顺序与当前选中项。核对不符或系统拒绝移到后台时交回原应用。完成触摸（包括滚动）、其他输入、窗口失焦或暂停后，不再接管该次返回。这样可以保留详情页等内部导航。若首次观察时已经停在某个 Space，无法据此判断内部层级，除非该任务刚由上述返回操作移到后台，否则沿用 Muse 返回。系统返回回调的优先级与手势分发仍需 One UI 验证。
+- 独立文档的四次完整读取从 0、160、320、480 毫秒调整为 0、128、256、384 毫秒，提交时再读一次。选中后的首次只读检查提前到约 96 毫秒。原有授权条件、占位等待上限、回退复查和持久化条件保留。模拟时钟按 10 毫秒观察，在控件已就绪且走定时器的场景下，从开始恢复到调用切换由 660 毫秒缩至约 570 毫秒。该数值不含桌面启动、实际渲染或网络加载。
+
+## 沿用的任务恢复机制
 
 - 已有图标先保留。用系统返回手势退出后，再次点击原图标。若原页面已经结束但 Muse 进程仍在，只有先前受观察的任务根 Activity 明确正在结束，且与原记录的进程、分身、任务和图标一致，才记录退出事件。切换配置、单纯丢失观察、进程锁和最近任务列表都不能单独充当退出证据。
 - 收到确认后，检查系统是否已移除旧任务，必要时最多额外等五次，每次约 55 毫秒。任务号冲突、旧文档仍在或身份发生变化时不重建。新任务必须拥有新文档标识和实例，并通过原进程与页面复核。退出信息只保存在管理进程内，若该进程先被回收，无法据此重开。进程真正退出或重启仍使用原冷启动流程。
 - 原任务仍可用时优先将其调到前台。对已验证的本地会话，在恢复时重新核对目标。如果仍选中目标则不重复选择。如果已经返回聊天，只有目标和对照标签均通过核对时才会选择目标。不会在其他已选中 Space 上强制切换。
-- 独立 Space 在完整标签可用时，首次识别后约 160、320、480 毫秒再次核对，切换前再读一次。保留原有的占位状态等待、触摸取消、切换后回退检查和双任务节奏。实机总耗时还包括启动、窗口加载和 Muse 自身的 Building 阶段。
 - 延续 1.2.9 的误报修正。用户操作或离开时停止本次核对，不弹出“目标页未就绪”或“页面未能恢复”。不把中断当作成功，不自动学习当前页。若无法验证旧任务是否退出，可在帮助页底部查看最近两次核对状态。这里不会记录图标名、链接、账号或页面正文。
 
 ## 直接点击时的自动修复
@@ -41,7 +48,7 @@
 
 ## 新电脑构建
 
-解压源码包后进入 muse-space。也可以把累计补丁应用到原始 git archive 的 muse-space 根目录。基线为 c4daed9ad1783a2ebb534db86551064deaf0b962，1.1.0 (411)，764 文件。对原附件保留原始行尾，先运行 git -c core.whitespace=cr-at-eol apply --check ../MuseSpace-1.3.0.patch，确认成功后去掉 --check 再运行一次。不要叠加之前的诊断补丁，也不要直接套在未知 1.1.8 源码上。
+解压源码包后进入 muse-space。也可以把累计补丁应用到原始 git archive 的 muse-space 根目录。基线为 c4daed9ad1783a2ebb534db86551064deaf0b962，1.1.0 (411)，764 文件。对原附件保留原始行尾，先运行 git -c core.whitespace=cr-at-eol apply --check ../MuseSpace-1.3.1.patch，确认成功后去掉 --check 再运行一次。不要叠加之前的诊断补丁，也不要直接套在未知 1.1.8 源码上。
 
 需要 JDK 21、Gradle 8.14.5（含 wrapper）、Android SDK Platform 35、Build Tools 35.0.0、NDK 29.0.13846066 (r29-beta3)、Python 3.10+。设置 JAVA_HOME、ANDROID_HOME，将 JDK 的 bin 放入 PATH。NDK 可从原 Android 官方 r29-beta3 工具包解压至 SDK 的 ndk/29.0.13846066 目录，核对 source.properties。未捆绑工具链或依赖缓存。新电脑首次构建需具备这些依赖，或由原发布环境提供。Linux、macOS 或 WSL 可执行下列命令。Windows 原生使用 gradlew.bat 和对应 SDK 工具。
 
@@ -58,7 +65,7 @@ Cloud 只使用已有缓存。离线构建命令如下，因本机缓存缺少�
 
     bash gradlew --offline --max-workers=3 -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=4" :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
 
-候选在 app/build/outputs/apk/release/MuseSpace-1.3.0-UNSIGNED.apk。release 不读取签名配置，不回退到 debug。CI 只允许手动编译，未配置自动发布。debug 使用独立 .dev 后缀，不能替代正式包。
+候选在 app/build/outputs/apk/release/MuseSpace-1.3.1-UNSIGNED.apk。release 不读取签名配置，不回退到 debug。CI 只允许手动编译，未配置自动发布。debug 使用独立 .dev 后缀，不能替代正式包。
 
 ## 在原发布环境签名
 
@@ -70,17 +77,18 @@ Cloud 只使用已有缓存。离线构建命令如下，因本机缓存缺少�
 
 在原发布机用安全配置提供 MUSE_KEYSTORE_FILE、MUSE_KEY_ALIAS、MUSE_KEYSTORE_PASSWORD、MUSE_KEY_PASSWORD。脚本只在签名时读取这些环境变量。先校验来自可信交接记录的 SHA-256。示例假定旧包和未签名 APK 都在源码目录上一级。EXPECTED 为已审核的未签名 APK 的 SHA-256，勿使用签名证书摘要。
 
-    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.0-UNSIGNED.apk ../MuseSpace-1.3.0-signed.apk --sha256 "$EXPECTED" --check-only
-    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.0-UNSIGNED.apk ../MuseSpace-1.3.0-signed.apk --sha256 "$EXPECTED"
-    "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs ../MuseSpace-1.3.0-signed.apk
+    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.1-UNSIGNED.apk ../MuseSpace-1.3.1-signed.apk --sha256 "$EXPECTED" --check-only
+    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.1-UNSIGNED.apk ../MuseSpace-1.3.1-signed.apk --sha256 "$EXPECTED"
+    "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs ../MuseSpace-1.3.1-signed.apk
 
-脚本校验旧包、候选摘要、包名、版本、入口、ABI 和对齐，签名前先用 keytool 导出公有证书并核对摘要，签名后再次核对唯一签名人。任何不符即停。脚本不会安装、上传或覆盖文件。不要卸载旧包来解决签名不匹配。1.3.0 升级后不能假定可无损降级到 419。
+脚本校验旧包、候选摘要、包名、版本、入口、ABI 和对齐，签名前先用 keytool 导出公有证书并核对摘要，签名后再次核对唯一签名人。任何不符即停。脚本不会安装、上传或覆盖文件。不要卸载旧包来解决签名不匹配。1.3.1 升级后不能假定可无损降级到 419。
 
 ## 复核与真机验收
 
-1. 由原打包方核对升级签名和差异。保留原图标、分身和登录数据，帮助页应显示 1.3.0（430）。
-2. 点早上看板，出现内容后用返回手势回聊天，再返回桌面。连续三次点同一个图标，每次回桌面后再点。应回到看板，不应因旧进程仍在而拦截，也不应新建桌面图标。
-3. 在第二个和第三个 Space 交替测试。显示内容后立即滑动或返回，检查有无错误提示。在目标页直接 Home 以及先返回聊天再 Home，两种情况分别重开。已在目标时不应重复选择。
-4. 锁屏解锁、系统回收进程、手机重启后，分别从原图标打开。普通分身图标仍走原入口。换账号前清除本分身记录。若异常，记录操作顺序、是否出现 Building 和帮助页最后两条状态，无需发送账号或页面正文。
+1. 由原打包方核对升级签名和差异。保留原图标、分身和登录数据，帮助页应显示 1.3.1（431）。
+2. 从手机桌面打开左侧图标。出现目标内容后先不点页面，直接用系统边缘返回，检查是否一次回到桌面。再点原图标并重复三次，检查是否保留原任务、是否仍看到聊天、是否弹出错误。若系统返回到其他应用，记录此前前台任务。
+3. 进入详情页、打开菜单、输入框或切换标签，再返回。确保内部导航正常。启动三点画面时轻触一次，检查下面的控件没有误触。
+4. 在第二个和第三个 Space 交替测试。显示内容后立即滑动或返回，检查有无错误提示。在目标页直接 Home 以及先返回聊天再 Home，两种情况分别重开。已在目标时不应重复选择。
+5. 锁屏解锁、系统回收进程、手机重启后，分别从原图标打开。普通分身图标仍走原入口。换账号前清除本分身记录。若异常，记录操作顺序、是否出现 Building 和帮助页最后两条状态，无需发送账号或页面正文。
 
 Release 构建后可在 Java 21 和已有 Gradle 缓存的环境执行 SOURCE_ONLY=1 python3 tests/dual_pins.py。Cloud 用真实编译出的 Kotlin 类和 Java 源码配合 Android 测试替身验证。实际 One UI 的退出回调、桌面行为、签名升级和端到端耗时需在手机验证。
