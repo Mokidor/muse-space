@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.entity;
 
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.os.IBinder;
 import android.os.RemoteException;
@@ -12,6 +13,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class ServiceRecord {
     private Service mService;
+    private ComponentName mComponentName;
+    private IBinder mToken;
     private Map<Intent.FilterComparison, BoundInfo> mBounds = new HashMap<>();
     private boolean rebind;
     private int mStartId;
@@ -51,6 +54,22 @@ public class ServiceRecord {
 
     public void setService(Service service) {
         mService = service;
+    }
+
+    public ComponentName getComponentName() {
+        return mComponentName;
+    }
+
+    public void setComponentName(ComponentName componentName) {
+        mComponentName = componentName;
+    }
+
+    public IBinder getToken() {
+        return mToken;
+    }
+
+    public void setToken(IBinder token) {
+        mToken = token;
     }
 
     public IBinder getBinder(Intent intent) {

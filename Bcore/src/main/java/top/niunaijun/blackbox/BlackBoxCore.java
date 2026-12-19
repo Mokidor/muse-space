@@ -78,6 +78,7 @@ import top.niunaijun.blackbox.utils.LogSender;
 @SuppressWarnings({"unchecked", "deprecation"})
 public class BlackBoxCore extends ClientConfiguration {
     public static final String TAG = "BlackBoxCore";
+    public static final String FGS_FALLBACK_CHANNEL_SUFFIX = ".blackbox_fgs";
 
     private static final BlackBoxCore sBlackBoxCore = new BlackBoxCore();
     private static Context sContext;
@@ -1572,7 +1573,11 @@ public class BlackBoxCore extends ClientConfiguration {
 
     private void initNotificationManager() {
         NotificationManager nm = (NotificationManager) BlackBoxCore.getContext().getSystemService(Context.NOTIFICATION_SERVICE);
-        String CHANNEL_ONE_ID = BlackBoxCore.getContext().getPackageName() + ".blackbox_core";
+        if (nm == null) {
+            return;
+        }
+        String hostPkg = BlackBoxCore.getContext().getPackageName();
+        String CHANNEL_ONE_ID = hostPkg + ".blackbox_core";
         String CHANNEL_ONE_NAME = "Muse Space";
         if (BuildCompat.isOreo()) {
             NotificationChannel notificationChannel = new NotificationChannel(CHANNEL_ONE_ID,
@@ -1582,6 +1587,21 @@ public class BlackBoxCore extends ClientConfiguration {
             notificationChannel.setShowBadge(true);
             notificationChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(notificationChannel);
+
+            try {
+                String fgsChannelId = hostPkg + FGS_FALLBACK_CHANNEL_SUFFIX;
+                NotificationChannel fgsChannel = new NotificationChannel(
+                        fgsChannelId,
+                        "App Foreground Service",
+                        NotificationManager.IMPORTANCE_LOW
+                );
+                fgsChannel.setSound(null, null);
+                fgsChannel.enableVibration(false);
+                fgsChannel.setShowBadge(false);
+                nm.createNotificationChannel(fgsChannel);
+            } catch (Throwable t) {
+                Slog.w(TAG, "Failed to create FGS fallback notification channel: " + t.getMessage());
+            }
         }
     }
 

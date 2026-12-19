@@ -53,18 +53,20 @@ class AppsFragment : Fragment() {
     private var popupMenu: PopupMenu? = null
 
     private var pendingMicLaunchPkg: String? = null
+    private var pendingMicLaunchReady: Boolean = false
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            val pkg = pendingMicLaunchPkg
-            pendingMicLaunchPkg = null
-            if (!pkg.isNullOrBlank() && isAdded) {
-                launchAppDirectly(pkg)
+            if (!pendingMicLaunchPkg.isNullOrBlank()) {
+                pendingMicLaunchReady = true
+                consumePendingMicLaunchIfReady()
             }
         }
 
     companion object {
         private const val TAG = "AppsFragment"
+        private const val STATE_PENDING_MIC_LAUNCH_PKG = "state_pending_mic_launch_pkg"
+        private const val STATE_PENDING_MIC_LAUNCH_READY = "state_pending_mic_launch_ready"
         
         fun newInstance(userID:Int): AppsFragment {
             val fragment = AppsFragment()
@@ -75,13 +77,30 @@ class AppsFragment : Fragment() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val savedUserId = savedInstanceState?.getInt("userID", 0) ?: 0
+        userID = arguments?.getInt("userID", savedUserId) ?: savedUserId
+        if (savedInstanceState != null) {
+            pendingMicLaunchPkg = savedInstanceState.getString(STATE_PENDING_MIC_LAUNCH_PKG)
+            pendingMicLaunchReady =
+                savedInstanceState.getBoolean(STATE_PENDING_MIC_LAUNCH_READY, false)
+        }
         try {
-            super.onCreate(savedInstanceState)
             viewModel =
                 ViewModelProvider(this, InjectionUtil.getAppsFactory()).get(AppsViewModel::class.java)
-            userID = requireArguments().getInt("userID", 0)
         } catch (e: Exception) {
             Log.e(TAG, "Error in onCreate: ${e.message}")
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("userID", userID)
+        if (!pendingMicLaunchPkg.isNullOrBlank()) {
+            outState.putString(STATE_PENDING_MIC_LAUNCH_PKG, pendingMicLaunchPkg)
+        }
+        if (pendingMicLaunchReady) {
+            outState.putBoolean(STATE_PENDING_MIC_LAUNCH_READY, true)
         }
     }
 
@@ -153,6 +172,7 @@ class AppsFragment : Fragment() {
     override fun onStart() {
         try {
             super.onStart()
+            consumePendingMicLaunchIfReady()
             
             
             try {
@@ -390,7 +410,17 @@ class AppsFragment : Fragment() {
             positiveButton(R.string.mic_permission_grant_and_launch) {
                 if (!isAdded || act.isFinishing || act.isDestroyed) return@positiveButton
                 pendingMicLaunchPkg = packageName
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                pendingMicLaunchReady = false
+                try {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Error launching mic permission request: ${t.message}")
+                    pendingMicLaunchPkg = null
+                    pendingMicLaunchReady = false
+                    if (isAdded && !act.isFinishing && !act.isDestroyed) {
+                        launchAppDirectly(packageName)
+                    }
+                }
             }
             neutralButton(R.string.launch_directly) {
                 if (isAdded && !act.isFinishing && !act.isDestroyed) {
@@ -404,6 +434,25 @@ class AppsFragment : Fragment() {
                 }
             }
         }
+    }
+
+    private fun consumePendingMicLaunchIfReady() {
+        if (!pendingMicLaunchReady) return
+        val pkg = pendingMicLaunchPkg
+        if (pkg.isNullOrBlank()) {
+            pendingMicLaunchPkg = null
+            pendingMicLaunchReady = false
+            return
+        }
+        val act = activity
+        if (!isAdded || view == null || act == null || act.isFinishing || act.isDestroyed ||
+            !this::viewModel.isInitialized
+        ) {
+            return
+        }
+        pendingMicLaunchPkg = null
+        pendingMicLaunchReady = false
+        launchAppDirectly(pkg)
     }
 
     private fun launchAppDirectly(packageName: String) {

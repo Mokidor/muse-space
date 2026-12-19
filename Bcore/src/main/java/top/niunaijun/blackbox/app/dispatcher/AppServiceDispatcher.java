@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.app.dispatcher;
 
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
@@ -14,6 +15,8 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.entity.ServiceRecord;
 import top.niunaijun.blackbox.entity.UnbindRecord;
+import top.niunaijun.blackbox.fake.service.IActivityManagerProxy;
+import top.niunaijun.blackbox.proxy.ProxyService;
 import top.niunaijun.blackbox.proxy.record.ProxyServiceRecord;
 
 import static android.app.Service.START_NOT_STICKY;
@@ -95,10 +98,13 @@ public class AppServiceDispatcher {
         if (mService.size() > 0) {
             for (ServiceRecord record : mService.values()) {
                 try {
-                    record.getService().onDestroy();
+                    if (record.getService() != null) {
+                        record.getService().onDestroy();
+                    }
                 } catch (Throwable e) {
                     e.printStackTrace();
                 }
+                notifyVirtualServiceDestroyed(record);
             }
         }
         mService.clear();
@@ -168,7 +174,11 @@ public class AppServiceDispatcher {
             if (destroy || record.decreaseConnectionCount(intent)) {
                 boolean b = service.onUnbind(intent);
                 if (destroy) {
-                    service.onDestroy();
+                    try {
+                        service.onDestroy();
+                    } finally {
+                        notifyVirtualServiceDestroyed(record);
+                    }
                     BlackBoxCore.getBActivityManager().onServiceDestroy(proxyIntent, BlackBoxCore.getUserId());
                     mService.remove(new Intent.FilterComparison(intent));
                 }
@@ -199,13 +209,38 @@ public class AppServiceDispatcher {
             boolean destroy = record.getStartId() > 0;
             try {
                 if (destroy) {
-                    mHandler.post(() -> record.getService().onDestroy());
+                    boolean posted = mHandler.post(() -> {
+                        try {
+                            record.getService().onDestroy();
+                        } finally {
+                            notifyVirtualServiceDestroyed(record);
+                        }
+                    });
+                    if (!posted) {
+                        notifyVirtualServiceDestroyed(record);
+                    }
                     BlackBoxCore.getBActivityManager().onServiceDestroy(intent, BlackBoxCore.getUserId());
                     mService.remove(new Intent.FilterComparison(intent));
                 }
             } catch (Throwable e) {
                 e.printStackTrace();
             }
+        }
+    }
+
+    private void notifyVirtualServiceDestroyed(ServiceRecord record) {
+        if (record == null) {
+            return;
+        }
+        ComponentName componentName = record.getComponentName();
+        IBinder token = record.getToken();
+        try {
+            ProxyService.onVirtualServiceDestroyed(componentName, token);
+        } catch (Throwable ignored) {
+        }
+        try {
+            IActivityManagerProxy.onVirtualServiceDestroyed(componentName, token);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -217,9 +252,18 @@ public class AppServiceDispatcher {
         Intent intent = proxyServiceRecord.mServiceIntent;
         ServiceInfo serviceInfo = proxyServiceRecord.mServiceInfo;
         IBinder token = proxyServiceRecord.mToken;
+        ComponentName componentName = serviceInfo != null
+                ? new ComponentName(serviceInfo.packageName, serviceInfo.name)
+                : (intent != null ? intent.getComponent() : null);
 
         ServiceRecord record = findRecord(intent);
         if (record != null && record.getService() != null) {
+            if (componentName != null && record.getComponentName() == null) {
+                record.setComponentName(componentName);
+            }
+            if (token != null) {
+                record.setToken(token);
+            }
             return record.getService();
         }
         Service service = BlackBoxCore.currentActivityThread().createService(serviceInfo, token);
@@ -227,6 +271,8 @@ public class AppServiceDispatcher {
             return null;
         record = new ServiceRecord();
         record.setService(service);
+        record.setComponentName(componentName);
+        record.setToken(token);
         mService.put(new Intent.FilterComparison(intent), record);
         return service;
     }

@@ -17,6 +17,8 @@ import android.os.IBinder;
 import android.os.IInterface;
 import android.util.Log;
 
+import androidx.annotation.Nullable;
+
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -876,10 +878,75 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         }
     }
 
+    public static void onVirtualServiceDestroyed(@Nullable ComponentName className, @Nullable IBinder serviceToken) {
+        setServiceForeground.clearFallbackNotification(className, serviceToken);
+    }
+
     @ProxyMethod("setServiceForeground")
     public static class setServiceForeground extends MethodHook {
-        private static final java.util.concurrent.ConcurrentHashMap<String, Integer> sFallbackFgsIds =
+        private static final class FallbackFgsRecord {
+            final int id;
+            @Nullable
+            final IBinder token;
+            final String fgsTag;
+
+            FallbackFgsRecord(int id, @Nullable IBinder token, String fgsTag) {
+                this.id = id;
+                this.token = token;
+                this.fgsTag = fgsTag;
+            }
+
+            boolean matchesToken(@Nullable IBinder candidateToken) {
+                return token == null
+                        || candidateToken == null
+                        || token == candidateToken
+                        || candidateToken.equals(token);
+            }
+        }
+
+        private static final java.util.concurrent.ConcurrentHashMap<String, FallbackFgsRecord> sFallbackFgsIds =
                 new java.util.concurrent.ConcurrentHashMap<>();
+
+        private static String buildFallbackFgsTag(@Nullable ComponentName className, @Nullable IBinder serviceToken) {
+            if (className != null) {
+                return "fgs:" + className.flattenToShortString();
+            }
+            if (serviceToken != null) {
+                return "fgs:tok:" + System.identityHashCode(serviceToken);
+            }
+            return "fgs:service";
+        }
+
+        @Nullable
+        private static FallbackFgsRecord removeMatchingFallback(String tag, @Nullable IBinder candidateToken) {
+            final FallbackFgsRecord[] removedHolder = new FallbackFgsRecord[1];
+            sFallbackFgsIds.computeIfPresent(tag, (k, existing) -> {
+                if (existing.matchesToken(candidateToken)) {
+                    removedHolder[0] = existing;
+                    return null;
+                }
+                return existing;
+            });
+            return removedHolder[0];
+        }
+
+        private static void cancelMatchingFallbackForTag(String tag, @Nullable IBinder candidateToken) {
+            FallbackFgsRecord removed = removeMatchingFallback(tag, candidateToken);
+            if (removed != null) {
+                try {
+                    BNotificationManager.get().cancelNotificationWithTag(removed.id, removed.fgsTag);
+                } catch (Throwable t) {
+                    Slog.w(TAG, "setServiceForeground cleanup cancel failed: " + t.getMessage());
+                }
+            }
+        }
+
+        static void clearFallbackNotification(@Nullable ComponentName className, @Nullable IBinder serviceToken) {
+            cancelMatchingFallbackForTag(buildFallbackFgsTag(className, serviceToken), serviceToken);
+            if (className != null && serviceToken != null) {
+                cancelMatchingFallbackForTag("fgs:tok:" + System.identityHashCode(serviceToken), serviceToken);
+            }
+        }
 
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
@@ -897,21 +964,31 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 }
             }
 
+            IBinder serviceToken = (args != null && args.length > 1 && args[1] instanceof IBinder)
+                    ? (IBinder) args[1] : null;
             int id = (args != null && args.length > 2 && args[2] instanceof Integer) ? (Integer) args[2] : 0;
             Notification notification = (args != null && args.length > 3 && args[3] instanceof Notification)
                     ? (Notification) args[3] : null;
             int foregroundServiceType = (args != null && args.length > 5 && args[5] instanceof Integer)
                     ? (Integer) args[5] : 0;
-            String fgsTag = "fgs:" + (className != null ? className.flattenToShortString() : "service");
+            String fgsTag = buildFallbackFgsTag(className, serviceToken);
 
             if (id != 0 && notification != null) {
-                boolean promoted = ProxyService.promoteToForeground(id, notification, foregroundServiceType);
+                boolean promoted = ProxyService.promoteToForeground(
+                        className, serviceToken, id, notification, foregroundServiceType);
                 if (promoted) {
-                    sFallbackFgsIds.remove(fgsTag);
+                    cancelMatchingFallbackForTag(fgsTag, serviceToken);
+                    if (className != null && serviceToken != null) {
+                        cancelMatchingFallbackForTag("fgs:tok:" + System.identityHashCode(serviceToken), serviceToken);
+                    }
                 } else {
                     try {
+                        FallbackFgsRecord prev = sFallbackFgsIds.put(
+                                fgsTag, new FallbackFgsRecord(id, serviceToken, fgsTag));
+                        if (prev != null && prev.id != id) {
+                            BNotificationManager.get().cancelNotificationWithTag(prev.id, prev.fgsTag);
+                        }
                         BNotificationManager.get().enqueueNotificationWithTag(id, fgsTag, notification);
-                        sFallbackFgsIds.put(fgsTag, id);
                     } catch (Throwable t) {
                         Slog.w(TAG, "setServiceForeground fallback enqueue failed: " + t.getMessage());
                     }
@@ -926,13 +1003,24 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                         removeNotification = (flags & Service.STOP_FOREGROUND_REMOVE) != 0;
                     }
                 }
-                Integer recordedId = sFallbackFgsIds.remove(fgsTag);
-                boolean demoted = ProxyService.demoteFromForeground(removeNotification);
-                if (removeNotification && (!demoted || recordedId != null)) {
-                    int cancelId = id != 0 ? id : (recordedId != null ? recordedId : 0);
+                FallbackFgsRecord recorded = removeMatchingFallback(fgsTag, serviceToken);
+                boolean ownedByOtherToken = false;
+                if (recorded == null) {
+                    FallbackFgsRecord current = sFallbackFgsIds.get(fgsTag);
+                    if (current != null && !current.matchesToken(serviceToken)) {
+                        ownedByOtherToken = true;
+                    }
+                }
+                if (recorded == null && className != null && serviceToken != null) {
+                    recorded = removeMatchingFallback("fgs:tok:" + System.identityHashCode(serviceToken), serviceToken);
+                }
+                boolean demoted = ProxyService.demoteFromForeground(className, serviceToken, removeNotification);
+                if (removeNotification && !ownedByOtherToken && (!demoted || recorded != null)) {
+                    int cancelId = id != 0 ? id : (recorded != null ? recorded.id : 0);
+                    String cancelTag = recorded != null ? recorded.fgsTag : fgsTag;
                     if (cancelId != 0 || !demoted) {
                         try {
-                            BNotificationManager.get().cancelNotificationWithTag(cancelId, fgsTag);
+                            BNotificationManager.get().cancelNotificationWithTag(cancelId, cancelTag);
                         } catch (Throwable t) {
                             Slog.w(TAG, "setServiceForeground fallback cancel failed: " + t.getMessage());
                         }

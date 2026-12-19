@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -13,6 +14,7 @@ import android.content.res.Configuration;
 import android.os.Binder;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.IInterface;
 import android.os.Process;
 
 import androidx.annotation.Nullable;
@@ -20,18 +22,32 @@ import androidx.annotation.RequiresApi;
 import androidx.core.app.NotificationCompat;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Objects;
 
+import black.android.app.BRNotificationManager;
 import black.android.app.BRNotificationO;
 import black.android.app.NotificationOContext;
+import black.android.os.BRServiceManager;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.app.dispatcher.AppServiceDispatcher;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
 import top.niunaijun.blackbox.fake.frameworks.BNotificationManager;
+import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
+import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
 import top.niunaijun.blackbox.proxy.record.ProxyPendingRecord;
 import top.niunaijun.blackbox.utils.NotificationIconHelper;
+import top.niunaijun.blackbox.utils.Reflector;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat;
 
 
 public class ProxyService extends Service {
@@ -41,11 +57,46 @@ public class ProxyService extends Service {
 
     private static final String FGS_CHANNEL_ID = "musespace_proxy_fgs_channel";
     private static final String FGS_CHANNEL_NAME = "App Foreground Service";
+    private static final String LOCAL_FALLBACK_CHANNEL_SUFFIX = ".blackbox_fgs";
+    private static final String PLACEHOLDER_KEY = "__placeholder__";
+    private static final String LEGACY_DEFAULT_KEY = "tok:0";
 
     private static volatile WeakReference<ProxyService> sActiveInstance;
 
     private final Binder mKeepAliveBinder = new Binder();
-    private volatile int mActiveFgsId = 0;
+    private final Object mFgsLock = new Object();
+    private final LinkedHashMap<String, FgsEntry> mFgsEntries = new LinkedHashMap<>();
+    private boolean mPlaceholderActive = false;
+    @Nullable
+    private String mCurrentPrimaryKey = null;
+    private int mCurrentPrimaryScopedId = 0;
+    private int mCurrentCombinedFgsType = -1;
+
+    private static final class FgsEntry {
+        final String key;
+        @Nullable
+        ComponentName component;
+        @Nullable
+        IBinder token;
+        int guestId;
+        @Nullable
+        Notification rawNotification;
+        int requestedFgsType;
+        final String secondaryTag;
+        boolean postedAsSecondary;
+
+        FgsEntry(String key, @Nullable ComponentName component, @Nullable IBinder token,
+                 int guestId, @Nullable Notification rawNotification, int requestedFgsType) {
+            this.key = key;
+            this.component = component;
+            this.token = token;
+            this.guestId = guestId;
+            this.rawNotification = rawNotification;
+            this.requestedFgsType = requestedFgsType;
+            this.secondaryTag = "fgs:" + key;
+            this.postedAsSecondary = false;
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -76,8 +127,8 @@ public class ProxyService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         sActiveInstance = new WeakReference<>(this);
-        if (intent != null && intent.getBooleanExtra(EXTRA_REQUIRE_FOREGROUND, false) && mActiveFgsId == 0) {
-            promoteInternal(0, null, 0);
+        if (intent != null && intent.getBooleanExtra(EXTRA_REQUIRE_FOREGROUND, false)) {
+            promotePlaceholderIfNeeded();
         }
         if (intent != null && intent.hasExtra("_B_|_P_target_")) {
             intent.setExtrasClassLoader(getClassLoader());
@@ -97,7 +148,7 @@ public class ProxyService extends Service {
         if (ref != null && ref.get() == this) {
             sActiveInstance = null;
         }
-        mActiveFgsId = 0;
+        clearAllForegroundStateOnDestroy();
         super.onDestroy();
         AppServiceDispatcher.get().onDestroy();
     }
@@ -129,81 +180,469 @@ public class ProxyService extends Service {
         return false;
     }
 
-    public static boolean promoteToForeground(int id, @Nullable Notification notification, int requestedFgsType) {
+    public static boolean promoteToForeground(@Nullable ComponentName component, @Nullable IBinder token,
+                                              int id, @Nullable Notification notification, int requestedFgsType) {
         WeakReference<ProxyService> ref = sActiveInstance;
         ProxyService service = ref != null ? ref.get() : null;
         if (service == null) {
             return false;
         }
-        return service.promoteInternal(id, notification, requestedFgsType);
+        return service.promoteInternal(component, token, id, notification, requestedFgsType);
+    }
+
+    public static boolean promoteToForeground(int id, @Nullable Notification notification, int requestedFgsType) {
+        return promoteToForeground(null, null, id, notification, requestedFgsType);
+    }
+
+    public static boolean demoteFromForeground(@Nullable ComponentName component, @Nullable IBinder token,
+                                               boolean removeNotification) {
+        WeakReference<ProxyService> ref = sActiveInstance;
+        ProxyService service = ref != null ? ref.get() : null;
+        if (service == null) {
+            return false;
+        }
+        return service.demoteInternal(component, token, removeNotification);
     }
 
     public static boolean demoteFromForeground(boolean removeNotification) {
+        return demoteFromForeground(null, null, removeNotification);
+    }
+
+    public static void onVirtualServiceDestroyed(@Nullable ComponentName component, @Nullable IBinder token) {
         WeakReference<ProxyService> ref = sActiveInstance;
         ProxyService service = ref != null ? ref.get() : null;
         if (service == null) {
+            return;
+        }
+        service.demoteInternal(component, token, true);
+    }
+
+    private void clearAllForegroundStateOnDestroy() {
+        List<FgsEntry> toCancel = new ArrayList<>();
+        synchronized (mFgsLock) {
+            for (FgsEntry entry : mFgsEntries.values()) {
+                if (entry.postedAsSecondary) {
+                    toCancel.add(entry);
+                }
+            }
+            mFgsEntries.clear();
+            mCurrentPrimaryKey = null;
+            mCurrentPrimaryScopedId = 0;
+            mCurrentCombinedFgsType = -1;
+            mPlaceholderActive = false;
+        }
+        for (FgsEntry entry : toCancel) {
+            cancelSecondaryNotificationQuietly(entry.guestId, entry.secondaryTag);
+        }
+    }
+
+    private void promotePlaceholderIfNeeded() {
+        synchronized (mFgsLock) {
+            if (!mFgsEntries.isEmpty() || mPlaceholderActive) {
+                return;
+            }
+            int fgsId = computeScopedFgsId(PLACEHOLDER_KEY, 0);
+            Notification safeNotif = prepareForegroundNotification(null);
+            int safeType = resolvePlaceholderForegroundServiceType();
+            if (callSystemStartForeground(fgsId, safeNotif, safeType)) {
+                mPlaceholderActive = true;
+                mCurrentPrimaryKey = null;
+                mCurrentPrimaryScopedId = fgsId;
+                mCurrentCombinedFgsType = -1;
+            }
+        }
+    }
+
+    private int resolvePlaceholderForegroundServiceType() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return resolveSafeForegroundServiceTypeApi34(0);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return resolveSafeForegroundServiceTypeApi30(0);
+        }
+        return 0;
+    }
+
+    @Nullable
+    private String findExistingKeyLocked(@Nullable ComponentName component, @Nullable IBinder token) {
+        if (token != null) {
+            for (FgsEntry entry : mFgsEntries.values()) {
+                if (entry.token == token || token.equals(entry.token)) {
+                    if (entry.component == null && component != null) {
+                        entry.component = component;
+                    }
+                    return entry.key;
+                }
+            }
+        }
+        if (component != null) {
+            for (FgsEntry entry : mFgsEntries.values()) {
+                if (component.equals(entry.component)) {
+                    if (entry.token == null) {
+                        if (token != null) {
+                            entry.token = token;
+                        }
+                        return entry.key;
+                    }
+                    if (token == null) {
+                        return entry.key;
+                    }
+                }
+            }
+        }
+        if (component == null && token == null && mFgsEntries.containsKey(LEGACY_DEFAULT_KEY)) {
+            return LEGACY_DEFAULT_KEY;
+        }
+        return null;
+    }
+
+    private String findOrResolveKeyLocked(@Nullable ComponentName component, @Nullable IBinder token) {
+        String existing = findExistingKeyLocked(component, token);
+        if (existing != null) {
+            return existing;
+        }
+        String baseKey = component != null
+                ? component.flattenToString()
+                : ("tok:" + System.identityHashCode(token));
+        if (!mFgsEntries.containsKey(baseKey)) {
+            return baseKey;
+        }
+        String candidate = baseKey + "#" + System.identityHashCode(token);
+        int suffix = 1;
+        while (mFgsEntries.containsKey(candidate)) {
+            candidate = baseKey + "#" + System.identityHashCode(token) + "_" + (suffix++);
+        }
+        return candidate;
+    }
+
+    private boolean promoteInternal(@Nullable ComponentName component, @Nullable IBinder token,
+                                    int id, @Nullable Notification notification, int requestedFgsType) {
+        synchronized (mFgsLock) {
+            String key = findOrResolveKeyLocked(component, token);
+            FgsEntry existing = mFgsEntries.get(key);
+            boolean isNew = (existing == null);
+            FgsEntry prevSnapshot = null;
+            boolean cancelledOldSecondary = false;
+            Notification clonedNotif = cloneNotification(notification);
+            if (existing != null) {
+                prevSnapshot = new FgsEntry(existing.key, existing.component, existing.token,
+                        existing.guestId, existing.rawNotification, existing.requestedFgsType);
+                prevSnapshot.postedAsSecondary = existing.postedAsSecondary;
+                if (existing.postedAsSecondary && existing.guestId != id) {
+                    cancelSecondaryNotificationQuietly(existing.guestId, existing.secondaryTag);
+                    existing.postedAsSecondary = false;
+                    cancelledOldSecondary = true;
+                }
+                if (component != null) {
+                    existing.component = component;
+                }
+                if (token != null) {
+                    existing.token = token;
+                }
+                existing.guestId = id;
+                existing.rawNotification = clonedNotif;
+                existing.requestedFgsType = requestedFgsType;
+            } else {
+                existing = new FgsEntry(key, component, token, id, clonedNotif, requestedFgsType);
+                mFgsEntries.put(key, existing);
+            }
+            boolean prevPlaceholder = mPlaceholderActive;
+            mPlaceholderActive = false;
+
+            if (!reconcileForegroundLocked(key)) {
+                if (isNew) {
+                    mFgsEntries.remove(key);
+                    if (key.equals(mCurrentPrimaryKey)) {
+                        mCurrentPrimaryKey = null;
+                        mCurrentPrimaryScopedId = 0;
+                        mCurrentCombinedFgsType = -1;
+                    }
+                } else if (prevSnapshot != null) {
+                    existing.component = prevSnapshot.component;
+                    existing.token = prevSnapshot.token;
+                    existing.guestId = prevSnapshot.guestId;
+                    existing.rawNotification = prevSnapshot.rawNotification;
+                    existing.requestedFgsType = prevSnapshot.requestedFgsType;
+                    existing.postedAsSecondary = !cancelledOldSecondary && prevSnapshot.postedAsSecondary;
+                }
+                mPlaceholderActive = prevPlaceholder;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private boolean demoteInternal(@Nullable ComponentName component, @Nullable IBinder token,
+                                   boolean removeNotification) {
+        synchronized (mFgsLock) {
+            String key = findExistingKeyLocked(component, token);
+            if (key == null) {
+                if (!mFgsEntries.isEmpty()) {
+                    // Non-foreground virtual service defensively calling stopForeground or destroying:
+                    // must never disturb other active foreground services in this process.
+                    return true;
+                }
+                if (mPlaceholderActive) {
+                    mPlaceholderActive = false;
+                    mCurrentPrimaryKey = null;
+                    mCurrentPrimaryScopedId = 0;
+                    mCurrentCombinedFgsType = -1;
+                    stopSystemForeground(removeNotification);
+                }
+                return true;
+            }
+
+            FgsEntry removed = mFgsEntries.remove(key);
+            if (removed == null) {
+                return true;
+            }
+            boolean wasPrimary = removed.key.equals(mCurrentPrimaryKey);
+
+            if (!mFgsEntries.isEmpty()) {
+                if (removed.postedAsSecondary) {
+                    if (removeNotification) {
+                        cancelSecondaryNotificationQuietly(removed.guestId, removed.secondaryTag);
+                    } else {
+                        Notification detached = createDetachedNotification(removed.rawNotification);
+                        if (detached != null) {
+                            enqueueSecondaryNotificationQuietly(removed.guestId, removed.secondaryTag, detached);
+                        }
+                    }
+                    removed.postedAsSecondary = false;
+                } else if (wasPrimary && !removeNotification) {
+                    Notification detached = createDetachedNotification(removed.rawNotification);
+                    if (detached != null) {
+                        enqueueSecondaryNotificationQuietly(removed.guestId, removed.secondaryTag, detached);
+                    }
+                }
+                if (wasPrimary) {
+                    mCurrentPrimaryKey = null;
+                    mCurrentCombinedFgsType = -1;
+                }
+                // Seamlessly promote a remaining entry and/or refresh combined FGS types
+                // without ever calling ProxyService.stopForeground().
+                reconcileForegroundLocked(null);
+                return true;
+            }
+
+            if (removed.postedAsSecondary) {
+                if (removeNotification) {
+                    cancelSecondaryNotificationQuietly(removed.guestId, removed.secondaryTag);
+                } else {
+                    Notification detached = createDetachedNotification(removed.rawNotification);
+                    if (detached != null) {
+                        enqueueSecondaryNotificationQuietly(removed.guestId, removed.secondaryTag, detached);
+                    }
+                }
+                removed.postedAsSecondary = false;
+            }
+            mCurrentPrimaryKey = null;
+            mCurrentPrimaryScopedId = 0;
+            mCurrentCombinedFgsType = -1;
+            mPlaceholderActive = false;
+            stopSystemForeground(removeNotification);
+            return true;
+        }
+    }
+
+    private boolean reconcileForegroundLocked(@Nullable String updatedKey) {
+        if (mFgsEntries.isEmpty()) {
             return false;
         }
-        service.demoteInternal(removeNotification);
+
+        int combinedSafeType = computeCombinedSafeForegroundServiceTypeLocked();
+        FgsEntry primaryEntry = selectPrimaryEntryLocked();
+        int primaryScopedId = computeScopedFgsId(primaryEntry.key, primaryEntry.guestId);
+
+        boolean primaryChanged = !primaryEntry.key.equals(mCurrentPrimaryKey);
+        boolean primaryUpdated = primaryEntry.key.equals(updatedKey);
+        boolean needsSystemStartForeground = primaryChanged
+                || primaryUpdated
+                || primaryScopedId != mCurrentPrimaryScopedId
+                || combinedSafeType != mCurrentCombinedFgsType;
+
+        if (needsSystemStartForeground) {
+            boolean wasSecondary = primaryEntry.postedAsSecondary;
+            if (wasSecondary) {
+                cancelSecondaryNotificationQuietly(primaryEntry.guestId, primaryEntry.secondaryTag);
+                primaryEntry.postedAsSecondary = false;
+            }
+            Notification safePrimaryNotif = prepareForegroundNotification(primaryEntry.rawNotification);
+            if (!callSystemStartForeground(primaryScopedId, safePrimaryNotif, combinedSafeType)) {
+                if (wasSecondary && primaryEntry.rawNotification != null) {
+                    Notification restored = cloneNotification(primaryEntry.rawNotification);
+                    if (restored != null
+                            && enqueueSecondaryNotificationQuietly(
+                                    primaryEntry.guestId, primaryEntry.secondaryTag, restored)) {
+                        primaryEntry.postedAsSecondary = true;
+                    }
+                }
+                return false;
+            }
+            mCurrentPrimaryKey = primaryEntry.key;
+            mCurrentPrimaryScopedId = primaryScopedId;
+            mCurrentCombinedFgsType = combinedSafeType;
+        }
+
+        for (FgsEntry entry : mFgsEntries.values()) {
+            if (entry == primaryEntry) {
+                continue;
+            }
+            if (!entry.postedAsSecondary || entry.key.equals(updatedKey)) {
+                Notification secondaryNotif = cloneNotification(entry.rawNotification);
+                if (secondaryNotif != null
+                        && enqueueSecondaryNotificationQuietly(entry.guestId, entry.secondaryTag, secondaryNotif)) {
+                    entry.postedAsSecondary = true;
+                }
+            }
+        }
         return true;
     }
 
-    private int computeScopedFgsId(int requestedId) {
+    private int computeCombinedSafeForegroundServiceTypeLocked() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            int combined = 0;
+            for (FgsEntry entry : mFgsEntries.values()) {
+                combined |= resolveSafeForegroundServiceTypeApi34(entry.requestedFgsType);
+            }
+            return combined != 0 ? combined : ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            int combined = 0;
+            for (FgsEntry entry : mFgsEntries.values()) {
+                combined |= resolveSafeForegroundServiceTypeApi30(entry.requestedFgsType);
+            }
+            return combined;
+        }
+        return 0;
+    }
+
+    private FgsEntry selectPrimaryEntryLocked() {
+        if (mCurrentPrimaryKey != null && mFgsEntries.containsKey(mCurrentPrimaryKey)) {
+            return mFgsEntries.get(mCurrentPrimaryKey);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            int mediaMask = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    | ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            for (FgsEntry entry : mFgsEntries.values()) {
+                if ((entry.requestedFgsType & mediaMask) != 0) {
+                    return entry;
+                }
+            }
+            for (FgsEntry entry : mFgsEntries.values()) {
+                int resolved = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                        ? resolveSafeForegroundServiceTypeApi34(entry.requestedFgsType)
+                        : resolveSafeForegroundServiceTypeApi30(entry.requestedFgsType);
+                if ((resolved & mediaMask) != 0) {
+                    return entry;
+                }
+            }
+        }
+        return mFgsEntries.values().iterator().next();
+    }
+
+    private int computeScopedFgsId(@Nullable String entryKey, int requestedId) {
         int userId = BActivityThread.getUserId();
         String appPkg = BActivityThread.getAppPackageName();
-        int hash = Objects.hash(getClass().getName(), userId, appPkg != null ? appPkg : "", requestedId);
-        int fgsId = 0x46470000 ^ (Math.abs(hash) & 0x0000FFFF);
+        int hash = Objects.hash(
+                getClass().getName(),
+                userId,
+                appPkg != null ? appPkg : "",
+                entryKey != null ? entryKey : "",
+                requestedId
+        );
+        int mixed = hash ^ (hash >>> 16);
+        int fgsId = 0x46470000 ^ (mixed & 0x0000FFFF);
         int daemonId = BlackBoxCore.getHostPkg().hashCode();
         if (fgsId == 0 || fgsId == daemonId) {
             fgsId ^= 0x00005A5A;
-            if (fgsId == 0) {
-                fgsId = 0x46470001;
+            if (fgsId == 0 || fgsId == daemonId) {
+                fgsId = (daemonId == 0x46470001) ? 0x46470002 : 0x46470001;
             }
         }
         return fgsId;
     }
 
-    private boolean promoteInternal(int id, @Nullable Notification notification, int requestedFgsType) {
-        int fgsId = computeScopedFgsId(id);
-        Notification safeNotif = prepareForegroundNotification(notification);
+    private boolean callSystemStartForeground(int fgsId, Notification safeNotif, int combinedSafeType) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                int safeType = resolveSafeForegroundServiceTypeApi34(requestedFgsType);
+            invokeStartForegroundWithTypeFallback(fgsId, safeNotif, combinedSafeType);
+            return true;
+        } catch (SecurityException se) {
+            Slog.w(TAG, "callSystemStartForeground rejected for fgsId=" + fgsId + ": " + se.getMessage());
+            return false;
+        } catch (RuntimeException re) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                String localFallbackId = getLocalFallbackChannelId();
+                Slog.w(TAG, "callSystemStartForeground failed (" + re.getClass().getSimpleName()
+                        + ": " + re.getMessage() + "), retrying with fallback channel " + localFallbackId);
                 try {
-                    startForeground(fgsId, safeNotif, safeType);
-                } catch (SecurityException se) {
+                    ensureLocalFallbackChannelDirect(localFallbackId);
+                    Notification retryNotif = cloneNotification(safeNotif);
+                    if (retryNotif == null) {
+                        retryNotif = safeNotif;
+                    }
+                    applyChannelId(retryNotif, localFallbackId);
+                    invokeStartForegroundWithTypeFallback(fgsId, retryNotif, combinedSafeType);
+                    return true;
+                } catch (Throwable retryErr) {
+                    Slog.w(TAG, "callSystemStartForeground fallback retry failed for fgsId="
+                            + fgsId + ": " + retryErr.getMessage());
+                    return false;
+                }
+            }
+            Slog.w(TAG, "callSystemStartForeground failed for fgsId=" + fgsId + ": " + re.getMessage());
+            return false;
+        } catch (Throwable t) {
+            Slog.w(TAG, "callSystemStartForeground unexpected error for fgsId=" + fgsId + ": " + t.getMessage());
+            return false;
+        }
+    }
+
+    private void invokeStartForegroundWithTypeFallback(int fgsId, Notification safeNotif, int combinedSafeType) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            int safeType = combinedSafeType != 0
+                    ? combinedSafeType
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE;
+            try {
+                startForeground(fgsId, safeNotif, safeType);
+            } catch (SecurityException se) {
+                int micSpecial = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                if ((safeType & ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0
+                        && safeType != micSpecial) {
                     Slog.w(TAG, "startForeground(type=" + safeType + ") rejected: " + se.getMessage()
-                            + ", falling back to SPECIAL_USE");
-                    if (safeType != ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) {
-                        startForeground(fgsId, safeNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-                    } else {
-                        throw se;
+                            + ", retrying with SPECIAL_USE|MICROPHONE");
+                    try {
+                        startForeground(fgsId, safeNotif, micSpecial);
+                        return;
+                    } catch (SecurityException se2) {
+                        se = se2;
                     }
                 }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                int safeType = resolveSafeForegroundServiceTypeApi30(requestedFgsType);
-                if (safeType != 0) {
-                    try {
-                        startForeground(fgsId, safeNotif, safeType);
-                    } catch (SecurityException se) {
-                        Slog.w(TAG, "startForeground(type=" + safeType + ") rejected on API 30-33: " + se.getMessage());
-                        startForeground(fgsId, safeNotif);
-                    }
+                Slog.w(TAG, "startForeground(type=" + safeType + ") rejected: " + se.getMessage()
+                        + ", falling back to SPECIAL_USE");
+                if (safeType != ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) {
+                    startForeground(fgsId, safeNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
                 } else {
+                    throw se;
+                }
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (combinedSafeType != 0) {
+                try {
+                    startForeground(fgsId, safeNotif, combinedSafeType);
+                } catch (SecurityException se) {
+                    Slog.w(TAG, "startForeground(type=" + combinedSafeType
+                            + ") rejected on API 30-33: " + se.getMessage());
                     startForeground(fgsId, safeNotif);
                 }
             } else {
                 startForeground(fgsId, safeNotif);
             }
-            mActiveFgsId = fgsId;
-            return true;
-        } catch (Throwable t) {
-            Slog.w(TAG, "promoteInternal failed for fgsId=" + fgsId + ": " + t.getMessage());
-            return false;
+        } else {
+            startForeground(fgsId, safeNotif);
         }
     }
 
-    private void demoteInternal(boolean removeNotification) {
+    private void stopSystemForeground(boolean removeNotification) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(removeNotification ? STOP_FOREGROUND_REMOVE : STOP_FOREGROUND_DETACH);
@@ -211,9 +650,46 @@ public class ProxyService extends Service {
                 stopForeground(removeNotification);
             }
         } catch (Throwable t) {
-            Slog.w(TAG, "demoteInternal failed: " + t.getMessage());
-        } finally {
-            mActiveFgsId = 0;
+            Slog.w(TAG, "stopSystemForeground failed: " + t.getMessage());
+        }
+    }
+
+    @Nullable
+    private static Notification cloneNotification(@Nullable Notification notification) {
+        if (notification == null) {
+            return null;
+        }
+        try {
+            return notification.clone();
+        } catch (Throwable ignored) {
+            return notification;
+        }
+    }
+
+    @Nullable
+    private static Notification createDetachedNotification(@Nullable Notification rawNotification) {
+        Notification detached = cloneNotification(rawNotification);
+        if (detached != null) {
+            detached.flags &= ~(Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_ONGOING_EVENT);
+        }
+        return detached;
+    }
+
+    private static boolean enqueueSecondaryNotificationQuietly(int id, String tag, Notification notification) {
+        try {
+            BNotificationManager.get().enqueueNotificationWithTag(id, tag, notification);
+            return true;
+        } catch (Throwable t) {
+            Slog.w(TAG, "enqueueSecondaryNotification failed for tag=" + tag + ": " + t.getMessage());
+            return false;
+        }
+    }
+
+    private static void cancelSecondaryNotificationQuietly(int id, String tag) {
+        try {
+            BNotificationManager.get().cancelNotificationWithTag(id, tag);
+        } catch (Throwable t) {
+            Slog.w(TAG, "cancelSecondaryNotification failed for tag=" + tag + ": " + t.getMessage());
         }
     }
 
@@ -308,10 +784,8 @@ public class ProxyService extends Service {
                     .setOngoing(true)
                     .build();
         }
-        Notification safeNotif;
-        try {
-            safeNotif = orig.clone();
-        } catch (Throwable ignored) {
+        Notification safeNotif = cloneNotification(orig);
+        if (safeNotif == null) {
             safeNotif = orig;
         }
         String appPkg = BActivityThread.getAppPackageName();
@@ -340,49 +814,304 @@ public class ProxyService extends Service {
         return safeNotif;
     }
 
+    private String getHostPackageSafe() {
+        String pkg = null;
+        try {
+            pkg = getPackageName();
+        } catch (Throwable ignored) {
+        }
+        if (pkg == null || pkg.isEmpty()) {
+            pkg = BlackBoxCore.getHostPkg();
+        }
+        return pkg != null ? pkg : "";
+    }
+
+    private String getLocalFallbackChannelId() {
+        return getHostPackageSafe() + LOCAL_FALLBACK_CHANNEL_SUFFIX;
+    }
+
+    @RequiresApi(api = Build.VERSION_CODES.O)
+    private static void applyChannelId(@Nullable Notification notif, String channelId) {
+        if (notif == null || channelId == null) {
+            return;
+        }
+        try {
+            NotificationOContext oCtx = BRNotificationO.get(notif);
+            if (oCtx._check_mChannelId() != null) {
+                oCtx._set_mChannelId(channelId);
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Reflector.with(notif).field("mChannelId").set(channelId);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @RequiresApi(api = Build.VERSION_CODES.O)
     private String ensureHostChannel(@Nullable String origChannelId) {
-        String hostPkg = BlackBoxCore.getHostPkg();
-        String appPkg = BActivityThread.getAppPackageName();
-        if (origChannelId != null && !origChannelId.isEmpty()) {
-            if (origChannelId.contains(BNotificationManagerService.CHANNEL_BLACK)) {
-                return origChannelId;
+        String localFallbackId = getLocalFallbackChannelId();
+        String hostChannelId = null;
+        try {
+            hostChannelId = BNotificationManager.get().ensureForegroundChannel(origChannelId);
+        } catch (Throwable t) {
+            Slog.w(TAG, "ensureForegroundChannel IPC failed for " + origChannelId + ": " + t.getMessage());
+        }
+        if (hostChannelId != null && !hostChannelId.isEmpty()) {
+            Boolean exists = queryHostChannelExistsDirect(hostChannelId);
+            if (!Boolean.FALSE.equals(exists)) {
+                return hostChannelId;
             }
-            if (appPkg != null && !appPkg.isEmpty()) {
+            Slog.w(TAG, "Host channel missing in system NMS: " + hostChannelId
+                    + ", falling back to " + localFallbackId);
+        }
+        ensureLocalFallbackChannelDirect(localFallbackId);
+        return localFallbackId;
+    }
+
+    @RequiresApi(api = Build.VERSION_CODES.O)
+    private void ensureLocalFallbackChannelDirect(String localFallbackId) {
+        try {
+            if (Boolean.TRUE.equals(queryHostChannelExistsDirect(localFallbackId))) {
+                return;
+            }
+            NotificationChannel channel = new NotificationChannel(
+                    localFallbackId,
+                    FGS_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            channel.setSound(null, null);
+            channel.enableVibration(false);
+            channel.setShowBadge(false);
+
+            Object rawNm = getDirectSystemNotificationManager();
+            if (rawNm != null) {
+                String hostPkg = getHostPackageSafe();
+                Object slice = ParceledListSliceCompat.create(
+                        new ArrayList<>(Collections.singletonList(channel)));
+                if (slice != null && invokeCreateNotificationChannelsDirect(rawNm, hostPkg, slice)) {
+                    return;
+                }
+            }
+            // If INotificationManagerProxy has not been injected yet (cold start),
+            // NotificationManager calls go straight to the real system service.
+            IInterface sService = BRNotificationManager.get().sService();
+            if (sService == null || !Proxy.isProxyClass(sService.getClass())) {
+                NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.createNotificationChannel(channel);
+                }
+            }
+        } catch (Throwable t) {
+            Slog.w(TAG, "ensureLocalFallbackChannelDirect failed for " + localFallbackId + ": " + t.getMessage());
+        }
+    }
+
+    @RequiresApi(api = Build.VERSION_CODES.O)
+    @Nullable
+    private Boolean queryHostChannelExistsDirect(@Nullable String channelId) {
+        if (channelId == null || channelId.isEmpty()) {
+            return Boolean.FALSE;
+        }
+        Object rawNm = getDirectSystemNotificationManager();
+        if (rawNm == null) {
+            return null;
+        }
+        String hostPkg = getHostPackageSafe();
+        int hostUserId = BlackBoxCore.getHostUserId();
+        try {
+            Method m4 = null;
+            Method m2 = null;
+            Method m5 = null;
+            for (Method m : collectCandidateMethods(
+                    rawNm, "android.app.INotificationManager", "getNotificationChannel")) {
+                Class<?>[] params = m.getParameterTypes();
+                if (m4 == null && params.length == 4
+                        && params[0] == String.class
+                        && params[1] == int.class
+                        && params[2] == String.class
+                        && params[3] == String.class) {
+                    m4 = m;
+                } else if (m2 == null && params.length == 2
+                        && params[0] == String.class
+                        && params[1] == String.class) {
+                    m2 = m;
+                } else if (m5 == null && params.length == 5
+                        && params[0] == String.class
+                        && params[1] == int.class
+                        && params[2] == String.class
+                        && params[3] == String.class
+                        && params[4] == String.class) {
+                    m5 = m;
+                }
+            }
+            Object ch;
+            if (m4 != null) {
+                setAccessibleQuietly(m4);
+                ch = m4.invoke(rawNm, hostPkg, hostUserId, hostPkg, channelId);
+            } else if (m2 != null) {
+                setAccessibleQuietly(m2);
+                ch = m2.invoke(rawNm, hostPkg, channelId);
+            } else if (m5 != null) {
+                setAccessibleQuietly(m5);
+                ch = m5.invoke(rawNm, hostPkg, hostUserId, hostPkg, channelId, null);
+            } else {
+                return null;
+            }
+            return ch != null ? Boolean.TRUE : Boolean.FALSE;
+        } catch (Throwable t) {
+            Slog.w(TAG, "queryHostChannelExistsDirect failed for " + channelId + ": " + t.getMessage());
+            return null;
+        }
+    }
+
+    private static boolean invokeCreateNotificationChannelsDirect(Object rawNm, String hostPkg, Object slice) {
+        try {
+            for (Method m : collectCandidateMethods(
+                    rawNm, "android.app.INotificationManager", "createNotificationChannels")) {
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length == 2
+                        && params[0] == String.class
+                        && params[1].isAssignableFrom(slice.getClass())) {
+                    setAccessibleQuietly(m);
+                    m.invoke(rawNm, hostPkg, slice);
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            Slog.w(TAG, "invokeCreateNotificationChannelsDirect failed: " + t.getMessage());
+        }
+        return false;
+    }
+
+    private static List<Method> collectCandidateMethods(Object target, String preferredInterfaceName, String methodName) {
+        List<Method> result = new ArrayList<>();
+        try {
+            Class<?> preferred = Class.forName(preferredInterfaceName);
+            if (preferred.isInstance(target)) {
+                addMatchingMethods(result, preferred.getMethods(), methodName);
+            }
+        } catch (Throwable ignored) {
+        }
+        for (Class<?> cls = target.getClass(); cls != null && cls != Object.class; cls = cls.getSuperclass()) {
+            for (Class<?> iface : cls.getInterfaces()) {
+                if (Modifier.isPublic(iface.getModifiers())) {
+                    addMatchingMethods(result, iface.getMethods(), methodName);
+                }
+            }
+        }
+        addMatchingMethods(result, target.getClass().getMethods(), methodName);
+        return result;
+    }
+
+    private static void addMatchingMethods(List<Method> out, Method[] methods, String methodName) {
+        if (methods == null) {
+            return;
+        }
+        for (Method m : methods) {
+            if (methodName.equals(m.getName())) {
+                out.add(m);
+            }
+        }
+    }
+
+    private static void setAccessibleQuietly(@Nullable Method method) {
+        if (method == null) {
+            return;
+        }
+        try {
+            method.setAccessible(true);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Nullable
+    private static Object getDirectSystemNotificationManager() {
+        try {
+            IBinder binder = BRServiceManager.get().getService(Context.NOTIFICATION_SERVICE);
+            if (binder instanceof BinderInvocationStub) {
                 try {
-                    String mappedId = origChannelId + BNotificationManagerService.CHANNEL_BLACK
-                            + appPkg + "-" + BActivityThread.getUserId();
-                    if (BNotificationManager.get().getNotificationChannel(origChannelId) == null) {
-                        NotificationChannel ch = new NotificationChannel(
-                                origChannelId,
-                                FGS_CHANNEL_NAME,
-                                NotificationManager.IMPORTANCE_HIGH
-                        );
-                        BNotificationManager.get().createNotificationChannel(ch);
+                    Object base = Reflector.with(binder).field("mBase").get();
+                    if (base != null && !Proxy.isProxyClass(base.getClass())) {
+                        return base;
                     }
-                    return mappedId;
                 } catch (Throwable ignored) {
                 }
-            }
-        }
-        if (appPkg != null && !appPkg.isEmpty()) {
-            try {
-                String mappedId = FGS_CHANNEL_ID + BNotificationManagerService.CHANNEL_BLACK
-                        + appPkg + "-" + BActivityThread.getUserId();
-                if (BNotificationManager.get().getNotificationChannel(FGS_CHANNEL_ID) == null) {
-                    NotificationChannel ch = new NotificationChannel(
-                            FGS_CHANNEL_ID,
-                            FGS_CHANNEL_NAME,
-                            NotificationManager.IMPORTANCE_LOW
-                    );
-                    ch.setShowBadge(false);
-                    BNotificationManager.get().createNotificationChannel(ch);
+                try {
+                    IBinder rawBinder = Reflector.with(binder).field("mBaseBinder").get();
+                    if (rawBinder != null) {
+                        Object rawService = asINotificationManager(rawBinder);
+                        if (rawService != null && !Proxy.isProxyClass(rawService.getClass())) {
+                            return rawService;
+                        }
+                    }
+                } catch (Throwable ignored) {
                 }
-                return mappedId;
-            } catch (Throwable ignored) {
+            } else if (binder != null) {
+                Object rawService = asINotificationManager(binder);
+                if (rawService != null && !Proxy.isProxyClass(rawService.getClass())) {
+                    return rawService;
+                }
             }
+        } catch (Throwable ignored) {
         }
-        return hostPkg;
+
+        try {
+            IInterface sService = BRNotificationManager.get().sService();
+            if (sService != null) {
+                if (Proxy.isProxyClass(sService.getClass())) {
+                    InvocationHandler handler = Proxy.getInvocationHandler(sService);
+                    if (handler instanceof ClassInvocationStub) {
+                        Object base = Reflector.with(handler).field("mBase").get();
+                        if (base != null && !Proxy.isProxyClass(base.getClass())) {
+                            return base;
+                        }
+                    }
+                } else {
+                    return sService;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        try {
+            IInterface sm = BRServiceManager.get().getIServiceManager();
+            if (sm != null) {
+                Method getService = null;
+                for (Method m : collectCandidateMethods(sm, "android.os.IServiceManager", "getService")) {
+                    Class<?>[] params = m.getParameterTypes();
+                    if (params.length == 1 && params[0] == String.class) {
+                        getService = m;
+                        break;
+                    }
+                }
+                if (getService != null) {
+                    setAccessibleQuietly(getService);
+                    Object rawBinderObj = getService.invoke(sm, Context.NOTIFICATION_SERVICE);
+                    if (rawBinderObj instanceof IBinder) {
+                        Object rawService = asINotificationManager((IBinder) rawBinderObj);
+                        if (rawService != null && !Proxy.isProxyClass(rawService.getClass())) {
+                            return rawService;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Object asINotificationManager(IBinder binder) {
+        try {
+            Class<?> stubClass = Class.forName("android.app.INotificationManager$Stub");
+            Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
+            setAccessibleQuietly(asInterface);
+            return asInterface.invoke(null, binder);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     public static class P0 extends ProxyService {

@@ -148,4 +148,20 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         }
         return new ArrayList<>();
     }
+
+    public String ensureForegroundChannel(String channelId) {
+        try {
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                return service.ensureForegroundChannel(
+                        BActivityThread.getAppPackageName(),
+                        channelId,
+                        BActivityThread.getUserId()
+                );
+            }
+        } catch (Throwable e) {
+            e.printStackTrace();
+        }
+        return null;
+    }
 }

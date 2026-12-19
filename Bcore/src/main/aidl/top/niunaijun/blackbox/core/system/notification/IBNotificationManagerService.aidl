@@ -27,4 +27,6 @@ interface IBNotificationManagerService {
     void cancelNotificationWithTag(String packageName, int id, String tag, int userId);
 
     void cancelAllNotifications(String packageName, int userId);
+
+    String ensureForegroundChannel(String packageName, String channelId, int userId);
 }
