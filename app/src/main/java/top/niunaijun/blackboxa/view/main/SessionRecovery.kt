@@ -15,7 +15,8 @@ import java.security.MessageDigest
 import top.niunaijun.blackbox.PinCapture
 
 /** Initial pin and verified recovery are different authorities. Only a recovered
- * document needs to show that its former guest process has actually exited. */
+ * document requires process exit unless the same guest attests the live or
+ * explicitly finished instance through the original observer. */
 @RequiresApi(34)
 internal sealed interface PageGrant {
     val source: String
@@ -66,8 +67,37 @@ internal class SessionRecovery private constructor(override val user: Int, overr
     private fun sign(body: ByteArray) =
         MarkKey.mac(MarkKey.derive(scope,"extra-record"),"v1/$user/$source",body)
 
-    fun matches(b: DualBinding) = b.index == 2 && b.user == user && b.task == task &&
-        hash(b.key).contentEquals(document) && hash((b.proxy as android.content.ComponentName).flattenToString()).contentEquals(proxy)
+    fun identifies(id: Int, key: String, component: android.content.ComponentName) =
+        id == task && hash(key).contentEquals(document) && hash(component.flattenToString()).contentEquals(proxy)
+
+    fun matches(b: DualBinding) = b.index == 2 && b.user == user &&
+        identifies(b.task,b.key,b.proxy as android.content.ComponentName)
+
+    // This branch is deliberately separate from valid(): no general exception
+    // to the cold-start process-death requirement. Never persisted or exported.
+    class InProcess(val saved: SessionRecovery, val process: IBinder, private val instance: IBinder,
+                    private val lastTask: Int, private val lastKey: String, val ended: Boolean) : PageGrant by saved {
+        fun accepts(b: DualBinding, life: String) = life == saved.life && process === b.process &&
+            b.index == 2 && b.user == user && if (ended)
+                instance !== b.instance && b.task != lastTask && b.key != lastKey
+            else instance === b.instance && saved.matches(b)
+
+        override fun valid(app: Context): Boolean {
+            if (!process.isBinderAlive || count(app) != saved.boot ||
+                DualLife.inspect(app,saved.life) != DualLife.State.HELD ||
+                owner(user) != scope || !safe(app,user,source) ||
+                load(app,user,source)?.bytes()?.contentEquals(saved.bytes()) != true) return false
+            // The warm path additionally checks the actual AppTask before
+            // moving it and again in the active observer on each IPC gate.
+            if (!ended) return instance.isBinderAlive
+            return app.getSystemService(ActivityManager::class.java).appTasks.none {
+                val info = requireNotNull(it.taskInfo)
+                val key = requireNotNull(info.baseIntent).identifier
+                info.taskId == lastTask || info.taskId == saved.task || key == lastKey ||
+                    (key != null && hash(key).contentEquals(saved.document))
+            }
+        }
+    }
 
     // The previous task is evidence only. Never remove it or launch by its old number.
     override fun valid(app: Context): Boolean {

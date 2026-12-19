@@ -989,13 +989,16 @@ final class TabProbe {
                 throw new IllegalStateException();
             int hint = 0;
             if (!empty) {
-                if (order.length != 2) throw new IllegalStateException();
                 Item item = p.items.get(0);
                 boolean wanted = MessageDigest.isEqual(item.id,target);
                 reason = "mark_identity";
                 if (!wanted && !MessageDigest.isEqual(item.id,peer)) throw new IllegalStateException();
-                int index = wanted ? at : 1-at;
-                int original = (int)(flags >> ((1-index)*5)) & 31;
+                // A four-tab document may transiently expose only the chosen
+                // tab. Resolve against the frozen full order, never by position.
+                int index = -1;
+                for (int i=0;i<order.length;i++) if (MessageDigest.isEqual(item.id,order[i])) index=i;
+                if (index < 0 || wanted != (index == at)) throw new IllegalStateException();
+                int original = (int)(flags >>> ((order.length-1-index)*5)) & 31;
                 reason = "mark_role";
                 if (wanted && (item.flags & 29) == 17) hint = item.flags;
                 else if (item.flags != original || (item.flags & 29) != 28) throw new IllegalStateException();
@@ -1181,6 +1184,17 @@ final class TabProbe {
             try {
                 Message failed = Message.obtain(reply);
                 failed.what = DualWatch.COLD_FAIL;
+                // Fixed categories only. A stop is never a successful commit.
+                if (multi) {
+                    int why = "input".equals(event) ? 1 :
+                            "focus_lost".equals(event) || "lifecycle".equals(event) ? 2 :
+                            "probe_timeout".equals(event) ? 3 :
+                            "walk_failed".equals(event) ? 4 :
+                            event.startsWith("mark_") || "pair_changed".equals(event) ? 5 :
+                            stage >= 4 ? 6 : 7;
+                    failed.getData().putInt("stopKind",why);
+                    failed.getData().putInt("targetSeen",positive ? 1 : 0);
+                }
                 failed.getData().putInt("slot",request.getData().getInt("slot",-1));
                 request.replyTo.send(failed);
             } catch (Exception ignored) { mark("send_failed"); }
@@ -1244,23 +1258,32 @@ final class TabProbe {
             int status = p.checkMarks(new Bundle(),2,multi);
             if (!multi || initStart < 0)
                 return p.items.isEmpty() && status == 13;
-            if (status != 1 && status != 13) return false;
+            // During initial layout the real, dual-source tab IDs may
+            // precede their controls. Read only. No selection or inference
+            // from an unready node. Require the same identities in order
+            // when controls arrive and repeat every complete check.
+            if (status != 1 && status != 13 && status != 15) return false;
             if (loading == null && p.items.isEmpty() && status == 13) return true;
+            boolean waitingForControls = false;
             int seen = 0;
             boolean hasTarget = false, hasPeer = false;
             for (Item item : p.items) {
                 if (loading != null && seen < loading.length && MessageDigest.isEqual(loading[seen],item.id)) {
-                    if (loadingFlags[seen] != item.flags) throw new IllegalStateException();
+                    int priorRole = loadingFlags[seen] & 29;
+                    if (loadingFlags[seen] != item.flags &&
+                            !((priorRole == 0 || priorRole == 16) && (item.flags & 29) == 28))
+                        throw new IllegalStateException();
                     seen++;
                 }
                 boolean wanted = MessageDigest.isEqual(item.id,target);
                 hasTarget |= wanted;
                 hasPeer |= MessageDigest.isEqual(item.id,peer);
                 int role = item.flags & 29;
-                if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
+                if (role == 0 || role == 16) waitingForControls = true;
+                else if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
             }
             if (loading != null && seen != loading.length) throw new IllegalStateException();
-            if (hasTarget && hasPeer) return false;
+            if (hasTarget && hasPeer && !waitingForControls) return false;
             if (p.pages != 0 || (!hasTarget && !hasPeer)) throw new IllegalStateException();
             loading = new byte[p.items.size()][];
             loadingFlags = new int[loading.length];
@@ -1513,11 +1536,11 @@ final class TabProbe {
                 if (!ready()) { fail("after_scan"); return; }
                 reason = "send_failed";
                 if (stage == 1) {
-                    // Keep the full second and midpoint. Also veto a transient
-                    // change at +750 ms before requesting a one-use commit.
-                    // Don't bill traversal time again as idle time. Late scans
-                    // cannot collapse into a burst or shorten the full window.
-                    long next = candidateAt + 500L + checks * 250L;
+                    // Same four complete reads plus a fresh commit scan.
+                    // Independent documents use 0/160/320/480 ms. Existing
+                    // two-slot timings and all postconditions are unchanged.
+                    long next = candidateAt + (multi ? DualWatch.Budget.DOCUMENT_STABLE -
+                            (2-checks)*DualWatch.Budget.DOCUMENT_STEP : 500L + checks * 250L);
                     // The first scan may have missed even the second
                     // deadline. Only a full unchanged idle pair qualifies.
                     // Keep all four reads, +750/+1000 floors and final
@@ -1528,7 +1551,7 @@ final class TabProbe {
                         mark(scanStarted - candidateAt >= 1000L ? "late_pair" : "busy_pair");
                     }
                     if (checks > 0) {
-                        long ordinary = Math.max(next,scanStarted+250L);
+                        long ordinary = Math.max(next,scanStarted+(multi ? DualWatch.Budget.DOCUMENT_STEP : 250L));
                         long paced = Math.max(Math.max(next,scanStarted+96L),SystemClock.elapsedRealtime()+16L);
                         next = latePair ? Math.min(ordinary,paced) : ordinary;
                     }

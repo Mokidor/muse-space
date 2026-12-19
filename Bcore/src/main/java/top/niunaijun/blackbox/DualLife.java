@@ -18,6 +18,11 @@ public final class DualLife {
         return new File(host.getNoBackupFilesDir(), "mt19-life-" + id);
     }
 
+    // Observing an exit must never acquire a process lock.
+    static synchronized String current() {
+        return held != null && held.isValid() ? key : null;
+    }
+
     static synchronized String hold() {
         if (held != null) return held.isValid() ? key : null;
         FileChannel ch = null;

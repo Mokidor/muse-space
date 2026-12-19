@@ -255,7 +255,41 @@ public final class SourceChecks {
                 TabChecks.tree(g.window.decor,nodes[i==0?1:0]);
             }
             if(mode.startsWith("extraBootRetry"))TabChecks.tree(g.window.decor,nodes[0],nodes[1]);
+            if(mode.startsWith("extraBootLoading"))
+                for(var node:nodes){node.clickable=false;node.enabled=false;node.action=false;}
+            long tick=android.os.SystemClock.now;
             DualWatch.event(g,1);DualWatch.event(g,2);
+            if(mode.startsWith("extraBootLoading")){
+                android.os.Handler.advance(2400);
+                assert !extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==n;
+                nodes=tabs(g,-1,5);
+                if(mode.equals("extraBootLoadingChanged")){
+                    TabChecks.tree(g.window.decor,nodes[1],nodes[0],nodes[2],nodes[3],nodes[4]);
+                    android.os.Handler.advance(25000);
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                    System.out.println("PASS replaced placeholder order rejected before selection");return;
+                }
+            }
+            if(mode.equals("extraBootPace")){
+                for(int ms=0;ms<2000&&nodes[i].clicks==0;ms+=10)android.os.Handler.advance(10);
+                long ms=android.os.SystemClock.now-tick;
+                System.out.println("SIMULATED ready-to-action ms="+ms);
+                assert nodes[i].clicks==1 && ms>=620 && ms<=700;
+                assert g.window.decor.queries.size()>=5;
+                System.out.println("PASS ready document verified four times plus fresh commit scan");return;
+            }
+            if(mode.equals("extraBootGap")){
+                for(int ms=0;ms<2000&&nodes[i].clicks==0;ms+=10)android.os.Handler.advance(10);
+                assert nodes[i].clicks==1;
+                TabChecks.tree(g.window.decor,MarkChecks.item(tags[i],true));
+                android.os.Handler.advance(400);
+                assert !extra.idle() && records.load(host,7,pin.action).getLife().equals(saved.getLife());
+                tabs(g,i,5);
+                android.os.Handler.advance(12500);
+                assert extra.idle() && !records.load(host,7,pin.action).getLife().equals(saved.getLife());
+                assert android.view.accessibility.AccessibilityNodeInfo.total==1;
+                System.out.println("PASS transient singleton during five-tab transition waits for full evidence");return;
+            }
             if(mode.equals("extraBootSlow") || mode.equals("extraBootReorder") || mode.equals("extraBootExpired")){
                 android.os.Handler.advance(9000);
                 assert android.view.accessibility.AccessibilityNodeInfo.total==n && !extra.idle():android.util.Log.events;
@@ -304,10 +338,79 @@ public final class SourceChecks {
             }
             for(int k=0;k<5;k++)assert nodes[k].clicks==((k==i&&!kept)?1:0):android.util.Log.events;
             tabs(g,i,5);
+            if(mode.equals("extraQuickHome")){
+                android.os.Handler.advance(1200);
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                assert extra.idle() && records.load(host,7,pin.action).getLife().equals(saved.getLife());
+                var back=tabs(g,-1,5);
+                DualWatch.event(g,3);
+                assert start(pin).finished && am.moved.equals(List.of(g.task)) && AlertDialog.prompts==0;
+                DualWatch.event(g,2);
+                android.os.Handler.advance(1100);
+                assert back[i].clicks==1 && Activity.launched.size()==1:"lost prior grant after early input";
+                System.out.println("PASS early Back to chat, Home, tap reuses prior proof without learning chat");return;
+            }
             android.os.Handler.advance(12000);
             var refreshed=records.load(host,7,pin.action);
             assert extra.idle() && !saved.getLife().equals(refreshed.getLife()):android.util.Log.events;
             assert !refreshed.valid(host);
+            if(mode.startsWith("extraExit")){
+                int toast=android.widget.Toast.errors;
+                if(mode.equals("extraExitWarm") || mode.equals("extraExitStay")){
+                    DualWatch.event(g,3);
+                    var live=tabs(g,mode.endsWith("Stay")?i:-1,5);
+                    assert start(pin).finished && am.moved.equals(List.of(g.task));
+                    DualWatch.event(g,2);
+                    android.os.Handler.advance(1000);
+                    assert live[i].clicks==(mode.endsWith("Stay")?0:1):"warm selection";
+                    assert Activity.launched.size()==1 && AlertDialog.prompts==0;
+                    System.out.println("PASS live task reused, warm chat corrected, selected target untouched "+mode);
+                    return;
+                }
+                for(int round=0;round<3;round++){
+                    if(!mode.equals("extraExitLost"))g.finish();
+                    DualWatch.event(g,mode.equals("extraExitLost")?4:3);
+                    if(!mode.equals("extraExitStill"))am.tasks.remove(card);
+                    if(mode.equals("extraExitReuse")){
+                        var conflict=am.new AppTask();conflict.info.taskId=g.task;
+                        conflict.info.baseIntent=new Intent("another").setIdentifier("another");am.tasks.add(conflict);
+                    }
+                    if(mode.equals("extraExitRevoked"))original[i].enabled=false;
+                    int before=Activity.launched.size();
+                    assert start(pin).finished;
+                    if(List.of("extraExitLost","extraExitStill","extraExitReuse","extraExitRevoked").contains(mode)){
+                        assert Activity.launched.size()==before && am.moved.isEmpty();
+                        System.out.println("PASS no relaunch "+mode);return;
+                    }
+                    assert Activity.launched.size()==before+1:"blocked after confirmed finish, old document gone, guest alive";
+                    Intent fresh=Activity.launched.get(before);
+                    assert !doc.key.equals(fresh.key) && fresh.watch==1 && am.moved.isEmpty();
+                    g=new AuraMainActivity();g.task=101+round;
+                    card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=fresh;am.tasks.add(card);
+                    DualWatch.attach(g.task,BlackBoxCore.observer,fresh.key,true);
+                    var next=tabs(g,-1,5);
+                    DualWatch.event(g,1);DualWatch.event(g,2);
+                    android.os.Handler.advance(450);
+                    if(mode.equals("extraExitRace")){ var clash=am.new AppTask();clash.info.taskId=51+i;clash.info.baseIntent=doc;am.tasks.add(clash); }
+                    if(mode.equals("extraExitInput"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                    android.os.Handler.advance(550);
+                    if(mode.equals("extraExitRace") || mode.equals("extraExitInput")){
+                        assert next[i].clicks==0 && extra.idle() && android.widget.Toast.errors==toast;
+                        System.out.println("PASS precommit cancellation "+mode);return;
+                    }
+                    assert next[i].clicks==1:android.util.Log.events;
+                    for(int j=0;j<5;j++)if(j!=i)assert next[j].clicks==0;
+                    tabs(g,i,5);
+                    if(round==0){
+                        android.os.Handler.advance(1200);
+                        g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                    }
+                    android.os.Handler.advance(11000);
+                    assert extra.idle() && android.widget.Toast.errors==toast && AlertDialog.prompts==0;
+                    assert records.load(host,7,pin.action).getLife().equals(refreshed.getLife());
+                }
+                System.out.println("PASS three Back/reopen cycles in same guest, early touch, no error or extra enrollment");return;
+            }
             if(mode.equals("extraBootRetry")){
                 assert android.view.accessibility.AccessibilityNodeInfo.total==1 && Activity.launched.size()==1;
                 System.out.println("PASS automatic repair in the same stopped task after failed boot verification");return;
@@ -379,6 +482,7 @@ public final class SourceChecks {
             DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
             boolean kept=mode.equals("firstKept");
             var nodes=tabs(g,kept?i:-1,5);
+            int messages=android.widget.Toast.errors;
             if(mode.startsWith("firstRetry"))TabChecks.tree(g.window.decor,nodes[0]);
             DualWatch.event(g,1);DualWatch.event(g,2);
             if(mode.startsWith("firstRetry")){
@@ -428,6 +532,24 @@ public final class SourceChecks {
             for(int k=0;k<5;k++)assert nodes[k].clicks==((k==i&&!kept)?1:0):android.util.Log.events;
             assert records.load(host,7,p.target.action)==null;
             tabs(g,i,5);
+            if(mode.equals("firstTakeover")){
+                android.os.Handler.advance(1700);
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                android.os.Handler.advance(12000);
+                assert android.widget.Toast.errors==messages;
+                assert extra.idle() && records.load(host,7,p.target.action)==null && grant.valid(host);
+                DualWatch.event(g,3);
+                assert start(p.target).finished && AlertDialog.prompts==0 && am.moved.equals(List.of(g.task));
+                DualWatch.event(g,2);
+                android.os.Handler.advance(1100);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==1;
+                assert records.load(host,7,p.target.action)==null;
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                android.os.Handler.advance(11000);
+                assert extra.idle() && android.widget.Toast.errors==messages;
+                assert records.load(host,7,p.target.action)==null;
+                System.out.println("PASS interaction on selected page leaves original proof, no error, no enrollment or second selection");return;
+            }
             android.os.Handler.advance(12000);
             assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
             assert !grant.valid(host);
@@ -436,6 +558,9 @@ public final class SourceChecks {
             DualWatch.event(g,2);DualWatch.event(g,3);
         }
         assert AlertDialog.prompts==0 && Activity.launched.size()==5 && pins.requests==0;
+        String check=(String)extra.getClass().getMethod("latestCheck").invoke(extra);
+        assert check.lines().count()==2 && check.contains("已核对") && !check.contains("tab-") &&
+            !check.contains("CaSe") && !check.contains("Same title") && !check.contains("com.");
         System.out.println("PASS first D/C/A/E/B and warm return without setup, incoming nonce ignored "+mode);
     }
 

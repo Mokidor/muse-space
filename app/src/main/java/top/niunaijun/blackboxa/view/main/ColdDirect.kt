@@ -47,6 +47,12 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
         val deadline = SystemClock.elapsedRealtime() + 30000
         private val staged = grant.extra != null || grant.permit?.afterRestart() == true
         private val token = Binder()
+        var stopKind = 0
+            private set
+        var seenBeforeInput = false
+            private set
+        var commitMs = -1L
+            private set
         private var sent = false
         private var release: (() -> Unit)? = null
         fun close() {
@@ -86,6 +92,8 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         if (m.arg1 == b.task && m.arg2 == b.user && r.getInt("slot",-1) == i &&
                             r.getBinder("grant") === token && r.getBinder("resume") === resume &&
                             r.getBinder("process") === b.process && r.getBinder("instance") === b.instance) {
+                            stopKind = r.getInt("stopKind",0).takeIf { it in 1..7 } ?: 0
+                            seenBeforeInput = stopKind == 1 && challenge != null && r.getInt("targetSeen",0) == 1
                             timeline.mark("guest_stop")
                             finish(null,-1)
                         }
@@ -102,20 +110,26 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         r.getBinder("process") === b.process && r.getBinder("instance") === b.instance &&
                         route in 0..1 && grant.ids[i].contentEquals(r.getByteArray("desired")) &&
                         grant.ids[1-i].contentEquals(r.getByteArray("alternate")) &&
-                        (grant.extra is FirstPage || life != grant.lives[i]) && (peerLife == null || peerLife == life) &&
+                        (when (val page = grant.extra) {
+                            is FirstPage -> true
+                            is SessionRecovery.InProcess -> page.accepts(b,life)
+                            else -> life != grant.lives[i]
+                        }) && (peerLife == null || peerLife == life) &&
                         DualLife.inspect(app,life) == DualLife.State.HELD)
                     if (m.what == DualWatch.COLD_READY && challenge == null) {
                         timeline.mark("ready_received")
                         if (staged) {
                             first = r.getLong("first",-1L)
                             require(first >= start && first < DualWatch.Budget.firstBy(start,hard,grant.extra != null) &&
-                                SystemClock.elapsedRealtime() >= first + 1000L)
+                                SystemClock.elapsedRealtime() >= first +
+                                    (if (grant.extra == null) 1000L else DualWatch.Budget.DOCUMENT_STABLE))
                             until = DualWatch.Budget.finishBy(start,hard,first)
                         }
                         challenge = proof
                         guestLife = life
                         branch = route
                         check(valid() && SystemClock.elapsedRealtime()+DualWatch.Budget.POST < until)
+                        commitMs = SystemClock.elapsedRealtime() - timeline.origin
                         timeline.mark("commit")
                         android.util.Log.i("MuseDual",if (grant.extra != null) "event=extra_ready" else "slot=" + "AB"[i] + " event=cold_auto_ready")
                         destination.send(envelope(DualWatch.COLD_COMMIT).apply {

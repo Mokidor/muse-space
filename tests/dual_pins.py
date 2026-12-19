@@ -1490,7 +1490,8 @@ class Rewrite {
     # Separate guest class loader in DirectChecks shares the real file lock with
     # the manager JVM. Grant package access across loaders in the test copy only.
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
-        "    static synchronized String hold()", "    public static synchronized String hold()"))
+        "    static synchronized String hold()", "    public static synchronized String hold()").replace(
+        "    static synchronized String current()", "    public static synchronized String current()"))
     subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
@@ -1579,7 +1580,7 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
-        for first in ("firstNormal","firstKept","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
+        for first in ("firstNormal","firstKept","firstTakeover","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
             dest=t/first;dest.mkdir()
             run_source(dest,first,"SourceChecks")
             if first=="firstSeed":
@@ -1589,7 +1590,7 @@ class Rewrite {
         extra_seed=t/"extra";extra_seed.mkdir()
         run_source(extra_seed,"extraSeed","SourceChecks")
         import shutil
-        for case in ("Same","BootReverse","BootSlow","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+        for case in ("Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingChanged","BootPace","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extra"+case,"SourceChecks")

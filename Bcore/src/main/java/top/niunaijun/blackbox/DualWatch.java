@@ -28,6 +28,8 @@ public final class DualWatch {
     public static final class Budget {
         public static final long NORMAL = 11500, FIRST = 8500, VERIFY = 9500;
         public static final long HARD = FIRST + VERIFY, POST = 5300;
+        public static final long DOCUMENT_STEP = 160L;
+        public static final long DOCUMENT_STABLE = DOCUMENT_STEP * 3;
         public static final long DOCUMENT = 18000L + VERIFY;
         public static long firstBy(long start,long limit) {
             return firstBy(start,limit,false);
@@ -303,6 +305,11 @@ public final class DualWatch {
             int id = a.getTaskId();
             DualWatch w = active.get(id);
             if (w == null) return;
+            // LOST also means new intent, replacement or configuration change.
+            // Only the tracked root's actual finish may attest its departure.
+            boolean ending = (phase == STOPPED || phase == LOST) && w.owner != null &&
+                    w.owner.get() == a && a.isFinishing() && !a.isChangingConfigurations() &&
+                    w.document != null && w.document.startsWith("ms-space-");
             if (phase == CREATED && w.owner == null && a.isTaskRoot()
                     && a.getClass().getName().endsWith(".AuraMainActivity")) {
                 w.owner = new WeakReference<>(a);
@@ -342,7 +349,14 @@ public final class DualWatch {
             w.epoch++;
             // Losing the observer is not losing this Activity. Keep only a weak reference.
             if (phase == LOST) active.remove(id);
-            if (w.host.getBinder().isBinderAlive()) w.report(id, phase);
+            if (w.host.getBinder().isBinderAlive()) {
+                if (ending && phase == LOST) {
+                    Message ended = w.message(id, LOST);
+                    ended.getData().putString("endedKey", w.document);
+                    ended.getData().putString("endedLife", DualLife.current());
+                    w.host.send(ended);
+                } else w.report(id, phase);
+            }
             if (phase == RESUMED && w.measureResume) w.resumePoint("reported");
             if (phase != RESUMED) w.measureResume = false;
         } catch (Exception ignored) { Log.i("MuseDual", "event=watch_failed"); }
