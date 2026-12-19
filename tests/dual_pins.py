@@ -1621,6 +1621,14 @@ class Rewrite {
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
                 run_source(folder,"singleBoot","SourceChecks")
+        for case in ("rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",
+                     "rejoinRevoke","rejoinLate","rejoinMismatch","rejoinOther",
+                     "rejoinDecline","rejoinStale","rejoinChanged","rejoinChangedAgain","rejoinReorder"):
+            folder=t/case; folder.mkdir()
+            run_source(folder,case,"SourceChecks")
+            if case in ("rejoinFirst","rejoinSelected","rejoinSaved"):
+                # Read the newly persisted record in another JVM after a simulated boot.
+                run_source(folder,"singleBoot","SourceChecks")
         for case in ("growthClean","growthSeed"):
             folder=t/case; folder.mkdir()
             run_source(folder,case,"SourceChecks")

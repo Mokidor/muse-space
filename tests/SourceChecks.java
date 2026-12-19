@@ -817,6 +817,102 @@ public final class SourceChecks {
     }
 
     // The chat/feed/ideas/goals controls do not count as Space markers.
+    // Simulate only the launcher-side manager being reclaimed. The service
+    // and the guest task still exist and must both agree to a new observer.
+    static void dropManager(ShortcutInfo p, android.os.Binder old)throws Exception {
+        Field f=SpaceSessions.class.getDeclaredField("sessions");f.setAccessible(true);
+        old.responding=false;
+        assert ((Map<?,?>)f.get(null)).remove(p.target.action)!=null;
+        Field recent=SpaceSessions.class.getDeclaredField("recent");recent.setAccessible(true);
+        recent.set(null,null);
+        assert top.niunaijun.blackbox.DualRelay.read(2,7,p.target.action)!=null;
+    }
+
+    static void rejoin(String mode)throws Exception{
+        MarkChecks.setup();
+        var source=new AuraMainActivity();source.task=19;
+        DualWatch.event(source,2);
+        boolean multi=mode.equals("rejoinReorder");
+        tabs(source,0,multi?3:1);
+        var pin=publish(0);
+        DualWatch.paused(source);
+        assert first(pin)!=null && start(pin.target).finished && AlertDialog.prompts==0;
+        var doc=Activity.launched.get(0);
+        var g=new AuraMainActivity();g.task=66;
+        var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+        var observer=(android.os.Binder)BlackBoxCore.observer;
+        DualWatch.attach(g.task,observer,doc.key,true);
+        boolean saved=mode.equals("rejoinSaved");
+        tabs(g,saved?0:-1,1);
+        DualWatch.event(g,1);DualWatch.event(g,2);
+        if(saved)android.os.Handler.advance(12000);
+        DualWatch.event(g,3);
+        assert extra.idle() && (records.load(host,7,pin.target.action)!=null)==saved;
+        if(!saved)assert first(pin)!=null;
+        dropManager(pin,observer);
+        boolean selected=mode.equals("rejoinSelected");
+        boolean other=mode.equals("rejoinOther");
+        var nodes=tabs(g,selected?0:other?1:-1,other?2:multi?3:1);
+        if(multi)TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
+        if(mode.equals("rejoinDecline")){
+            records.decline(host,7,pin.target.action);
+            assert start(pin.target).finished && AlertDialog.prompts==0 && extra.idle();
+            assert am.moved.equals(List.of(g.task));
+            DualWatch.event(g,2);android.os.Handler.advance(12000);
+            assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+            assert records.load(host,7,pin.target.action)==null && !records.undecided(host,7,pin.target.action);
+            System.out.println("PASS open-only preference preserved on manager rejoin");return;
+        }
+        if(mode.equals("rejoinStale")){
+            pin.target.putExtra(NONCE,java.util.UUID.randomUUID().toString());
+            AlertDialog.cancel=true;
+            assert first(pin)==null && start(pin.target).finished && AlertDialog.prompts==1;
+            assert am.moved.isEmpty() && extra.idle() && records.undecided(host,7,pin.target.action);
+            System.out.println("PASS stale pin cannot silently enroll or select after manager loss");return;
+        }
+        if(mode.equals("rejoinChanged") || mode.equals("rejoinChangedAgain")){
+            Runnable changed=()->pin.target.putExtra(NONCE,java.util.UUID.randomUUID().toString());
+            android.os.Messenger.atCheck=mode.equals("rejoinChanged")?changed:()->android.os.Messenger.atCheck=changed;
+            assert start(pin.target).finished && AlertDialog.prompts==0;
+            assert android.os.Messenger.atCheck==null && first(pin)==null;
+            assert am.moved.isEmpty() && extra.idle() && records.undecided(host,7,pin.target.action);
+            System.out.println("PASS changed authorization stops handoff "+mode);return;
+        }
+        if(mode.equals("rejoinMismatch"))card.info.taskId++;
+        assert start(pin.target).finished;
+        assert AlertDialog.prompts==0:"unexpected Remember prompt, count="+AlertDialog.prompts;
+        assert Activity.launched.size()==1;
+        if(mode.equals("rejoinMismatch")){
+            assert am.moved.isEmpty() && extra.idle();
+            System.out.println("PASS refuse recycled task on manager rejoin");return;
+        }
+        assert am.moved.equals(List.of(g.task)) && !extra.idle():android.util.Log.events;
+        if(mode.equals("rejoinLate"))android.os.Handler.advance(3600);
+        DualWatch.event(g,2);
+        if(mode.equals("rejoinInput"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+        if(mode.equals("rejoinRevoke"))pin.enabled=false;
+        if(other || mode.equals("rejoinInput") || mode.equals("rejoinLate") || mode.equals("rejoinRevoke")){
+            android.os.Handler.advance(40000);
+            assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+            assert records.load(host,7,pin.target.action)==null;
+            System.out.println("PASS no selection or enrollment "+mode);return;
+        }
+        android.os.Handler.advance(1350);
+        assert nodes[0].clicks==(selected?0:1):android.util.Log.events;
+        if(multi){
+            nodes=tabs(g,0,3);
+            TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
+        } else if(!selected)tabs(g,0,1);
+        android.os.Handler.advance(12000);
+        assert extra.idle() && records.load(host,7,pin.target.action)!=null;
+        DualWatch.event(g,3);
+        assert start(pin.target).finished && AlertDialog.prompts==0;
+        DualWatch.event(g,2);android.os.Handler.advance(12000);
+        assert extra.idle() && am.moved.equals(List.of(66,66)) && Activity.launched.size()==1;
+        assert android.view.accessibility.AccessibilityNodeInfo.total==(selected?0:1);
+        System.out.println("PASS rejoin and reuse original guest without confirmation "+mode);
+    }
+
     static void single(String mode)throws Exception{
         MarkChecks.setup();
         var source=new AuraMainActivity();source.task=19;
@@ -1241,6 +1337,7 @@ public final class SourceChecks {
         slots=(Object[])f.get(null);
         if(args[0].startsWith("single")){single(args[0]);return;}
         if(args[0].equals("repin")){repin();return;}
+        if(args[0].startsWith("rejoin")){rejoin(args[0]);return;}
         if(args[0].startsWith("growth")){growing(args[0]);return;}
         if(args[0].equals("twoProfiles")){twoProfiles();return;}
         if(args[0].startsWith("first")){firstRun(args[0]);return;}

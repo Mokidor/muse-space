@@ -300,7 +300,9 @@ internal object SpaceSessions {
             hint(host,"Press Home in the target Space, then tap this shortcut again.")
             return true
         }
-        fun valid() = ready() && s.user == user && (if (rejoin) sessions[source] == null else sessions[source] === s)
+        var needsObserver = rejoin
+        fun valid() = ready() && s.user == user &&
+            (if (needsObserver) sessions[source] == null else sessions[source] === s)
         if (!valid() || s.task(host) == null) {
             hint(host,"Could not verify the original task. Check your recent apps.")
             return true
@@ -310,7 +312,7 @@ internal object SpaceSessions {
         // A failed automatic attempt must not turn a chat task into a
         // successful warm restore. Keep the exact prior proof, never learn
         // the visible page. A new launcher tap is required for every retry.
-        val retry = if (Build.VERSION.SDK_INT >= 34 && !rejoin) {
+        val retry = if (Build.VERSION.SDK_INT >= 34) {
             // Back can return to chat without finishing the root. Bring the
             // same task forward immediately and verify its tab on resume.
             if (s.retry == null) {
@@ -332,6 +334,23 @@ internal object SpaceSessions {
                 else -> null
             }
         } else null
+        // The service can retain a stopped guest after its manager dies.
+        // Reattach first. DualWatch accepts a one-use resume ticket only
+        // from the current observer, never in the replacement transaction.
+        if (needsObserver && retry != null) {
+            if (!DualLab.confirmSession(proof,s.observer.binder,null) ||
+                !valid() || !idle() || s.task(host) == null ||
+                !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
+                hint(host,"Could not verify the original task. No Space was opened.")
+                return true
+            }
+            // Keep the verified observer even if authorization changes
+            // before the second check. A new tap must revalidate the grant.
+            sessions[source] = s
+            needsObserver = false
+            s.remember()
+            if (!valid() || !retry.valid(host)) return true
+        }
         val ticket = retry?.let { Binder() }
         if (retry == null && Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source) &&
             !(s.userTookOver && FirstPage.find(host,user,source) != null)) {
@@ -353,7 +372,7 @@ internal object SpaceSessions {
         }
         var life: String? = null
         val confirmed = if (ticket != null) DualLab.confirmRetry(proof,s.observer.binder,ticket)
-            else DualLab.confirmSession(proof,if (rejoin) s.observer.binder else null,
+            else DualLab.confirmSession(proof,if (needsObserver) s.observer.binder else null,
                 if (learning) ({ value -> life = value }) else null)
         if (!confirmed || !valid() || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
             !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
@@ -362,7 +381,7 @@ internal object SpaceSessions {
         }
         val task = s.task(host) ?: return true
         if (!valid()) return true
-        if (rejoin) {
+        if (needsObserver) {
             sessions[source] = s
             s.remember()
         }
