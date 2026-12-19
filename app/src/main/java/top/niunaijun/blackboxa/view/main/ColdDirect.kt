@@ -51,6 +51,8 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
             private set
         var seenBeforeInput = false
             private set
+        var alreadySelected = false
+            private set
         var commitMs = -1L
             private set
         private var sent = false
@@ -129,6 +131,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         guestLife = life
                         branch = route
                         check(valid() && SystemClock.elapsedRealtime()+DualWatch.Budget.POST < until)
+                        alreadySelected = route == 0
                         commitMs = SystemClock.elapsedRealtime() - timeline.origin
                         timeline.mark("commit")
                         android.util.Log.i("MuseDual",if (grant.extra != null) "event=extra_ready" else "slot=" + "AB"[i] + " event=cold_auto_ready")

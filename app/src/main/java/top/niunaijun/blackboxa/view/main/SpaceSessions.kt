@@ -47,7 +47,10 @@ internal object SpaceSessions {
             run == null -> "任务未就绪"
             else -> "记录未确认"
         }
-        val timing = run?.commitMs?.takeIf { it >= 0 }?.let { "切换前核对 ${seconds(it)}" }
+        val timing = run?.commitMs?.takeIf { it >= 0 }?.let {
+            val phase = if (run.alreadySelected) "已在目标页，核对" else "切换前核对"
+            "$phase ${seconds(it)}"
+        }
             ?: "用时 ${seconds(elapsed.coerceAtLeast(0))}"
         note((if (first) "首次打开" else "恢复") + " · $outcome · $timing")
     }

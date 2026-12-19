@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.2-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.3-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='432' versionName='1.3.2'" in info
+assert "package: name='com.local.musespace' versionCode='433' versionName='1.3.3'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -44,14 +44,14 @@ with zipfile.ZipFile(apk) as z:
 print('PASS ZIP integrity, native library, alignment and no signature')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','432'),('VERSION_NAME','"1.3.2"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','433'),('VERSION_NAME','"1.3.3"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
     assert "Class descriptor  : 'L"+ns.replace('.','/')+name+";'" in dump,name
 for name in ['SpacePin','DualRelay','DualWatch','DualAudit','TabProbe','MarkKey','ColdWindowService','SpaceTrace','DualLife']:
     assert "Class descriptor  : 'Ltop/niunaijun/blackbox/"+name+";'" in dump,name
-for word in ['entry_revealed','back_restored','back_selected','back_parked','back_refused','back_changed','back_disarmed','link_ready_probe','registerOnBackInvokedCallback','unregisterOnBackInvokedCallback','moveTaskToBack','getOverlay','repairTicket','repairOwner','com.local.musespace.FIRST.v1','一键修复快捷方式','space-restore-v1-', '清除记录','记住并打开','仅打开，以后不再询问','ms-space-','修复了','个图标暂时无法核实','com.local.musespace.ADD.v1.', 'com.local.musespace.RESTORE.', 'mt3-', 'skipPresence','shortcuts','getTaskForActivity','hatch-space-tab-','prepareDualTask','setDualLink','getDualLink','requestPinShortcut','updateShortcuts','moveToFront']:
+for word in ['entry_preselected','entry_existing','entry_parked','back_preselected','idle_recheck','entry_revealed','back_restored','back_selected','back_parked','back_refused','back_changed','back_disarmed','link_ready_probe','registerOnBackInvokedCallback','unregisterOnBackInvokedCallback','moveTaskToBack','getOverlay','repairTicket','repairOwner','com.local.musespace.FIRST.v1','一键修复快捷方式','space-restore-v1-', '清除记录','记住并打开','仅打开，以后不再询问','ms-space-','修复了','个图标暂时无法核实','com.local.musespace.ADD.v1.', 'com.local.musespace.RESTORE.', 'mt3-', 'skipPresence','shortcuts','getTaskForActivity','hatch-space-tab-','prepareDualTask','setDualLink','getDualLink','requestPinShortcut','updateShortcuts','moveToFront']:
     assert word.encode() in dex,word
 for word in ['目标页未就绪，按 Home','页面未能恢复，按 Home','旧版 A/B 设置','设置这个 Space 图标','确认绑定 A · 添加或更新图标','管理图标与恢复','接入旧版 Muse 图标','为刚才的其他 Space 开启恢复','A/B 已占用或待修复','com.local.musespace.spacetrace','space-trace.txt','showTrace','Space 启动诊断']:
     assert word.encode() not in dex,word

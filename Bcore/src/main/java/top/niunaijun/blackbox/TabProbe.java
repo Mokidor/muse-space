@@ -966,6 +966,7 @@ final class TabProbe {
         private final boolean multi;
         SpaceEntrance entrance;
         Landing parkedResume;
+        boolean newRoot;
         private boolean waitingForLink;
         // Probe only the specifically guarded resume. Wait through a blank tree,
         // never through conflicting evidence or a change after the first match.
@@ -973,7 +974,7 @@ final class TabProbe {
         private static final int[] STARTUP = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
         // Race the first frame with a shorter fallback on independent documents.
         // Fill early gaps only. Preserve the long-load backoff and hard deadline.
-        private static final int[] DOCUMENT_STARTUP = {80,180,280,400,540,700,850,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
+        private static final int[] DOCUMENT_STARTUP = {32,80,180,280,400,540,700,850,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
         private final long started = SystemClock.elapsedRealtime();
         private final long origin;
         private long commitBy, decision;
@@ -989,11 +990,21 @@ final class TabProbe {
         // extra reads. The final entry is the original mandatory first check.
         private static final int[] POST = {220,400,750,1100,1450,1800};
         private static final int FIRST_CHECK = POST.length - 1;
-        private boolean acted, gap, awaitingRead;
+        private boolean acted, gap, awaitingRead, idleRecheck;
         private int gapReads, partialSelection, minPage, maxPage = 2;
 
         private void nextAfterAction() {
             long elapsed = SystemClock.elapsedRealtime() - decision;
+            // When the full unchanged idle row outlasts the 96 ms check,
+            // do one read between it and 400 ms. Never retry the action,
+            // displace the 400 ms check or advance an incomplete row.
+            if (multi && acted && early == 0 && !positive && !gap && !idleRecheck &&
+                    elapsed <= 160 && entrance != null && entrance.covered()) {
+                idleRecheck = true;
+                mark("idle_recheck");
+                schedule(192 - elapsed);
+                return;
+            }
             early++;
             // Skip overdue frames before checking whether extra reads are
             // warranted. A late first callback must not create a new probe.
@@ -1205,6 +1216,14 @@ final class TabProbe {
             long now = SystemClock.elapsedRealtime();
             // Bound work on a busy UI thread. Never replay a burst of missed probes.
             int[] times = initStart < 0 ? PROBES : (multi ? DOCUMENT_STARTUP : STARTUP);
+            // One earlier fallback for a previously parked document. An
+            // expired timer cannot shorten any of the four stability reads.
+            if (probe == 0 && times == DOCUMENT_STARTUP && parkedResume != null &&
+                    now <= started + 16 && started + 16 < firstBy) {
+                probe++;
+                schedule(started + 16 - now);
+                return;
+            }
             while (probe < times.length && started + times[probe] < now) probe++;
             if (now >= firstBy) { fail(pending.getAsBoolean() ? "link_timeout" : "probe_timeout"); return; }
             if (probe == times.length || started + times[probe] >= firstBy) {
@@ -1345,17 +1364,23 @@ final class TabProbe {
             int seen = 0;
             boolean hasTarget = false, hasPeer = false;
             for (Item item : p.items) {
+                boolean wanted = MessageDigest.isEqual(item.id,target);
+                int role = item.flags & 29;
                 if (loading != null && seen < loading.length && MessageDigest.isEqual(loading[seen],item.id)) {
                     int priorRole = loadingFlags[seen] & 29;
-                    if (loadingFlags[seen] != item.flags &&
-                            !((priorRole == 0 || priorRole == 16) && (item.flags & 29) == 28))
-                        throw new IllegalStateException();
+                    if (loadingFlags[seen] != item.flags) {
+                        // A fresh root can initialize straight into the target.
+                        // Only a placeholder may make this transition. Once
+                        // selected it cannot become idle and authorize a click.
+                        boolean initialized = role == 28 ||
+                                (newRoot && status == 1 && wanted && role == 17);
+                        if ((priorRole != 0 && priorRole != 16) || !initialized)
+                            throw new IllegalStateException();
+                    }
                     seen++;
                 }
-                boolean wanted = MessageDigest.isEqual(item.id,target);
                 hasTarget |= wanted;
                 hasPeer |= MessageDigest.isEqual(item.id,peer);
-                int role = item.flags & 29;
                 if (role == 0 || role == 16) waitingForControls = true;
                 else if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
             }
@@ -1461,7 +1486,14 @@ final class TabProbe {
                 // start a gesture. All selection and persistence checks continue.
                 boolean restored = stage == 0 && parkedResume != null &&
                         parkedResume.sameRoot(p,window,at);
-                if (restored || (stage >= 4 && acted && !entrance.armed()))
+                // A fresh task can arrive with its target already selected.
+                // Only arm after the authenticated host commit and fresh scan.
+                // An arbitrary resumed detail may have the same selected tab.
+                boolean initial = newRoot && stage == 3 && selected == at && !acted;
+                if (stage == 0) mark(restored ? "entry_parked" :
+                        newRoot ? "entry_preselected" : "entry_existing");
+                if (initial) mark("back_preselected");
+                if (restored || initial || (stage >= 4 && acted && !entrance.armed()))
                     entrance.selected(new Landing(p,at,window),restored);
                 else entrance.reveal();
             }

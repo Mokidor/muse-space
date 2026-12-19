@@ -151,8 +151,12 @@ public final class DualWatch {
         TabProbe.Landing parkedResume;
         boolean dismissGesture;
 
-        void document(Activity a) {
+        boolean newRoot;
+        void document(Activity a, boolean firstResume) {
             if (DualWatch.this.document == null || !DualWatch.this.document.startsWith("ms-space-")) return;
+            // Only a newly claimed, guarded document can supply this fact.
+            // Never derive it from the selected tab, a retry or a saved task ID.
+            newRoot = firstResume;
             parkedResume = parked;
             int task = a.getTaskId(), user = BActivityThread.getUserId();
             entrance = new SpaceEntrance(a,probe,() ->
@@ -405,7 +409,7 @@ public final class DualWatch {
                 w.link = w.new WindowLink();
                 w.link.open();
                 w.startGuard(a,repair);
-                if (w.guard != null) w.guard.document(a);
+                if (w.guard != null) w.guard.document(a,false);
             }
             if (w.armFirst && phase != CREATED) {
                 w.armFirst = false;
@@ -414,7 +418,7 @@ public final class DualWatch {
                     w.resumeCpu = android.os.SystemClock.currentThreadTimeMillis();
                     w.measureResume = true;
                     w.startGuard(a,w.resume);
-                    if (w.guard != null) w.guard.document(a);
+                    if (w.guard != null) w.guard.document(a,true);
                 }
                 else if (w.link != null) w.link.close();
             }
@@ -515,6 +519,7 @@ public final class DualWatch {
                     () -> { coldRun = null; if (guard == g) releaseGuard(); });
                 coldRun.entrance = g.entrance;
                 coldRun.parkedResume = g.parkedResume;
+                coldRun.newRoot = g.newRoot;
                 coldRun.begin();
             } catch (Exception | LinkageError ignored) {
                 Log.i("MuseDual","event=begin_error");
