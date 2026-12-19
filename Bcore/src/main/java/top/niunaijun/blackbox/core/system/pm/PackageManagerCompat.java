@@ -13,16 +13,18 @@ import android.content.pm.PackageParser;
 import android.content.pm.PermissionInfo;
 import android.content.pm.ProviderInfo;
 import android.content.pm.ServiceInfo;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
 import android.os.Build;
 
+import java.lang.reflect.Constructor;
 import java.util.HashSet;
 import java.util.Set;
 
 import black.android.content.pm.BRApplicationInfoL;
 import black.android.content.pm.BRApplicationInfoN;
-import black.android.content.pm.BRPackageParserSigningDetails;
 import black.android.content.pm.BRSigningInfo;
 import black.android.content.res.BRAssetManager;
 import top.niunaijun.blackbox.BlackBoxCore;
@@ -31,11 +33,13 @@ import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.entity.pm.InstallOption;
 import top.niunaijun.blackbox.utils.ArrayUtils;
 import top.niunaijun.blackbox.utils.FileUtils;
+import top.niunaijun.blackbox.utils.Slog;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
 @SuppressLint({"SdCardPath", "NewApi"})
 public class PackageManagerCompat {
+    private static final String TAG = "PackageManagerCompat";
 
     public static PackageInfo generatePackageInfo(BPackageSettings ps, int flags, BPackageUserState state, int userId) {
         if (ps == null) {
@@ -46,7 +50,8 @@ public class PackageManagerCompat {
             PackageInfo packageInfo = null;
             try {
                 packageInfo = generatePackageInfo(p, flags, 0, 0, state, userId);
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                Slog.w(TAG, "generatePackageInfo failed for " + p.packageName, t);
             }
             return packageInfo;
         }
@@ -181,38 +186,94 @@ public class PackageManagerCompat {
                 for (int i = 0; i < N; i++) {
                     final String perm = p.requestedPermissions.get(i);
                     pi.requestedPermissions[i] = perm;
-                    
-
-
-
-
                 }
             }
         }
         PackageInfo base = null;
         try {
             base = BlackBoxCore.getContext().getPackageManager().getPackageInfo(p.packageName, flags);
-        } catch (PackageManager.NameNotFoundException ignored) {
+        } catch (Throwable ignored) {
+        }
+        if (base != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                pi.setLongVersionCode(base.getLongVersionCode());
+            } catch (Throwable ignored) {
+            }
         }
         if ((flags & PackageManager.GET_SIGNATURES) != 0) {
-            if (base == null) {
-                pi.signatures = p.mSignatures;
-            } else {
+            if (base != null && base.signatures != null) {
                 pi.signatures = base.signatures;
+            } else {
+                pi.signatures = p.mSignatures;
             }
         }
         if (BuildCompat.isPie()) {
             if ((flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) {
-                if (base == null) {
-                    PackageParser.SigningDetails signingDetails = PackageParser.SigningDetails.UNKNOWN;
-                    BRPackageParserSigningDetails.get(signingDetails)._set_signatures(p.mSigningDetails.signatures);
-                    pi.signingInfo = BRSigningInfo.get()._new(signingDetails);
-                } else {
+                if (base != null && base.signingInfo != null) {
                     pi.signingInfo = base.signingInfo;
+                } else {
+                    Signature[] sigs = (p.mSigningDetails != null && p.mSigningDetails.signatures != null)
+                            ? p.mSigningDetails.signatures
+                            : p.mSignatures;
+                    if (sigs != null && sigs.length > 0) {
+                        pi.signingInfo = buildSigningInfo(sigs);
+                    }
                 }
             }
         }
         return pi;
+    }
+
+    private static SigningInfo buildSigningInfo(Signature[] signatures) {
+        if (signatures == null || signatures.length == 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return null;
+        }
+        // Android 13+ (API 33+): SigningDetails moved to android.content.pm.SigningDetails.
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                Class<?> sdClass = Class.forName("android.content.pm.SigningDetails");
+                Object sd = null;
+                try {
+                    Constructor<?> ctor = sdClass.getConstructor(Signature[].class, int.class);
+                    sd = ctor.newInstance(signatures, 2);
+                } catch (NoSuchMethodException ignored) {
+                    for (Constructor<?> c : sdClass.getDeclaredConstructors()) {
+                        Class<?>[] pt = c.getParameterTypes();
+                        if (pt.length == 2 && pt[0] == Signature[].class && pt[1] == int.class) {
+                            c.setAccessible(true);
+                            sd = c.newInstance(signatures, 2);
+                            break;
+                        }
+                    }
+                }
+                if (sd != null) {
+                    Constructor<SigningInfo> siCtor = SigningInfo.class.getDeclaredConstructor(sdClass);
+                    siCtor.setAccessible(true);
+                    return siCtor.newInstance(sd);
+                }
+            } catch (Throwable t) {
+                Slog.w(TAG, "buildSigningInfo (API 33+) failed: " + t.getMessage());
+            }
+        }
+        // Android 9-12 (API 28-32): construct a fresh PackageParser.SigningDetails without mutating UNKNOWN.
+        try {
+            Class<?> legacySdClass = PackageParser.SigningDetails.class;
+            Object sd = null;
+            for (Constructor<?> c : legacySdClass.getDeclaredConstructors()) {
+                Class<?>[] pt = c.getParameterTypes();
+                if (pt.length == 2 && pt[0] == Signature[].class && pt[1] == int.class) {
+                    c.setAccessible(true);
+                    sd = c.newInstance(signatures, 2);
+                    break;
+                }
+            }
+            if (sd != null) {
+                return BRSigningInfo.get()._new((PackageParser.SigningDetails) sd);
+            }
+        } catch (Throwable t) {
+            Slog.w(TAG, "buildSigningInfo (legacy) failed: " + t.getMessage());
+        }
+        return null;
     }
 
     public static ActivityInfo generateActivityInfo(BPackage.Activity a, int flags, BPackageUserState state, int userId) {

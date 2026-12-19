@@ -50,7 +50,7 @@ open class AppSharedPreferenceDelegate<Data>(
     }
 
     protected fun putData(key: String, value: Data?) {
-        mSharedPreferences.edit {
+        mSharedPreferences.edit(commit = true) {
             if (value == null) {
                 remove(key)
             } else {

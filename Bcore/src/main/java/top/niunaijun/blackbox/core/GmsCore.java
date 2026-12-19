@@ -7,6 +7,7 @@ import java.util.Set;
 
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.entity.pm.InstallResult;
+import top.niunaijun.blackbox.utils.Slog;
 
 
 public class GmsCore {
@@ -27,12 +28,29 @@ public class GmsCore {
     }
 
     /**
-     * Returns true for container-incompatible GMS background subsystems (Wearable, Nearby,
-     * Clearcut/telemetry, Wallet, Cast, MDM, etc.) that fail or crash-loop in non-root spaces.
-     * Essential auth/signin/credential/fido/gcm/iid/chimera/common services remain untouched.
+     * Returns true for container-incompatible GMS/Play Store background subsystems (Wearable, Nearby,
+     * Clearcut/telemetry, Wallet, Cast, MDM, Play Store background hygiene/self-update, etc.) that fail
+     * or crash-loop in non-root spaces.
+     * Essential GMS auth/signin/credential/fido/gcm/iid/chimera/common services and external Play Store
+     * client-bound services (InstallReferrer, InAppBilling, Licensing, PlayIntegrity, AppUpdate, Review,
+     * SplitInstall) remain untouched.
      */
     public static boolean isBlockedGmsBloatService(String packageName, String className) {
         if (VENDING_PKG.equals(packageName)) {
+            if (className == null) {
+                return false;
+            }
+            String lower = className.toLowerCase();
+            if (lower.contains("billing")
+                    || lower.contains("referrer")
+                    || lower.contains("licensing")
+                    || lower.contains("integrity")
+                    || lower.contains("appupdate")
+                    || lower.contains("review")
+                    || lower.contains("splitinstall")
+                    || lower.contains("assetpack")) {
+                return false;
+            }
             return true;
         }
         if (!GMS_PKG.equals(packageName) || className == null) {
@@ -76,7 +94,6 @@ public class GmsCore {
             try {
                 BlackBoxCore.getContext().getPackageManager().getApplicationInfo(packageName, 0);
             } catch (PackageManager.NameNotFoundException e) {
-                
                 continue;
             }
             InstallResult installResult = blackBoxCore.installPackageAsUser(packageName, userId);
@@ -95,17 +112,18 @@ public class GmsCore {
     }
 
     public static InstallResult installGApps(int userId) {
-        Set<String> googleApps = new HashSet<>();
-
-        googleApps.addAll(GOOGLE_SERVICE);
-        googleApps.addAll(GOOGLE_APP);
-
-        InstallResult installResult = installPackages(googleApps, userId);
-        if (!installResult.success) {
+        InstallResult coreResult = installPackages(GOOGLE_SERVICE, userId);
+        if (!coreResult.success) {
             uninstallGApps(userId);
-            return installResult;
+            return coreResult;
         }
-        return installResult;
+        // Best-effort install for Play Store (com.android.vending): do not roll back core GMS/GSF
+        // if Vending cannot be cloned on this device (IPackageManagerProxy falls back to host Vending).
+        InstallResult appResult = installPackages(GOOGLE_APP, userId);
+        if (!appResult.success) {
+            Slog.w(TAG, "Optional Google app install failed for user " + userId + ": " + appResult.msg);
+        }
+        return coreResult;
     }
 
     public static void uninstallGApps(int userId) {

@@ -26,7 +26,11 @@ public class NativeCore {
         System.loadLibrary("blackbox");
     }
 
-    public static native void init(int apiLevel);
+    public static void init(int apiLevel) {
+        init(apiLevel, false);
+    }
+
+    public static native void init(int apiLevel, boolean enableDeviceSpoof);
 
     public static native void enableIO();
 

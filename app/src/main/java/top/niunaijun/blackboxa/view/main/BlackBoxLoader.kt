@@ -17,12 +17,16 @@ class BlackBoxLoader {
     private var mDaemonEnable by AppSharedPreferenceDelegate(App.getContext(), true)
     private var mShowShortcutPermissionDialog by AppSharedPreferenceDelegate(App.getContext(), true)
     private var mDisableFlagSecure by AppSharedPreferenceDelegate(App.getContext(), false)
+    private var mDeviceSpoof by AppSharedPreferenceDelegate(App.getContext(), false)
 
     fun hideRoot(): Boolean = mHideRoot
     fun invalidHideRoot(hideRoot: Boolean) { mHideRoot = hideRoot }
 
     fun disableFlagSecure(): Boolean = mDisableFlagSecure
     fun invalidDisableFlagSecure(disable: Boolean) { mDisableFlagSecure = disable }
+
+    fun deviceSpoof(): Boolean = mDeviceSpoof
+    fun invalidDeviceSpoof(enable: Boolean) { mDeviceSpoof = enable }
 
     fun daemonEnable(): Boolean = mDaemonEnable
     fun invalidDaemonEnable(enable: Boolean) { mDaemonEnable = enable }
@@ -78,6 +82,7 @@ class BlackBoxLoader {
                     override fun isEnableLauncherActivity(): Boolean = false
                     override fun isUseVpnNetwork(): Boolean = false
                     override fun isDisableFlagSecure(): Boolean = mDisableFlagSecure
+                    override fun isEnableDeviceSpoof(): Boolean = mDeviceSpoof
                     override fun requestInstallPackage(file: File?, userId: Int): Boolean = false
                 }
             )

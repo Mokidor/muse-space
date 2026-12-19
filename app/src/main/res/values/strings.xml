@@ -59,4 +59,30 @@
     <string name="help_shortcuts">Space shortcuts</string>
     <string name="help_steps">Choose Add shortcut inside a Space, then tap its icon. If it opens the wrong page, switch to that clone in Muse Space and choose 一键修复快捷方式 from the top-right menu. Clear its records before changing accounts.</string>
     <string name="help_repo_url" translatable="false">https://github.com/leojinliu/muse-space</string>
+    <string name="device_spoof">Device Spoofing (Pixel 6)</string>
+    <string name="device_spoof_summary">Spoof native system properties as Pixel 6 in virtual apps (off by default to pass through real device info)</string>
+    <string name="runtime_permissions_title">Voice &amp; Notification Permissions</string>
+    <string name="permission_name_microphone">Microphone</string>
+    <string name="permission_name_camera">Camera</string>
+    <string name="permission_name_bluetooth">Bluetooth</string>
+    <string name="permission_name_notifications">Notifications</string>
+    <string name="permission_status_granted">Granted</string>
+    <string name="permission_status_denied">Not granted</string>
+    <string name="permission_status_enabled">Enabled</string>
+    <string name="permission_status_disabled">Disabled</string>
+    <string name="permission_prompt_title">Permissions for Calls &amp; Notifications</string>
+    <string name="permission_prompt_message">To support voice/video calls, Bluetooth headsets, and message notifications inside virtual spaces, Muse Space needs Microphone, Camera, Bluetooth, and Notification permissions. Permissions are used locally only with zero telemetry.</string>
+    <string name="permission_grant_now">Grant Now</string>
+    <string name="permission_later">Later</string>
+    <string name="permission_open_app_settings">App Permissions</string>
+    <string name="permission_open_notif_settings">Notification Settings</string>
+    <string name="mic_permission_prompt_title">Microphone Permission Needed</string>
+    <string name="mic_permission_prompt_message">Muse needs host Microphone permission for voice chat and voice calls. Grant it now?</string>
+    <string name="mic_permission_grant_and_launch">Grant &amp; Launch</string>
+    <string name="launch_directly">Launch Anyway</string>
+    <string name="install_success_with_gms">Installed successfully (Google services enabled for this space)</string>
+    <string name="gms_required_title">Google Services Required</string>
+    <string name="gms_required_message">%s relies on Google Play Services, which is not enabled in this space yet. Enable it now to avoid missing Google services dialogs?</string>
+    <string name="gms_enable_and_launch">Enable &amp; Launch</string>
+    <string name="gms_enable_failed">Failed to enable Google services</string>
 </resources>

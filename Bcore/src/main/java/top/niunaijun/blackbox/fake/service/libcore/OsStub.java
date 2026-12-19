@@ -12,6 +12,7 @@ import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
 import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 import top.niunaijun.blackbox.utils.Reflector;
+import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
 public class OsStub extends ClassInvocationStub {
@@ -65,6 +66,9 @@ public class OsStub extends ClassInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int callUid = (int) method.invoke(who, args);
+            if (BuildCompat.isS() && shouldReturnHostUidForCaller()) {
+                return BlackBoxCore.getHostUid();
+            }
             return getFakeUid(callUid);
         }
     }
@@ -83,6 +87,25 @@ public class OsStub extends ClassInvocationStub {
             Reflector.with(invoke).field("st_uid").set(getFakeUid(-1));
             return invoke;
         }
+    }
+
+    private static boolean shouldReturnHostUidForCaller() {
+        if (!BActivityThread.isThreadInit() || !BActivityThread.currentActivityThread().isInit()) {
+            return false;
+        }
+        StackTraceElement[] trace = new Throwable().getStackTrace();
+        int limit = Math.min(trace.length, 16);
+        for (int i = 0; i < limit; i++) {
+            String cls = trace[i].getClassName();
+            if (cls.startsWith("android.content.AttributionSource")
+                    || cls.startsWith("android.app.ContextImpl")
+                    || cls.startsWith("android.media.")
+                    || cls.startsWith("android.bluetooth.")
+                    || cls.startsWith("android.permission.")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int getFakeUid(int callUid) {

@@ -5,21 +5,31 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
+import com.afollestad.materialdialogs.MaterialDialog
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.core.system.DaemonService
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.AppManager
+import top.niunaijun.blackboxa.util.HostPermissionHelper
 import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.gms.GmsManagerActivity
 
 class SettingFragment : PreferenceFragmentCompat() {
 
+    private val runtimePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            updateRuntimePermissionsSummary()
+        }
+
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.setting, rootKey)
 
         initGms()
+        initRuntimePermissions()
         initBatteryKeepAlive()
 
         invalidHideState {
@@ -39,6 +49,17 @@ class SettingFragment : PreferenceFragmentCompat() {
             disableFlagSecurePreference.setDefaultValue(AppManager.mBlackBoxLoader.disableFlagSecure())
             disableFlagSecurePreference
         }
+
+        invalidHideState {
+            val deviceSpoofPreference: SwitchPreferenceCompat = findPreference("device_spoof")!!
+            deviceSpoofPreference.isChecked = AppManager.mBlackBoxLoader.deviceSpoof()
+            deviceSpoofPreference
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateRuntimePermissionsSummary()
     }
 
     private fun initGms() {
@@ -51,6 +72,44 @@ class SettingFragment : PreferenceFragmentCompat() {
         } else {
             gmsManagerPreference.summary = getString(R.string.no_gms)
             gmsManagerPreference.isEnabled = false
+        }
+    }
+
+    private fun initRuntimePermissions() {
+        updateRuntimePermissionsSummary()
+        findPreference<Preference>("runtime_permissions")?.setOnPreferenceClickListener {
+            showRuntimePermissionsDialog()
+            true
+        }
+    }
+
+    private fun updateRuntimePermissionsSummary() {
+        val ctx = context ?: return
+        findPreference<Preference>("runtime_permissions")?.summary =
+            HostPermissionHelper.buildStatusSummary(ctx)
+    }
+
+    private fun showRuntimePermissionsDialog() {
+        val ctx = context ?: return
+        val missing = HostPermissionHelper.missingPermissions(ctx)
+        MaterialDialog(ctx).show {
+            title(R.string.runtime_permissions_title)
+            message(text = HostPermissionHelper.buildDetailedStatusMessage(ctx))
+            if (missing.isNotEmpty()) {
+                positiveButton(R.string.permission_grant_now) {
+                    runtimePermissionLauncher.launch(missing)
+                }
+                neutralButton(R.string.permission_open_app_settings) {
+                    HostPermissionHelper.openAppSettings(ctx)
+                }
+            } else {
+                positiveButton(R.string.permission_open_app_settings) {
+                    HostPermissionHelper.openAppSettings(ctx)
+                }
+            }
+            negativeButton(R.string.permission_open_notif_settings) {
+                HostPermissionHelper.openNotificationSettings(ctx)
+            }
         }
     }
 
@@ -67,6 +126,26 @@ class SettingFragment : PreferenceFragmentCompat() {
             }
             true
         }
+    }
+
+    private fun stopRunningVirtualAppsAsync() {
+        Thread {
+            try {
+                val core = BlackBoxCore.get()
+                val users = core.users ?: return@Thread
+                for (user in users) {
+                    val apps = core.getInstalledApplications(0, user.id) ?: continue
+                    for (app in apps) {
+                        val pkg = app.packageName ?: continue
+                        try {
+                            core.stopPackage(pkg, user.id)
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }.start()
     }
 
     private fun invalidHideState(block: () -> Preference) {
@@ -93,6 +172,10 @@ class SettingFragment : PreferenceFragmentCompat() {
                     }
                 }
                 "disable_flag_secure" -> AppManager.mBlackBoxLoader.invalidDisableFlagSecure(enabled)
+                "device_spoof" -> {
+                    AppManager.mBlackBoxLoader.invalidDeviceSpoof(enabled)
+                    stopRunningVirtualAppsAsync()
+                }
             }
             toast(R.string.restart_module)
             true

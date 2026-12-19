@@ -1,10 +1,12 @@
 package top.niunaijun.blackbox.fake.hook;
 
+import android.content.Context;
 import android.util.Log;
 
 import java.util.HashMap;
 import java.util.Map;
 
+import black.android.os.BRServiceManager;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.fake.delegate.AppInstrumentation;
 
@@ -20,6 +22,7 @@ import top.niunaijun.blackbox.fake.service.IAlarmManagerProxy;
 import top.niunaijun.blackbox.fake.service.IAppOpsManagerProxy;
 import top.niunaijun.blackbox.fake.service.IAppWidgetManagerProxy;
 import top.niunaijun.blackbox.fake.service.IAutofillManagerProxy;
+import top.niunaijun.blackbox.fake.service.IBluetoothManagerProxy;
 import top.niunaijun.blackbox.fake.service.IConnectivityManagerProxy;
 import top.niunaijun.blackbox.fake.service.IContextHubServiceProxy;
 import top.niunaijun.blackbox.fake.service.IDeviceIdentifiersPolicyProxy;
@@ -47,6 +50,7 @@ import top.niunaijun.blackbox.fake.service.IShortcutManagerProxy;
 import top.niunaijun.blackbox.fake.service.IStorageManagerProxy;
 import top.niunaijun.blackbox.fake.service.IStorageStatsManagerProxy;
 import top.niunaijun.blackbox.fake.service.ISystemUpdateProxy;
+import top.niunaijun.blackbox.fake.service.ITelecomServiceProxy;
 import top.niunaijun.blackbox.fake.service.ITelephonyManagerProxy;
 import top.niunaijun.blackbox.fake.service.ITelephonyRegistryProxy;
 import top.niunaijun.blackbox.fake.service.IUserManagerProxy;
@@ -74,7 +78,7 @@ public class HookManager {
     }
 
     public void init() {
-        if (BlackBoxCore.get().isBlackProcess() || BlackBoxCore.get().isServerProcess()) {
+        if (BlackBoxCore.get().isBlackProcess()) {
             addInjector(new IDisplayManagerProxy());
             addInjector(new OsStub());
             addInjector(new IActivityManagerProxy());
@@ -91,6 +95,20 @@ public class HookManager {
             addInjector(new RestrictionsManagerStub());
             addInjector(new IMediaSessionManagerProxy());
             addInjector(new AudioPermissionProxy());
+            try {
+                if (BRServiceManager.get().getService("bluetooth_manager") != null) {
+                    addInjector(new IBluetoothManagerProxy());
+                }
+            } catch (Throwable e) {
+                Slog.w(TAG, "Skipping IBluetoothManagerProxy: " + e.getMessage());
+            }
+            try {
+                if (BRServiceManager.get().getService(Context.TELECOM_SERVICE) != null) {
+                    addInjector(new ITelecomServiceProxy());
+                }
+            } catch (Throwable e) {
+                Slog.w(TAG, "Skipping ITelecomServiceProxy: " + e.getMessage());
+            }
             addInjector(new ISensorPrivacyManagerProxy());
             addInjector(new ContentResolverProxy());
             addInjector(new ILocationManagerProxy());

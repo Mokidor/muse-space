@@ -63,45 +63,54 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
         String methodName = method.getName();
         if (args != null && (methodName.startsWith("check")
                 || methodName.contains("Permission")
+                || methodName.contains("AttributionSource")
                 || methodName.equals("shouldShowRequestPermissionRationale"))) {
             String virtualPkg = BActivityThread.getAppPackageName();
+            String hostPkg = BlackBoxCore.getHostPkg();
             int virtualUserId = BActivityThread.getUserId();
             int hostUserId = BlackBoxCore.getHostUserId();
-            int virtualUid = BActivityThread.getBUid();
             int hostUid = BlackBoxCore.getHostUid();
 
             for (int i = 0; i < args.length; i++) {
                 Object arg = args[i];
                 if (arg instanceof String) {
                     String s = (String) arg;
-                    if (s.equals(virtualPkg) || BlackBoxCore.get().isInstalled(s, virtualUserId)) {
-                        args[i] = BlackBoxCore.getHostPkg();
+                    if (!s.equals(hostPkg)
+                            && (s.equals(virtualPkg) || BlackBoxCore.get().isInstalled(s, virtualUserId))) {
+                        args[i] = hostPkg;
                     }
-                } else if (arg != null && "android.content.AttributionSource".equals(arg.getClass().getName())) {
-                    ContextCompat.fixAttributionSourceState(arg, hostUid);
                 } else if (arg instanceof Integer) {
                     int val = (Integer) arg;
-                    if (val == virtualUid && virtualUid != hostUid) {
+                    if (MethodParameterUtils.isVirtualUid(val)) {
                         args[i] = hostUid;
                     }
                 }
             }
 
-            // On Android 14-17, checkPermission(pkg, perm, deviceId, userId) passes virtual userId
-            // (e.g. Space 1 -> userId=1) which does not exist in Android, causing PERMISSION_DENIED.
-            if ((methodName.equals("checkPermission") || methodName.equals("getPermissionFlags"))
-                    && args.length >= 3 && args[args.length - 1] instanceof Integer) {
+            ContextCompat.fixAttributionSourceInArgs(args);
+
+            // On Android 14-17, permission APIs pass virtual userId (e.g. Space 1 -> userId=1)
+            // which does not exist in Android, causing PERMISSION_DENIED or SecurityException.
+            if ((methodName.equals("checkPermission")
+                    || methodName.equals("checkUidPermission")
+                    || methodName.equals("getPermissionFlags")
+                    || methodName.equals("shouldShowRequestPermissionRationale")
+                    || methodName.equals("isPermissionRevokedByPolicy"))
+                    && args.length >= 2 && args[args.length - 1] instanceof Integer) {
                 int lastInt = (Integer) args[args.length - 1];
                 if (lastInt == virtualUserId && lastInt != hostUserId) {
                     args[args.length - 1] = hostUserId;
                 }
             }
-
+        }
+        try {
             // Directly invoke the real system IPermissionManager with rewritten host pkg/uid/userId
             // (never call Context.checkSelfPermission here to avoid recursion).
             return super.invoke(proxy, method, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            throw cause != null ? cause : e;
         }
-        return super.invoke(proxy, method, args);
     }
 
     private static String extractPermission(Object[] args) {

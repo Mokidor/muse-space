@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackboxa.data.AppsRepository
 
 class ShortcutActivity : AppCompatActivity() {
 
@@ -35,6 +36,18 @@ class ShortcutActivity : AppCompatActivity() {
         lifecycleScope.launch {
             if (!pkg.isNullOrBlank() && userID >= 0) {
                 withContext(Dispatchers.IO) {
+                    try {
+                        val core = BlackBoxCore.get()
+                        if (AppsRepository.requiresGms(pkg, userID) &&
+                            core.isSupportGms &&
+                            !core.isInstallGms(userID)
+                        ) {
+                            Log.i(TAG, "Auto-installing GMS before shortcut launch user=$userID pkg=$pkg")
+                            core.installGms(userID)
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Auto-install GMS skipped for shortcut user=$userID: ${t.message}")
+                    }
                     if (targetUri == null) {
                         // App shortcuts created by Muse Space intentionally have no deep link.
                         Log.d(TAG, "App shortcut user=$userID")

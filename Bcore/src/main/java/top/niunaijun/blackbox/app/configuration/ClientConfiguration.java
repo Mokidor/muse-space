@@ -30,6 +30,10 @@ public abstract class ClientConfiguration {
         return false;
     }
 
+    public boolean isEnableDeviceSpoof() {
+        return false;
+    }
+
     
     public boolean requestInstallPackage(File file, int userId) {
         return false;

@@ -18,6 +18,7 @@ import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.App
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.databinding.ActivityMainBinding
+import top.niunaijun.blackboxa.util.HostPermissionHelper
 import top.niunaijun.blackboxa.util.Resolution
 import top.niunaijun.blackboxa.util.inflate
 import top.niunaijun.blackboxa.view.apps.AppsFragment
@@ -34,6 +35,11 @@ class MainActivity : LoadingActivity() {
     private val fragmentList = mutableListOf<AppsFragment>()
 
     private var currentUser = 0
+
+    private val runtimePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            // Permission result is reflected automatically via HostPermissionHelper.
+        }
 
     companion object {
         private const val TAG = "MainActivity"
@@ -63,6 +69,7 @@ class MainActivity : LoadingActivity() {
             initToolbarSubTitle()
 
             // Minimal-permission build: skip All-Files Access & VPN prompts on launch.
+            maybeShowInitialPermissionPrompt()
 
             try {
                 BlackBoxCore.get().onAfterMainActivityOnCreate(this)
@@ -73,6 +80,35 @@ class MainActivity : LoadingActivity() {
             Log.e(TAG, "Critical error in onCreate: ${e.message}")
             
             showErrorDialog("Failed to initialize app: ${e.message}")
+        }
+    }
+
+    private fun maybeShowInitialPermissionPrompt() {
+        try {
+            if (HostPermissionHelper.hasShownInitialPrompt(this)) {
+                return
+            }
+            val missing = HostPermissionHelper.missingPermissions(this)
+            val notifDisabled = !HostPermissionHelper.areNotificationsEnabled(this)
+            if (missing.isEmpty() && !notifDisabled) {
+                HostPermissionHelper.markInitialPromptShown(this)
+                return
+            }
+            HostPermissionHelper.markInitialPromptShown(this)
+            MaterialDialog(this).show {
+                title(R.string.permission_prompt_title)
+                message(R.string.permission_prompt_message)
+                positiveButton(R.string.permission_grant_now) {
+                    if (missing.isNotEmpty()) {
+                        runtimePermissionLauncher.launch(missing)
+                    } else if (notifDisabled) {
+                        HostPermissionHelper.openNotificationSettings(this@MainActivity)
+                    }
+                }
+                negativeButton(R.string.permission_later)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to show initial permission prompt: ${e.message}")
         }
     }
 

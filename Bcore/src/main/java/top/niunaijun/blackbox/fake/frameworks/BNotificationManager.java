@@ -11,6 +11,7 @@ import java.util.List;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.system.ServiceManager;
 import top.niunaijun.blackbox.core.system.notification.IBNotificationManagerService;
+import top.niunaijun.blackbox.utils.NotificationIconHelper;
 
 
 public class BNotificationManager extends BlackManager<IBNotificationManagerService> {
@@ -25,9 +26,19 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         return ServiceManager.NOTIFICATION_MANAGER;
     }
 
+    private static String resolvePkg(String packageName) {
+        if (packageName != null && !packageName.isEmpty()) {
+            return packageName;
+        }
+        return BActivityThread.getAppPackageName();
+    }
+
     public NotificationChannel getNotificationChannel(String channelId) {
         try {
-            return getService().getNotificationChannel(channelId, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                return service.getNotificationChannel(resolvePkg(null), channelId, BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
@@ -36,16 +47,22 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public List<NotificationChannelGroup> getNotificationChannelGroups(String packageName) {
         try {
-            return getService().getNotificationChannelGroups(packageName, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                return service.getNotificationChannelGroups(resolvePkg(packageName), BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
-        return null;
+        return new ArrayList<>();
     }
 
     public void createNotificationChannel(NotificationChannel notificationChannel) {
         try {
-            getService().createNotificationChannel(notificationChannel, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.createNotificationChannel(resolvePkg(null), notificationChannel, BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
@@ -53,7 +70,10 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void deleteNotificationChannel(String channelId) {
         try {
-            getService().deleteNotificationChannel(channelId, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.deleteNotificationChannel(resolvePkg(null), channelId, BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
@@ -61,7 +81,10 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void createNotificationChannelGroup(NotificationChannelGroup notificationChannelGroup) {
         try {
-            getService().createNotificationChannelGroup(notificationChannelGroup, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.createNotificationChannelGroup(resolvePkg(null), notificationChannelGroup, BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
@@ -69,7 +92,10 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void deleteNotificationChannelGroup(String groupId) {
         try {
-            getService().deleteNotificationChannelGroup(groupId, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.deleteNotificationChannelGroup(resolvePkg(null), groupId, BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
@@ -77,7 +103,13 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void enqueueNotificationWithTag(int id, String tag, Notification notification) {
         try {
-            getService().enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
+            // Convert foreign virtual-app resource/URI icons to portable Bitmaps in the client
+            // process while full split-APK Resources are available, prior to Binder IPC.
+            NotificationIconHelper.sanitizeInClient(BActivityThread.getApplication(), notification);
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.enqueueNotificationWithTag(resolvePkg(null), id, tag, notification, BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
@@ -85,7 +117,21 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void cancelNotificationWithTag(int id, String tag) {
         try {
-            getService().cancelNotificationWithTag(id, tag, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.cancelNotificationWithTag(resolvePkg(null), id, tag, BActivityThread.getUserId());
+            }
+        } catch (RemoteException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public void cancelAllNotifications() {
+        try {
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.cancelAllNotifications(resolvePkg(null), BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }
@@ -93,7 +139,10 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public List<NotificationChannel> getNotificationChannels(String packageName) {
         try {
-            return getService().getNotificationChannels(packageName, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                return service.getNotificationChannels(resolvePkg(packageName), BActivityThread.getUserId());
+            }
         } catch (RemoteException e) {
             e.printStackTrace();
         }

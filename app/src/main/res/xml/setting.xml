@@ -10,6 +10,10 @@
             android:title="@string/gms_manager" />
 
         <Preference
+            android:key="runtime_permissions"
+            android:title="@string/runtime_permissions_title" />
+
+        <Preference
             android:key="battery_keep_alive"
             android:summary="@string/battery_keep_alive_summary"
             android:title="@string/battery_keep_alive" />
@@ -26,6 +30,12 @@
             app:key="disable_flag_secure"
             app:summary="@string/disable_flag_secure_summary"
             app:title="@string/disable_flag_secure" />
+
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="device_spoof"
+            app:summary="@string/device_spoof_summary"
+            app:title="@string/device_spoof" />
 
     </PreferenceCategory>
 

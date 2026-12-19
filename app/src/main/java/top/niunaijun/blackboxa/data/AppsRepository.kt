@@ -1,6 +1,7 @@
 package top.niunaijun.blackboxa.data
 
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -32,6 +33,31 @@ class AppsRepository {
         val googleFolderApps = ConcurrentHashMap<Int, List<AppInfo>>()
 
         private val iconCache = LruCache<String, Drawable>(64)
+
+        @JvmOverloads
+        fun requiresGms(pkg: String?, userId: Int = -1): Boolean {
+            if (pkg.isNullOrBlank()) return false
+            if (pkg == MUSE_PKG) return true
+            try {
+                val hostInfo = BlackBoxCore.getPackageManager()
+                    .getApplicationInfo(pkg, PackageManager.GET_META_DATA)
+                if (hostInfo.metaData?.containsKey("com.google.android.gms.version") == true) {
+                    return true
+                }
+            } catch (_: Throwable) {
+            }
+            if (userId >= 0) {
+                try {
+                    val virtualInfo = BlackBoxCore.getBPackageManager()
+                        .getApplicationInfo(pkg, PackageManager.GET_META_DATA, userId)
+                    if (virtualInfo?.metaData?.containsKey("com.google.android.gms.version") == true) {
+                        return true
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            return false
+        }
 
         fun isGoogleComponent(pkg: String): Boolean {
             return GmsCore.isGoogleAppOrService(pkg) ||
@@ -236,7 +262,29 @@ class AppsRepository {
 
             if (installResult.success) {
                 updateAppSortList(userId, installResult.packageName, true)
-                resultLiveData.postValue(getString(R.string.install_success))
+                var gmsAutoEnabled = false
+                if (requiresGms(installResult.packageName, userId) &&
+                    blackBoxCore.isSupportGms &&
+                    !blackBoxCore.isInstallGms(userId)
+                ) {
+                    try {
+                        val gmsResult = blackBoxCore.installGms(userId)
+                        gmsAutoEnabled = gmsResult != null && gmsResult.success
+                        Log.i(
+                            TAG,
+                            "Auto-install GMS for user=$userId pkg=${installResult.packageName}: " +
+                                "success=$gmsAutoEnabled msg=${gmsResult?.msg}"
+                        )
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Auto-install GMS failed for user=$userId: ${t.message}")
+                    }
+                }
+                val message = if (gmsAutoEnabled) {
+                    getString(R.string.install_success_with_gms)
+                } else {
+                    getString(R.string.install_success)
+                }
+                resultLiveData.postValue(message)
             } else {
                 resultLiveData.postValue(getString(R.string.install_fail, installResult.msg))
             }

@@ -1,46 +1,45 @@
 package top.niunaijun.blackbox.fake.service;
 
 import android.content.Context;
-import android.media.AudioManager;
 import android.os.IBinder;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
+import black.android.media.BRAudioManager;
 import black.android.os.BRServiceManager;
+import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
-import top.niunaijun.blackbox.fake.hook.MethodHook;
-import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.compat.ContextCompat;
 
 
 public class AudioPermissionProxy extends BinderInvocationStub {
     public static final String TAG = "AudioPermissionProxy";
 
     public AudioPermissionProxy() {
-        super(BRServiceManager.get().getService("audio"));
+        super(BRServiceManager.get().getService(Context.AUDIO_SERVICE));
     }
 
     @Override
     protected Object getWho() {
-        IBinder binder = BRServiceManager.get().getService("audio");
+        IBinder binder = BRServiceManager.get().getService(Context.AUDIO_SERVICE);
         if (binder == null) {
             Slog.e(TAG, "Failed to get audio service binder");
             return null;
         }
-        
         try {
-            
             Class<?> stubClass = Class.forName("android.media.IAudioService$Stub");
             Method asInterfaceMethod = stubClass.getMethod("asInterface", IBinder.class);
             Object iface = asInterfaceMethod.invoke(null, binder);
-            
             if (iface != null) {
                 Slog.d(TAG, "Successfully obtained IAudioService interface");
                 return iface;
-            } else {
-                Slog.e(TAG, "Reflection succeeded but returned null interface");
-                return null;
             }
+            Slog.e(TAG, "Reflection succeeded but returned null interface");
+            return null;
         } catch (Exception e) {
             Slog.e(TAG, "Failed to get IAudioService interface", e);
             return null;
@@ -49,249 +48,59 @@ public class AudioPermissionProxy extends BinderInvocationStub {
 
     @Override
     protected void inject(Object baseInvocation, Object proxyInvocation) {
-        replaceSystemService("audio");
+        replaceSystemService(Context.AUDIO_SERVICE);
+        try {
+            if (BRAudioManager.get()._check_sService() != null) {
+                BRAudioManager.get()._set_sService(proxyInvocation);
+            }
+        } catch (Throwable e) {
+            Slog.w(TAG, "Failed to update AudioManager.sService: " + e.getMessage());
+        }
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        String methodName = method.getName();
+        if (BlackBoxCore.get().isBlackProcess() && args != null) {
+            MethodParameterUtils.replaceAllAppPkg(args);
+            ContextCompat.fixAttributionSourceInArgs(args);
+            MethodParameterUtils.replaceAllVirtualUid(args);
+            fixUserIdIfNeeded(methodName, args);
+        }
+        try {
+            return super.invoke(proxy, method, args);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            throw cause != null ? cause : e;
+        }
+    }
+
+    private static void fixUserIdIfNeeded(String methodName, Object[] args) {
+        int virtualUserId = BActivityThread.getUserId();
+        int hostUserId = BlackBoxCore.getHostUserId();
+        if (virtualUserId == hostUserId) {
+            return;
+        }
+        if ("setMicrophoneMute".equals(methodName)) {
+            if (args.length >= 3 && args[2] instanceof Integer && ((Integer) args[2]) == virtualUserId) {
+                args[2] = hostUserId;
+            }
+            return;
+        }
+        if (methodName.endsWith("ForUser") || methodName.endsWith("AsUser")) {
+            for (int i = args.length - 1; i >= 0; i--) {
+                if (args[i] instanceof Integer) {
+                    if (((Integer) args[i]) == virtualUserId) {
+                        args[i] = hostUserId;
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     @Override
     public boolean isBadEnv() {
         return false;
-    }
-
-    
-    @ProxyMethod("isMicrophoneMuted")
-    public static class IsMicrophoneMuted extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("setMicrophoneMute")
-    public static class SetMicrophoneMute extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            top.niunaijun.blackbox.utils.MethodParameterUtils.replaceFirstAppPkg(args);
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("isMicrophoneMutedForUser")
-    public static class IsMicrophoneMutedForUser extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("setMicrophoneMuteForUser")
-    public static class SetMicrophoneMuteForUser extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            top.niunaijun.blackbox.utils.MethodParameterUtils.replaceFirstAppPkg(args);
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("startRecording")
-    public static class StartRecording extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: startRecording called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("stopRecording")
-    public static class StopRecording extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: stopRecording called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("isRecordingActive")
-    public static class IsRecordingActive extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: isRecordingActive called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("getRecordingState")
-    public static class GetRecordingState extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: getRecordingState called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("getRecordingStateForUser")
-    public static class GetRecordingStateForUser extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: getRecordingStateForUser called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("requestAudioFocus")
-    public static class RequestAudioFocus extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: requestAudioFocus called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("registerAudioFocusClient")
-    public static class RegisterAudioFocusClient extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: registerAudioFocusClient called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("unregisterAudioFocusClient")
-    public static class UnregisterAudioFocusClient extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: unregisterAudioFocusClient called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("abandonAudioFocus")
-    public static class AbandonAudioFocus extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: abandonAudioFocus called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("setMode")
-    public static class SetMode extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: setMode called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("getMode")
-    public static class GetMode extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: getMode called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("setStreamVolume")
-    public static class SetStreamVolume extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: setStreamVolume called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("getStreamVolume")
-    public static class GetStreamVolume extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: getStreamVolume called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("getStreamMaxVolume")
-    public static class GetStreamMaxVolume extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: getStreamMaxVolume called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("setStreamMute")
-    public static class SetStreamMute extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: setStreamMute called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("isStreamMute")
-    public static class IsStreamMute extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: isStreamMute called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("setSpeakerphoneOn")
-    public static class SetSpeakerphoneOn extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: setSpeakerphoneOn called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("isSpeakerphoneOn")
-    public static class IsSpeakerphoneOn extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: isSpeakerphoneOn called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("setBluetoothScoOn")
-    public static class SetBluetoothScoOn extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: setBluetoothScoOn called, allowing");
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("isBluetoothScoOn")
-    public static class IsBluetoothScoOn extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            Slog.d(TAG, "AudioPermission: isBluetoothScoOn called, allowing");
-            return method.invoke(who, args);
-        }
     }
 }

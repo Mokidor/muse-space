@@ -34,6 +34,7 @@ import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.ISystemService;
 import top.niunaijun.blackbox.core.system.ProcessRecord;
+import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
 import top.niunaijun.blackbox.core.system.user.BUserInfo;
 import top.niunaijun.blackbox.core.system.user.BUserManagerService;
@@ -532,6 +533,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 }
                 boolean removeApp = ps.getUserState().size() <= 1;
                 BProcessManagerService.get().killPackageAsUser(packageName, userId);
+                BNotificationManagerService.get().deletePackageNotification(packageName, userId);
                 int i = BPackageInstallerService.get().uninstallPackageAsUser(ps, removeApp, userId);
                 if (i < 0) {
                     
@@ -558,6 +560,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                     return;
                 BProcessManagerService.get().killAllByPackageName(packageName);
                     for (Integer userId : ps.getUserIds()) {
+                        BNotificationManagerService.get().deletePackageNotification(packageName, userId);
                         int i = BPackageInstallerService.get().uninstallPackageAsUser(ps, true, userId);
                         if (i < 0) {
                             continue;
@@ -576,6 +579,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             return;
         }
         BProcessManagerService.get().killPackageAsUser(packageName, userId);
+        BNotificationManagerService.get().deletePackageNotification(packageName, userId);
         BPackageSettings ps = mPackages.get(packageName);
         if (ps == null)
             return;
@@ -627,11 +631,12 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public String[] getPackagesForUid(int uid, int userId) throws RemoteException {
         if (!sUserManager.exists(userId)) return new String[]{};
+        int targetAppId = uid >= 100000 ? uid % 100000 : uid;
         synchronized (mPackages) {
             List<String> packages = new ArrayList<>();
             for (BPackageSettings ps : mPackages.values()) {
                 String packageName = ps.pkg.packageName;
-                if (ps.getInstalled(userId) && getAppId(packageName) == uid) {
+                if (ps.getInstalled(userId) && getAppId(packageName) == targetAppId) {
                     packages.add(packageName);
                 }
             }

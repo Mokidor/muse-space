@@ -4,6 +4,8 @@ import android.app.AppOpsManager;
 import android.content.Context;
 import android.os.IBinder;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 import black.android.app.BRAppOpsManager;
@@ -11,13 +13,15 @@ import black.android.os.BRServiceManager;
 import black.com.android.internal.app.BRIAppOpsServiceStub;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
-import top.niunaijun.blackbox.fake.hook.MethodHook;
-import top.niunaijun.blackbox.fake.hook.ProxyMethod;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
+import top.niunaijun.blackbox.utils.compat.ContextCompat;
 
 
 public class IAppOpsManagerProxy extends BinderInvocationStub {
+    public static final String TAG = "IAppOpsManagerProxy";
+    private static final String SYNC_NOTED_APP_OP_CLASS = "android.app.SyncNotedAppOp";
+
     public IAppOpsManagerProxy() {
         super(BRServiceManager.get().getService(Context.APP_OPS_SERVICE));
     }
@@ -43,210 +47,81 @@ public class IAppOpsManagerProxy extends BinderInvocationStub {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        String methodName = method.getName();
-        
-        
-        
-        if (methodName.startsWith("check") || 
-            methodName.startsWith("note") || 
-            methodName.startsWith("start")) {
-            Slog.d(TAG, "AppOps invoke: Bypassing system for " + methodName + ", allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
+        if (BlackBoxCore.get().isBlackProcess() && args != null) {
+            MethodParameterUtils.replaceAllAppPkg(args);
+            MethodParameterUtils.replaceAllVirtualUid(args);
+            ContextCompat.fixAttributionSourceInArgs(args);
         }
-        
-        
-        if (methodName.startsWith("finish")) {
-            Slog.d(TAG, "AppOps invoke: Bypassing system for " + methodName);
+        try {
+            return super.invoke(proxy, method, args);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof SecurityException) {
+                Slog.w(TAG, "AppOps invoke: SecurityException in " + method.getName() + ": " + cause.getMessage());
+                return createSecurityFallback(method, args);
+            }
+            throw cause != null ? cause : e;
+        } catch (SecurityException e) {
+            Slog.w(TAG, "AppOps invoke: SecurityException in " + method.getName() + ": " + e.getMessage());
+            return createSecurityFallback(method, args);
+        }
+    }
+
+    private static Object createSecurityFallback(Method method, Object[] args) {
+        Class<?> returnType = method.getReturnType();
+        if (returnType == void.class) {
             return null;
         }
-        
-        
-        try {
-            MethodParameterUtils.replaceFirstAppPkg(args);
-            MethodParameterUtils.replaceLastUid(args);
-            return super.invoke(proxy, method, args);
-        } catch (SecurityException e) {
-            
-            Slog.w(TAG, "AppOps invoke: SecurityException caught for " + methodName + ", allowing operation", e);
-            return AppOpsManager.MODE_ALLOWED;
-        } catch (Exception e) {
-            Slog.e(TAG, "AppOps invoke: Error in method " + methodName, e);
-            
+        if (returnType == int.class || returnType == Integer.class) {
             return AppOpsManager.MODE_ALLOWED;
         }
+        if (returnType == boolean.class || returnType == Boolean.class) {
+            return false;
+        }
+        if (returnType == long.class || returnType == Long.class) {
+            return 0L;
+        }
+        if (SYNC_NOTED_APP_OP_CLASS.equals(returnType.getName())) {
+            return createAllowedSyncNotedAppOp(returnType, args);
+        }
+        return null;
+    }
+
+    private static Object createAllowedSyncNotedAppOp(Class<?> syncNotedClass, Object[] args) {
+        int opCode = extractOpCode(args);
+        try {
+            Constructor<?> ctor4 = syncNotedClass.getDeclaredConstructor(
+                    int.class, int.class, String.class, String.class);
+            ctor4.setAccessible(true);
+            return ctor4.newInstance(AppOpsManager.MODE_ALLOWED, opCode, null, BlackBoxCore.getHostPkg());
+        } catch (Throwable ignored) {
+        }
+        try {
+            Constructor<?> ctor2 = syncNotedClass.getDeclaredConstructor(int.class, String.class);
+            ctor2.setAccessible(true);
+            return ctor2.newInstance(opCode, null);
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static int extractOpCode(Object[] args) {
+        if (args == null) {
+            return 0;
+        }
+        for (Object arg : args) {
+            if (arg instanceof Integer) {
+                int val = (Integer) arg;
+                if (val >= 0 && val < 200) {
+                    return val;
+                }
+            }
+        }
+        return 0;
     }
 
     @Override
     public boolean isBadEnv() {
         return false;
-    }
-
-    @ProxyMethod("noteProxyOperation")
-    public static class NoteProxyOperation extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    @ProxyMethod("checkPackage")
-    public static class CheckPackage extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    @ProxyMethod("checkOperation")
-    public static class CheckOperation extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            
-            Slog.d(TAG, "AppOps CheckOperation: Bypassing system check, allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    
-    @ProxyMethod("checkOperationForDevice")
-    public static class CheckOperationForDevice extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            Slog.d(TAG, "AppOps CheckOperationForDevice: Bypassing system check, allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    @ProxyMethod("noteOperation")
-    public static class NoteOperation extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            Slog.d(TAG, "AppOps NoteOperation: Bypassing system check, allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    @ProxyMethod("checkOpNoThrow")
-    public static class CheckOpNoThrow extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            Slog.d(TAG, "AppOps CheckOpNoThrow: Bypassing system check, allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    
-    @ProxyMethod("startOp")
-    public static class StartOp extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            Slog.d(TAG, "AppOps StartOp: Bypassing system check, allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    @ProxyMethod("startOpNoThrow")
-    public static class StartOpNoThrow extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            Slog.d(TAG, "AppOps StartOpNoThrow: Bypassing system check, allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
-        }
-    }
-
-    
-    @ProxyMethod("finishOp")
-    public static class FinishOp extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            try {
-                int op = (int) args[0];
-                String name = getOpPublicName(op);
-                if (name != null && isMediaStorageOrAudioOp(name)) {
-                    Slog.d(TAG, "AppOps FinishOp: Finishing operation: " + name);
-                }
-            } catch (Throwable ignored) {
-            }
-            return null;
-        }
-    }
-
-    
-    @ProxyMethod("noteOp")
-    public static class NoteOp extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            try {
-                int op = (int) args[0];
-                String name = getOpPublicName(op);
-                if (name != null && (name.contains("RECORD_AUDIO") || name.contains("AUDIO") || name.contains("MICROPHONE"))) {
-                    Slog.d(TAG, "AppOps NoteOp: Allowing RECORD_AUDIO operation: " + name);
-                    return AppOpsManager.MODE_ALLOWED;
-                }
-            } catch (Throwable ignored) {
-            }
-            return method.invoke(who, args);
-        }
-    }
-
-    
-    @ProxyMethod("noteOpNoThrow")
-    public static class NoteOpNoThrow extends MethodHook {
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            try {
-                int op = (int) args[0];
-                String name = getOpPublicName(op);
-                if (name != null && (name.contains("RECORD_AUDIO") || name.contains("AUDIO") || name.contains("MICROPHONE"))) {
-                    Slog.d(TAG, "AppOps NoteOpNoThrow: Allowing RECORD_AUDIO operation: " + name);
-                    return AppOpsManager.MODE_ALLOWED;
-                }
-            } catch (Throwable ignored) {
-            }
-            return method.invoke(who, args);
-        }
-    }
-
-    private static boolean isMediaStorageOrAudioOp(String opPublicNameOrStr) {
-        if (opPublicNameOrStr == null) return false;
-        
-        String n = opPublicNameOrStr.toUpperCase();
-        return n.contains("READ_MEDIA")
-                || n.contains("READ_EXTERNAL_STORAGE")
-                || n.contains("RECORD_AUDIO")
-                || n.contains("CAPTURE_AUDIO_OUTPUT")
-                || n.contains("MODIFY_AUDIO_SETTINGS")
-                || n.contains("AUDIO")
-                || n.contains("MICROPHONE")
-                || n.contains("FOREGROUND_SERVICE")
-                || n.contains("SYSTEM_ALERT_WINDOW")
-                || n.contains("WRITE_SETTINGS")
-                || n.contains("ACCESS_FINE_LOCATION")
-                || n.contains("ACCESS_COARSE_LOCATION")
-                || n.contains("CAMERA")
-                || n.contains("BODY_SENSORS")
-                || n.contains("BLUETOOTH_SCAN")
-                || n.contains("BLUETOOTH_CONNECT")
-                || n.contains("BLUETOOTH_ADVERTISE")
-                || n.contains("NEARBY_WIFI_DEVICES")
-                || n.contains("POST_NOTIFICATIONS");
-    }
-
-    private static String getOpPublicName(int op) {
-        try {
-            
-            java.lang.reflect.Method m = AppOpsManager.class.getMethod("opToPublicName", int.class);
-            Object name = m.invoke(null, op);
-            return name != null ? name.toString() : null;
-        } catch (Throwable ignored) {
-            return null;
-        }
     }
 }

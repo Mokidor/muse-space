@@ -625,6 +625,29 @@ public class BlackBoxCore extends ClientConfiguration {
             return false;
         }
     }
+
+    private boolean isValidServerProcessState() {
+        try {
+            if (getContext() == null) {
+                Slog.w(TAG, "Context is null, server process state invalid");
+                return false;
+            }
+            if (!isServerProcess()) {
+                Slog.w(TAG, "Not in server process, skipping server daemon start");
+                return false;
+            }
+            try {
+                getContext().getPackageName();
+            } catch (Exception e) {
+                Slog.w(TAG, "Package name access failed, server process state invalid: " + e.getMessage());
+                return false;
+            }
+            return true;
+        } catch (Exception e) {
+            Slog.w(TAG, "Server process state validation failed: " + e.getMessage());
+            return false;
+        }
+    }
     
     
     private void scheduleDelayedRetry(Intent intent, int retry) {
@@ -938,7 +961,7 @@ public class BlackBoxCore extends ClientConfiguration {
             if (clientConfiguration.isEnableDaemonService()) {
                 try {
                     
-                    if (!isValidProcessState()) {
+                    if (!isValidServerProcessState()) {
                         Slog.w(TAG, "Server process state is invalid, delaying service start");
                         
                         scheduleDelayedServerServiceStart();
@@ -1335,6 +1358,11 @@ public class BlackBoxCore extends ClientConfiguration {
     @Override
     public boolean isDisableFlagSecure() {
         return mClientConfiguration.isDisableFlagSecure();
+    }
+
+    @Override
+    public boolean isEnableDeviceSpoof() {
+        return mClientConfiguration != null && mClientConfiguration.isEnableDeviceSpoof();
     }
 
 
@@ -1798,8 +1826,9 @@ public class BlackBoxCore extends ClientConfiguration {
             
             
             try {
-                NativeCore.init(android.os.Build.VERSION.SDK_INT);
-                Slog.d(TAG, "NativeCore initialized successfully");
+                boolean enableDeviceSpoof = get().isBlackProcess() && get().isEnableDeviceSpoof();
+                NativeCore.init(android.os.Build.VERSION.SDK_INT, enableDeviceSpoof);
+                Slog.d(TAG, "NativeCore initialized successfully (deviceSpoof=" + enableDeviceSpoof + ")");
             } catch (Exception e) {
                 Slog.w(TAG, "NativeCore initialization failed: " + e.getMessage());
             }

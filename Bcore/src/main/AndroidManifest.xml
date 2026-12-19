@@ -1134,252 +1134,452 @@
             android:name=".proxy.ProxyService$P0"
             android:exported="true"
             android:process=":p0"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P1"
             android:exported="true"
             android:process=":p1"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P2"
             android:exported="true"
             android:process=":p2"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P3"
             android:exported="true"
             android:process=":p3"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P4"
             android:exported="true"
             android:process=":p4"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P5"
             android:exported="true"
             android:process=":p5"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P6"
             android:exported="true"
             android:process=":p6"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P7"
             android:exported="true"
             android:process=":p7"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P8"
             android:exported="true"
             android:process=":p8"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P9"
             android:exported="true"
             android:process=":p9"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P10"
             android:exported="true"
             android:process=":p10"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P11"
             android:exported="true"
             android:process=":p11"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P12"
             android:exported="true"
             android:process=":p12"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P13"
             android:exported="true"
             android:process=":p13"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P14"
             android:exported="true"
             android:process=":p14"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P15"
             android:exported="true"
             android:process=":p15"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P16"
             android:exported="true"
             android:process=":p16"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P17"
             android:exported="true"
             android:process=":p17"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P18"
             android:exported="true"
             android:process=":p18"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P19"
             android:exported="true"
             android:process=":p19"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P20"
             android:exported="true"
             android:process=":p20"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P21"
             android:exported="true"
             android:process=":p21"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P22"
             android:exported="true"
             android:process=":p22"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P23"
             android:exported="true"
             android:process=":p23"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P24"
             android:exported="true"
             android:process=":p24"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P25"
             android:exported="true"
             android:process=":p25"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P26"
             android:exported="true"
             android:process=":p26"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P27"
             android:exported="true"
             android:process=":p27"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P28"
             android:exported="true"
             android:process=":p28"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P29"
             android:exported="true"
             android:process=":p29"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P30"
             android:exported="true"
             android:process=":p30"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P31"
             android:exported="true"
             android:process=":p31"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P32"
             android:exported="true"
             android:process=":p32"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P33"
             android:exported="true"
             android:process=":p33"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P34"
             android:exported="true"
             android:process=":p34"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P35"
             android:exported="true"
             android:process=":p35"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P36"
             android:exported="true"
             android:process=":p36"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P37"
             android:exported="true"
             android:process=":p37"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P38"
             android:exported="true"
             android:process=":p38"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P39"
             android:exported="true"
             android:process=":p39"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P40"
             android:exported="true"
             android:process=":p40"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P41"
             android:exported="true"
             android:process=":p41"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P42"
             android:exported="true"
             android:process=":p42"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P43"
             android:exported="true"
             android:process=":p43"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P44"
             android:exported="true"
             android:process=":p44"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P45"
             android:exported="true"
             android:process=":p45"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P46"
             android:exported="true"
             android:process=":p46"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P47"
             android:exported="true"
             android:process=":p47"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P48"
             android:exported="true"
             android:process=":p48"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
         <service
             android:name=".proxy.ProxyService$P49"
             android:exported="true"
             android:process=":p49"
-            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse" />
+            android:foregroundServiceType="microphone|camera|mediaPlayback|connectedDevice|dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Virtual container foreground service proxy" />
+        </service>
 
 
         <provider

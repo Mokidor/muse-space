@@ -1,5 +1,6 @@
 package top.niunaijun.blackboxa.view.apps
 
+import android.Manifest
 import android.graphics.Point
 import android.os.Bundle
 import android.text.TextUtils
@@ -8,20 +9,26 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import cbfg.rvadapter.RVAdapter
 import com.afollestad.materialdialogs.MaterialDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.bean.AppInfo
 import top.niunaijun.blackboxa.data.AppsRepository
 import top.niunaijun.blackboxa.databinding.FragmentAppsBinding
+import top.niunaijun.blackboxa.util.HostPermissionHelper
 import top.niunaijun.blackboxa.util.InjectionUtil
 import top.niunaijun.blackboxa.util.ShortcutUtil
 import top.niunaijun.blackboxa.util.inflate
@@ -44,6 +51,17 @@ class AppsFragment : Fragment() {
     private val viewBinding: FragmentAppsBinding by inflate()
 
     private var popupMenu: PopupMenu? = null
+
+    private var pendingMicLaunchPkg: String? = null
+
+    private val micPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            val pkg = pendingMicLaunchPkg
+            pendingMicLaunchPkg = null
+            if (!pkg.isNullOrBlank() && isAdded) {
+                launchAppDirectly(pkg)
+            }
+        }
 
     companion object {
         private const val TAG = "AppsFragment"
@@ -106,12 +124,7 @@ class AppsFragment : Fragment() {
 
             mAdapter.setItemClickListener { _, data, _ ->
                 try {
-                    if (data.packageName == AppsRepository.GOOGLE_FOLDER_PKG) {
-                        showGoogleFolderDialog()
-                        return@setItemClickListener
-                    }
-                    showLoading()
-                    viewModel.launchApk(data.packageName, userID)
+                    handleAppClick(data)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error launching app: ${e.message}")
                     hideLoading()
@@ -292,6 +305,110 @@ class AppsFragment : Fragment() {
         } catch (e: Exception) {
             Log.e(TAG, "Error in onItemMove: ${e.message}")
         }
+    }
+
+    private fun handleAppClick(data: AppInfo) {
+        if (data.packageName == AppsRepository.GOOGLE_FOLDER_PKG) {
+            showGoogleFolderDialog()
+            return
+        }
+        val needsGms = try {
+            AppsRepository.requiresGms(data.packageName, userID) &&
+                BlackBoxCore.get().isSupportGms &&
+                !BlackBoxCore.get().isInstallGms(userID)
+        } catch (_: Throwable) {
+            false
+        }
+        if (needsGms) {
+            showEnableGmsDialog(data)
+            return
+        }
+        proceedAfterGmsCheck(data.packageName)
+    }
+
+    private fun showEnableGmsDialog(data: AppInfo) {
+        val act = activity
+        if (act == null || act.isFinishing || act.isDestroyed) return
+        MaterialDialog(act).show {
+            title(R.string.gms_required_title)
+            message(text = getString(R.string.gms_required_message, data.name))
+            positiveButton(R.string.gms_enable_and_launch) {
+                if (act.isFinishing || act.isDestroyed) return@positiveButton
+                val loadingAct = act as? LoadingActivity
+                act.lifecycleScope.launch {
+                    loadingAct?.showLoading()
+                    val result = try {
+                        withContext(Dispatchers.IO) {
+                            try {
+                                BlackBoxCore.get().installGms(userID)
+                            } catch (t: Throwable) {
+                                Log.e(TAG, "Error enabling GMS for user=$userID: ${t.message}")
+                                null
+                            }
+                        }
+                    } finally {
+                        loadingAct?.hideLoading()
+                    }
+                    if (!isAdded || act.isFinishing || act.isDestroyed) return@launch
+                    if (result != null && result.success) {
+                        viewModel.getInstalledApps(userID)
+                        proceedAfterGmsCheck(data.packageName)
+                    } else {
+                        val errMsg = result?.msg?.takeIf { it.isNotBlank() }
+                            ?: getString(R.string.gms_enable_failed)
+                        toast(errMsg)
+                    }
+                }
+            }
+            neutralButton(R.string.launch_directly) {
+                if (isAdded && !act.isFinishing && !act.isDestroyed) {
+                    proceedAfterGmsCheck(data.packageName)
+                }
+            }
+            negativeButton(R.string.cancel)
+        }
+    }
+
+    private fun proceedAfterGmsCheck(packageName: String) {
+        val ctx = context ?: return
+        if (packageName == AppsRepository.MUSE_PKG &&
+            !HostPermissionHelper.hasRecordAudio(ctx) &&
+            !HostPermissionHelper.shouldSkipMuseMicPrompt(ctx)
+        ) {
+            showMuseMicPromptDialog(packageName)
+            return
+        }
+        launchAppDirectly(packageName)
+    }
+
+    private fun showMuseMicPromptDialog(packageName: String) {
+        val act = activity
+        if (act == null || act.isFinishing || act.isDestroyed) return
+        MaterialDialog(act).show {
+            title(R.string.mic_permission_prompt_title)
+            message(R.string.mic_permission_prompt_message)
+            positiveButton(R.string.mic_permission_grant_and_launch) {
+                if (!isAdded || act.isFinishing || act.isDestroyed) return@positiveButton
+                pendingMicLaunchPkg = packageName
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+            neutralButton(R.string.launch_directly) {
+                if (isAdded && !act.isFinishing && !act.isDestroyed) {
+                    launchAppDirectly(packageName)
+                }
+            }
+            negativeButton(R.string.no_reminders) {
+                HostPermissionHelper.setSkipMuseMicPrompt(act, true)
+                if (isAdded && !act.isFinishing && !act.isDestroyed) {
+                    launchAppDirectly(packageName)
+                }
+            }
+        }
+    }
+
+    private fun launchAppDirectly(packageName: String) {
+        showLoading()
+        viewModel.launchApk(packageName, userID)
     }
 
     private fun showGoogleFolderDialog() {

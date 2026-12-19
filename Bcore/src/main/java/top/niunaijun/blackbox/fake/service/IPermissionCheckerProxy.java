@@ -1,12 +1,11 @@
 package top.niunaijun.blackbox.fake.service;
 
-import android.content.pm.PackageManager;
 import android.os.IBinder;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 import black.android.os.BRServiceManager;
-import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
@@ -50,14 +49,8 @@ public class IPermissionCheckerProxy extends BinderInvocationStub {
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         if (args != null) {
             MethodParameterUtils.replaceAllAppPkg(args);
-            for (int i = 0; i < args.length; i++) {
-                Object arg = args[i];
-                if (arg != null && "android.content.AttributionSourceState".equals(arg.getClass().getName())) {
-                    fixAttributionSourceStateDirect(arg);
-                } else if (arg != null && "android.content.AttributionSource".equals(arg.getClass().getName())) {
-                    ContextCompat.fixAttributionSourceState(arg, BlackBoxCore.getHostUid());
-                }
-            }
+            MethodParameterUtils.replaceAllVirtualUid(args);
+            ContextCompat.fixAttributionSourceInArgs(args);
         }
         try {
             Object res = super.invoke(proxy, method, args);
@@ -65,19 +58,15 @@ public class IPermissionCheckerProxy extends BinderInvocationStub {
                 Slog.d(TAG, method.getName() + "(" + extractPermission(args) + ") -> " + res);
             }
             return res;
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof SecurityException) {
+                Slog.w(TAG, "SecurityException in " + method.getName() + "(" + extractPermission(args) + "): " + cause.getMessage());
+            }
+            throw cause != null ? cause : e;
         } catch (SecurityException e) {
             Slog.w(TAG, "SecurityException in " + method.getName() + "(" + extractPermission(args) + "): " + e.getMessage());
             throw e;
-        }
-    }
-
-    private static void fixAttributionSourceStateDirect(Object state) {
-        try {
-            black.android.content.AttributionSourceStateContext ctx =
-                    black.android.content.BRAttributionSourceState.get(state);
-            ctx._set_packageName(BlackBoxCore.getHostPkg());
-            ctx._set_uid(BlackBoxCore.getHostUid());
-        } catch (Throwable ignored) {
         }
     }
 

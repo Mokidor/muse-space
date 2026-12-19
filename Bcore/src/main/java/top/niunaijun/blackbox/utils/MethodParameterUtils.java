@@ -23,11 +23,15 @@ public class MethodParameterUtils {
         if (args == null) {
             return null;
         }
+        String hostPkg = BlackBoxCore.getHostPkg();
         for (int i = 0; i < args.length; i++) {
             if (args[i] instanceof String) {
                 String value = (String) args[i];
+                if (value.equals(hostPkg)) {
+                    continue;
+                }
                 if (BlackBoxCore.get().isInstalled(value, BlackBoxCore.getUserId())) {
-                    args[i] = BlackBoxCore.getHostPkg();
+                    args[i] = hostPkg;
                     return value;
                 }
             }
@@ -39,13 +43,46 @@ public class MethodParameterUtils {
         if (args == null) {
             return;
         }
+        String hostPkg = BlackBoxCore.getHostPkg();
+        String appPkg = BActivityThread.getAppPackageName();
         for (int i = 0; i < args.length; i++) {
             if (args[i] == null)
                 continue;
             if (args[i] instanceof String) {
                 String value = (String) args[i];
-                if (BlackBoxCore.get().isInstalled(value, BlackBoxCore.getUserId())) {
-                    args[i] = BlackBoxCore.getHostPkg();
+                if (value.equals(hostPkg)) {
+                    continue;
+                }
+                if ((appPkg != null && value.equals(appPkg))
+                        || BlackBoxCore.get().isInstalled(value, BlackBoxCore.getUserId())) {
+                    args[i] = hostPkg;
+                }
+            }
+        }
+    }
+
+    public static boolean isVirtualUid(int uid) {
+        int hostUid = BlackBoxCore.getHostUid();
+        if (uid == hostUid || BActivityThread.getAppConfig() == null) {
+            return false;
+        }
+        int buid = BlackBoxCore.getBUid();
+        if (buid > 0 && uid == buid) {
+            return true;
+        }
+        int bAppId = BActivityThread.getBAppId();
+        return bAppId > 0 && uid == bAppId;
+    }
+
+    public static void replaceAllVirtualUid(Object[] args) {
+        if (args == null)
+            return;
+        int hostUid = BlackBoxCore.getHostUid();
+        for (int i = 0; i < args.length; i++) {
+            if (args[i] instanceof Integer) {
+                int uid = (int) args[i];
+                if (isVirtualUid(uid)) {
+                    args[i] = hostUid;
                 }
             }
         }
@@ -57,7 +94,7 @@ public class MethodParameterUtils {
         for (int i = 0; i < args.length; i++) {
             if (args[i] instanceof Integer) {
                 int uid = (int) args[i];
-                if (uid == BlackBoxCore.getBUid()) {
+                if (isVirtualUid(uid)) {
                     args[i] = BlackBoxCore.getHostUid();
                 }
             }
@@ -68,7 +105,7 @@ public class MethodParameterUtils {
         int index = ArrayUtils.indexOfLast(args, Integer.class);
         if (index != -1) {
             int uid = (int) args[index];
-            if (uid == BlackBoxCore.getBUid()) {
+            if (isVirtualUid(uid)) {
                 args[index] = BlackBoxCore.getHostUid();
             }
         }

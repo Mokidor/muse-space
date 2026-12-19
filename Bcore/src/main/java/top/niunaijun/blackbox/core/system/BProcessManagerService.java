@@ -24,7 +24,6 @@ import top.niunaijun.blackbox.DualPause;
 import top.niunaijun.blackbox.SpaceTrace;
 import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.core.env.BEnvironment;
-import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
 import top.niunaijun.blackbox.entity.AppConfig;
@@ -208,7 +207,6 @@ public class BProcessManagerService implements ISystemService {
                 mPidsSelfLocked.remove(record);
                 if (mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid)) removeProc(record);
                 Log.i("MuseAudit", "event=keep_process_died");
-                BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
                 return;
             }
             record.kill();
@@ -222,7 +220,6 @@ public class BProcessManagerService implements ISystemService {
             mPidsSelfLocked.remove(record);
 
             removeProc(record);
-            BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
         }
     }
 
@@ -341,6 +338,27 @@ public class BProcessManagerService implements ISystemService {
                     return processRecord;
             }
             return null;
+        }
+    }
+
+    public void backfillProcessPid(int pid, String packageName, int userId) {
+        if (pid <= 0 || pid == Process.myPid() || packageName == null) {
+            return;
+        }
+        synchronized (mPidsSelfLocked) {
+            for (ProcessRecord processRecord : mPidsSelfLocked) {
+                if (processRecord.pid == pid) {
+                    return;
+                }
+            }
+            for (ProcessRecord processRecord : mPidsSelfLocked) {
+                if (processRecord.pid <= 0
+                        && processRecord.userId == userId
+                        && packageName.equals(processRecord.getPackageName())) {
+                    processRecord.pid = pid;
+                    return;
+                }
+            }
         }
     }
 

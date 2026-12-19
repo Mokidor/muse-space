@@ -3,6 +3,8 @@ package top.niunaijun.blackbox.fake.service;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.app.IServiceConnection;
+import android.app.Notification;
+import android.app.Service;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.IIntentReceiver;
@@ -41,6 +43,7 @@ import top.niunaijun.blackbox.fake.delegate.SpaceSenderScope;
 import top.niunaijun.blackbox.fake.delegate.InnerReceiverDelegate;
 import top.niunaijun.blackbox.fake.delegate.ServiceConnectionDelegate;
 import top.niunaijun.blackbox.fake.frameworks.BActivityManager;
+import top.niunaijun.blackbox.fake.frameworks.BNotificationManager;
 import top.niunaijun.blackbox.fake.frameworks.BPackageManager;
 import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
@@ -49,6 +52,7 @@ import top.niunaijun.blackbox.fake.hook.ScanClass;
 import top.niunaijun.blackbox.fake.service.base.PkgMethodProxy;
 import top.niunaijun.blackbox.fake.service.context.providers.ContentProviderStub;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
+import top.niunaijun.blackbox.proxy.ProxyService;
 import top.niunaijun.blackbox.proxy.record.ProxyBroadcastRecord;
 import top.niunaijun.blackbox.proxy.record.ProxyPendingRecord;
 import top.niunaijun.blackbox.utils.MethodParameterUtils;
@@ -113,19 +117,23 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         try {
             result = super.invoke(proxy, method, args);
         } catch (SecurityException e) {
+            if ("setServiceForeground".equals(methodName)) {
+                throw e;
+            }
             Slog.w(TAG, "ActivityManager invoke: SecurityException in " + methodName + ", returning safe default", e);
-            
-            
-            if (methodName.startsWith("set") || methodName.startsWith("update")) {
-                return null; 
-            } else if (methodName.startsWith("get") || methodName.startsWith("query")) {
-                return null; 
-            } else if (methodName.startsWith("start") || methodName.startsWith("bind")) {
-                return false; 
-            } else if (methodName.startsWith("stop") || methodName.startsWith("unbind")) {
-                return true; 
+            Class<?> returnType = method.getReturnType();
+            if (returnType == boolean.class || returnType == Boolean.class) {
+                return methodName.startsWith("stop") || methodName.startsWith("unbind");
+            } else if (returnType == int.class || returnType == Integer.class) {
+                return 0;
+            } else if (returnType == long.class || returnType == Long.class) {
+                return 0L;
+            } else if (returnType == float.class || returnType == Float.class) {
+                return 0f;
+            } else if (returnType == double.class || returnType == Double.class) {
+                return 0d;
             } else {
-                return null; 
+                return null;
             }
         } catch (Exception e) {
             Slog.e(TAG, "ActivityManager invoke: Unexpected error in " + method.getName(), e);
@@ -242,12 +250,19 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             String resolvedType = (String) args[2];
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, BActivityThread.getUserId());
             if (resolveInfo == null) {
+                MethodParameterUtils.replaceAllAppPkg(args);
+                int virtualUserId = BActivityThread.getUserId();
+                int hostUserId = BlackBoxCore.getHostUserId();
+                if (virtualUserId != hostUserId && args.length > 0 && args[args.length - 1] instanceof Integer
+                        && ((Integer) args[args.length - 1]) == virtualUserId) {
+                    args[args.length - 1] = hostUserId;
+                }
                 return method.invoke(who, args);
             }
 
             int requireForegroundIndex = getRequireForeground();
             boolean requireForeground = false;
-            if (requireForegroundIndex != -1) {
+            if (requireForegroundIndex != -1 && requireForegroundIndex < args.length && args[requireForegroundIndex] instanceof Boolean) {
                 requireForeground = (boolean) args[requireForegroundIndex];
             }
             return BlackBoxCore.getBActivityManager().startService(intent, resolvedType, requireForeground, BActivityThread.getUserId());
@@ -414,9 +429,21 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                     return method.invoke(who, args);
                 }
             }
+            if (callingPackageIndex >= 0 && callingPackageIndex < args.length && args[callingPackageIndex] instanceof String) {
+                args[callingPackageIndex] = BlackBoxCore.getHostPkg();
+            }
+            int virtualUserId = BActivityThread.getUserId();
+            int hostUserId = BlackBoxCore.getHostUserId();
+            if (virtualUserId != hostUserId && args.length > 0 && args[args.length - 1] instanceof Integer
+                    && ((Integer) args[args.length - 1]) == virtualUserId) {
+                args[args.length - 1] = hostUserId;
+            }
             return method.invoke(who, args);
         } catch (Exception e) {
             Slog.e(TAG, "BindServiceCommon: Unexpected error", e);
+            if (callingPackageIndex >= 0 && callingPackageIndex < args.length && args[callingPackageIndex] instanceof String) {
+                args[callingPackageIndex] = BlackBoxCore.getHostPkg();
+            }
             return method.invoke(who, args);
         }
     }
@@ -851,17 +878,68 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
     @ProxyMethod("setServiceForeground")
     public static class setServiceForeground extends MethodHook {
+        private static final java.util.concurrent.ConcurrentHashMap<String, Integer> sFallbackFgsIds =
+                new java.util.concurrent.ConcurrentHashMap<>();
+
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            
-            
-            for (int i = args.length - 1; i >= 0; i--) {
-                if (args[i] instanceof Integer) {
-                    args[i] = 0; 
-                    break;
+            ComponentName className = (args != null && args.length > 0 && args[0] instanceof ComponentName)
+                    ? (ComponentName) args[0] : null;
+            // Real ProxyService$P* calls carry the real AMS token and host ComponentName;
+            // pass them straight through and unwrap InvocationTargetException so SecurityException
+            // reaches ProxyService's SPECIAL_USE fallback directly.
+            if (className != null && BlackBoxCore.getHostPkg().equals(className.getPackageName())) {
+                try {
+                    return method.invoke(who, args);
+                } catch (java.lang.reflect.InvocationTargetException e) {
+                    Throwable target = e.getTargetException();
+                    throw target != null ? target : e;
                 }
             }
-            return method.invoke(who, args);
+
+            int id = (args != null && args.length > 2 && args[2] instanceof Integer) ? (Integer) args[2] : 0;
+            Notification notification = (args != null && args.length > 3 && args[3] instanceof Notification)
+                    ? (Notification) args[3] : null;
+            int foregroundServiceType = (args != null && args.length > 5 && args[5] instanceof Integer)
+                    ? (Integer) args[5] : 0;
+            String fgsTag = "fgs:" + (className != null ? className.flattenToShortString() : "service");
+
+            if (id != 0 && notification != null) {
+                boolean promoted = ProxyService.promoteToForeground(id, notification, foregroundServiceType);
+                if (promoted) {
+                    sFallbackFgsIds.remove(fgsTag);
+                } else {
+                    try {
+                        BNotificationManager.get().enqueueNotificationWithTag(id, fgsTag, notification);
+                        sFallbackFgsIds.put(fgsTag, id);
+                    } catch (Throwable t) {
+                        Slog.w(TAG, "setServiceForeground fallback enqueue failed: " + t.getMessage());
+                    }
+                }
+            } else {
+                boolean removeNotification = true;
+                if (args != null && args.length > 4) {
+                    if (args[4] instanceof Boolean) {
+                        removeNotification = (Boolean) args[4];
+                    } else if (args[4] instanceof Integer) {
+                        int flags = (Integer) args[4];
+                        removeNotification = (flags & Service.STOP_FOREGROUND_REMOVE) != 0;
+                    }
+                }
+                Integer recordedId = sFallbackFgsIds.remove(fgsTag);
+                boolean demoted = ProxyService.demoteFromForeground(removeNotification);
+                if (removeNotification && (!demoted || recordedId != null)) {
+                    int cancelId = id != 0 ? id : (recordedId != null ? recordedId : 0);
+                    if (cancelId != 0 || !demoted) {
+                        try {
+                            BNotificationManager.get().cancelNotificationWithTag(cancelId, fgsTag);
+                        } catch (Throwable t) {
+                            Slog.w(TAG, "setServiceForeground fallback cancel failed: " + t.getMessage());
+                        }
+                    }
+                }
+            }
+            return null;
         }
     }
 
@@ -894,46 +972,15 @@ public class IActivityManagerProxy extends ClassInvocationStub {
     public static class checkPermission extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            MethodParameterUtils.replaceFirstUid(args);
-            MethodParameterUtils.replaceLastUid(args);
+            MethodParameterUtils.replaceAllVirtualUid(args);
             String permission = (args != null && args.length > 0 && args[0] instanceof String) ? (String) args[0] : null;
             if (permission != null && (permission.equals(Manifest.permission.ACCOUNT_MANAGER)
-                    || permission.equals(Manifest.permission.SEND_SMS))) {
+                    || permission.equals(Manifest.permission.SEND_SMS)
+                    || permission.equals(Manifest.permission.CAPTURE_AUDIO_OUTPUT))) {
                 return PackageManager.PERMISSION_GRANTED;
             }
-            
-            
-            if (isAudioPermission(permission)) {
-                Slog.d(TAG, "ActivityManager " + method.getName() + ": Granting audio permission: " + permission);
-                return PackageManager.PERMISSION_GRANTED;
-            }
-
-            
-            if (isStorageOrMediaPermission(permission)) {
-                Slog.d(TAG, "ActivityManager " + method.getName() + ": Granting storage/media permission: " + permission);
-                return PackageManager.PERMISSION_GRANTED;
-            }
-            
             return method.invoke(who, args);
         }
-    }
-
-    
-    private static boolean isAudioPermission(String permission) {
-        if (permission == null) return false;
-        return permission.equals(Manifest.permission.RECORD_AUDIO)
-                || permission.equals(Manifest.permission.CAPTURE_AUDIO_OUTPUT)
-                || permission.equals(Manifest.permission.MODIFY_AUDIO_SETTINGS)
-                || permission.equals("android.permission.FOREGROUND_SERVICE_MICROPHONE")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_CAMERA")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_LOCATION")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_HEALTH")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_DATA_SYNC")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_PHONE_CALL")
-                || permission.equals("android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE");
     }
 
     @ProxyMethod("checkUriPermission")
@@ -942,31 +989,6 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             return PERMISSION_GRANTED;
         }
-    }
-
-    
-    private static boolean isStorageOrMediaPermission(String permission) {
-        if (permission == null) return false;
-        if (permission.equals(Manifest.permission.READ_EXTERNAL_STORAGE)
-                || permission.equals(Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-            return true;
-        }
-        if (permission.equals(Manifest.permission.READ_MEDIA_AUDIO)
-                || permission.equals(Manifest.permission.READ_MEDIA_VIDEO)
-                || permission.equals(Manifest.permission.READ_MEDIA_IMAGES)
-                || permission.equals("android.permission.READ_MEDIA_VISUAL")
-                || permission.equals("android.permission.READ_MEDIA_AURAL")
-                || permission.equals(Manifest.permission.ACCESS_MEDIA_LOCATION)) {
-            return true;
-        }
-        if (permission.equals("android.permission.READ_MEDIA_AUDIO_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_VIDEO_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_IMAGES_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_VISUAL_USER_SELECTED")
-                || permission.equals("android.permission.READ_MEDIA_AURAL_USER_SELECTED")) {
-                return true;
-        }
-        return false;
     }
 
     

@@ -414,7 +414,7 @@ public class BActivityThread extends IBActivityThread.Stub {
             BRCompatibility.get().setTargetSdkVersion(applicationInfo.targetSdkVersion);
         }
 
-        NativeCore.init(Build.VERSION.SDK_INT);
+        NativeCore.init(Build.VERSION.SDK_INT, BlackBoxCore.get().isEnableDeviceSpoof());
         assert packageContext != null;
         IOCore.get().enableRedirect(packageContext);
         bindStage(bindStart,"context");
