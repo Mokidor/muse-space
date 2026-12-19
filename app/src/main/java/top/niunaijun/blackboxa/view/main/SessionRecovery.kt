@@ -225,11 +225,12 @@ internal class SessionRecovery private constructor(override val user: Int, overr
                     fun n(k: String) = out.getInt("mark$k",-1)
                     val size = n("Count")
                     val at = n("Selected")
-                    check(size in 2..10 && at in 0 until size && n("Frame")==2 && n("Status")==1 &&
+                    check(size in 1..10 && at in 0 until size && n("Frame")==2 && n("Status")==1 &&
                         n("Risk")==0 && n("On")==1 && n("Tabs")==size && n("Pages") in 0..1 &&
                         n("Raw")==size+n("Pages") && n("Tags")==n("Raw") && n("Resources")==n("Raw") &&
                         n("Clickable")==size-1 && n("Actions")==size-1 && !out.containsKey("mark$size"))
-                    val reserved = MarkKey.mac(MarkKey.derive(scope,"tags"),"marker",MarkKey.PAGE.toByteArray())
+                    val tags = MarkKey.derive(scope,"tags")
+                    val reserved = MarkKey.mac(tags,"marker",MarkKey.PAGE.toByteArray())
                     val marks = List(size) { i ->
                         val flags = n("Flags$i")
                         check(flags in 16..31 && flags and 29 == (if (i==at) 17 else 28))
@@ -237,7 +238,9 @@ internal class SessionRecovery private constructor(override val user: Int, overr
                     }
                     check(marks.indices.all { i -> (0 until i).none { marks[i].contentEquals(marks[it]) } })
                     check(owner(b.user)==scope && live() && SystemClock.elapsedRealtime()<end)
-                    save(app,source,b,life,listOf(marks[at],marks[if (at==0) 1 else 0]))
+                    val guard = if (size == 1) MarkKey.singleProof(tags,marks[at])
+                        else marks[if (at==0) 1 else 0]
+                    save(app,source,b,life,listOf(marks[at],guard))
                 }.isSuccess
                 done(ok)
                 true

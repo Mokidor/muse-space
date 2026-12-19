@@ -154,7 +154,7 @@ internal object SpaceSessions {
                 return
             }
             val prior = requireNotNull(grant)
-            // The protocol index addresses [desired, witness] only. No slot is read or assigned.
+            // Index 0 is the target. Index 1 is the peer or single-Space proof. No slot is read or assigned.
             val run = ColdDirect.Run(ColdDirect(prior),0,null,ColdDirect.Timeline())
             runner = run
             run.begin(app,b,observer.binder,resume,null,::live,{ end ->
@@ -363,7 +363,17 @@ internal object SpaceSessions {
                         proof.instance as IBinder,proof.task,proof.key,false)
                 }
             }
-            s.retry?.takeIf { it.source == source && it.user == user && it.valid(host) }
+            val previous = s.retry
+            when {
+                previous != null && previous.source == source && previous.user == user &&
+                    previous.valid(host) -> previous
+                // Re-adding an unverified icon can keep the same source while
+                // its old chat task is still stopped. Only the current system
+                // pin and a new signed capture can authorize this resume.
+                previous == null || previous is FirstPage ->
+                    FirstPage.find(host,user,source)?.also { s.retry = it }
+                else -> null
+            }
         } else null
         val ticket = retry?.let { Binder() }
         if (retry == null && Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source) &&
@@ -452,10 +462,12 @@ internal object SpaceSessions {
         val exit = exits.remove(source)
         sessions[source] = s
         try {
-            if (saved == null) hint(host,if (Build.VERSION.SDK_INT >= 34 &&
-                SessionRecovery.undecided(host,user,source))
-                "进入目标 Space 后按 Home，再点同一图标，选择「记住并打开」"
-                else "进入目标 Space 后按 Home，再点此图标即可返回")
+            if (saved == null) {
+                if (Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source)) {
+                    note("首次打开 · 缺少有效的添加记录")
+                    hint(host,"进入目标 Space 后按 Home，再点同一图标，选择「记住并打开」")
+                } else hint(host,"进入目标 Space 后按 Home，再点此图标即可返回")
+            }
             host.startActivity(intent)
             s.timeout(30000)
         } catch (e: Exception) {

@@ -142,7 +142,7 @@ stubs = {
  public android.os.IInterface getService(){
   if(!available||top.niunaijun.blackbox.BlackBoxCore.server==null)return null;
   return (top.niunaijun.blackbox.core.system.pm.IBPackageManagerService)((pkg,user) ->
-   top.niunaijun.blackbox.BlackBoxCore.installed && user==7 && pkg.equals("com.facebook.aura"));
+   top.niunaijun.blackbox.BlackBoxCore.installed && (user==7 || (user==8 && Boolean.getBoolean("profiles"))) && pkg.equals("com.facebook.aura"));
  }
 }""",
 "android.os.IBinder": "interface IBinder { interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient d,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient d,int flags); boolean isBinderAlive(); boolean pingBinder(); }",
@@ -860,7 +860,7 @@ stubs = {
  public static android.os.IBinder observer;
  public static Runnable during; public static String forcedKey;
  public android.content.Intent prepareDualTask(int user,android.os.IBinder o) {
-  assert user==7;
+  assert user==7 || (user==8 && Boolean.getBoolean("profiles"));
   prepares++;observer=o;
   if(during!=null)during.run();
   return new android.content.Intent(getContext(),top.niunaijun.blackbox.proxy.ProxyActivity.P0.class)
@@ -1615,7 +1615,12 @@ class Rewrite {
         assert not baseline
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
-               "-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+               "-Dprofiles="+str(mode=="twoProfiles").lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","repin"):
+            folder=t/mode;folder.mkdir()
+            run_source(folder,mode,"SourceChecks")
+            if mode=="singleSeed":
+                run_source(folder,"singleBoot","SourceChecks")
         for first in ("firstNormal","firstKept","firstTakeover","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
             dest=t/first;dest.mkdir()
             run_source(dest,first,"SourceChecks")

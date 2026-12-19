@@ -776,6 +776,155 @@ public final class SourceChecks {
         System.out.println("PASS first D/C/A/E/B and warm return without setup, incoming nonce ignored "+mode);
     }
 
+    // The chat/feed/ideas/goals controls do not count as Space markers.
+    static void single(String mode)throws Exception{
+        MarkChecks.setup();
+        var source=new AuraMainActivity();source.task=19;
+        boolean manual=mode.equals("singleManual");
+        boolean boot=mode.equals("singleBoot");
+        boolean pair=mode.equals("singlePartial");
+        boolean kept=mode.equals("singleKept");
+        boolean wrong=mode.equals("singleWrong");
+        boolean grew=mode.equals("singleGrew");
+        boolean other=mode.equals("singleOther");
+        if(!manual&&!boot){
+            DualWatch.event(source,2);
+            tabs(source,-1,1);
+            assert nonce(request(0,false))==null;
+            tabs(source,0,1)[0].resource=null;
+            assert nonce(request(0,false))==null;
+            TabChecks.tree(source.window.decor,MarkChecks.page());
+            assert nonce(request(0,false))==null;
+            if(pair)tabs(source,0,2);
+            else TabChecks.tree(source.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
+            assert nonce(request(0,true))==null;
+        }
+        if(boot)android.provider.Settings.Global.count++;
+        var p=publish(0);
+        if(!boot&&!manual){
+            assert nonce(p)!=null && first(p)!=null;
+            assert nonce(p).equals(nonce(request(0,true)));
+            DualWatch.paused(source);
+        }else if(boot)assert records.load(host,7,p.target.action).valid(host);
+        assert start(p.target).finished && Activity.launched.size()==1;
+        var doc=Activity.launched.get(0);
+        assert AlertDialog.prompts==0 && (doc.watch==1)==!manual;
+        var g=new AuraMainActivity();g.task=boot?68:67;
+        var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+        DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,!manual);
+        var wanted=MarkChecks.item(tags[0],kept||manual);
+        var second=MarkChecks.item(tags[1],other);
+        if(grew||other)TabChecks.tree(g.window.decor,second,wanted);
+        else if(wrong)TabChecks.tree(g.window.decor,second);
+        else if(kept||manual)TabChecks.tree(g.window.decor,MarkChecks.page(),wanted);
+        else TabChecks.tree(g.window.decor,wanted);
+        DualWatch.event(g,1);DualWatch.event(g,2);
+        if(manual){
+            DualWatch.event(g,3);
+            assert start(p.target).finished && AlertDialog.prompts==1;
+            DualWatch.event(g,2);android.os.Handler.advance(3000);
+            assert extra.idle() && records.load(host,7,p.target.action)!=null;
+            DualWatch.event(g,3);
+            assert start(p.target).finished && AlertDialog.prompts==1;
+            assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+            System.out.println("PASS legacy single-Space confirmation succeeds once, no repeat dialog");return;
+        }
+        if(wrong||other||pair){
+            android.os.Handler.advance(40000);
+            assert extra.idle() && records.load(host,7,p.target.action)==null;
+            assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+            System.out.println("PASS refuse wrong target, other selection or missing original peer "+mode);return;
+        }
+        android.os.Handler.advance(1300);
+        assert wanted.clicks==(kept?0:1) && second.clicks==0:android.util.Log.events;
+        if(!kept){
+            if(grew)TabChecks.tree(g.window.decor,second,MarkChecks.item(tags[0],true));
+            else TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
+        }
+        android.os.Handler.advance(12000);
+        assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        assert g.backs.pending!=null;
+        g.backs.pending.onBackInvoked();
+        assert g.parked==1 && g.nativeBack==0;
+        DualWatch.event(g,3);
+        assert start(p.target).finished && am.moved.equals(List.of(g.task));
+        DualWatch.event(g,2);android.os.Handler.advance(12000);
+        assert android.view.accessibility.AccessibilityNodeInfo.total==(kept?0:1);
+        assert AlertDialog.prompts==0 && Activity.launched.size()==1 && extra.idle();
+        System.out.println("PASS single target, no setup, Back and warm restore "+mode);
+    }
+
+    static void repin()throws Exception{
+        MarkChecks.setup();
+        var old=publish(0);
+        assert start(old.target).finished && AlertDialog.prompts==0;
+        var doc=Activity.launched.get(0);
+        var g=new AuraMainActivity();g.task=41;
+        var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+        DualWatch.attach(g.task,BlackBoxCore.observer,doc.key);
+        var nodes=tabs(g,-1,1);
+        DualWatch.event(g,1);DualWatch.event(g,2);DualWatch.event(g,3);
+        pins.saved.remove(old.id);
+        var src=new AuraMainActivity();src.task=23;DualWatch.event(src,2);
+        tabs(src,0,1);
+        var fresh=publish(0);
+        DualWatch.paused(src);
+        assert old.target.action.equals(fresh.target.action) && first(fresh)!=null;
+        assert start(fresh.target).finished && AlertDialog.prompts==0:"stale setup prompts="+AlertDialog.prompts;
+        assert Activity.launched.size()==1 && am.moved.equals(List.of(41));
+        DualWatch.event(g,2);android.os.Handler.advance(1350);
+        assert nodes[0].clicks==1:android.util.Log.events;
+        tabs(g,0,1);android.os.Handler.advance(12000);
+        assert extra.idle() && records.load(host,7,fresh.target.action)!=null;
+        System.out.println("PASS replace unverified pin with live chat task, use new first proof without setup");
+    }
+
+    static void twoProfiles()throws Exception{
+        MarkChecks.setup();
+        var profiles=new ShortcutInfo[2];
+        var pages=new AuraMainActivity[2];
+        for(int i=0;i<2;i++){
+            BActivityThread.user=7+i;
+            var src=new AuraMainActivity();src.task=19+i;DualWatch.event(src,2);
+            tabs(src,0,i==0?3:1);
+            var pin=profiles[i]=request(0,false); // same shortcut id, URI, title and target tag
+            pins.saved.put(pin.id,pin);DualWatch.paused(src);
+            assert nonce(pin)!=null && FirstPage.Companion.find(host,7+i,pin.target.action)!=null;
+            assert FirstPage.Companion.find(host,8-i,pin.target.action)==null;
+        }
+        assert pins.saved.size()==2 && !profiles[0].target.action.equals(profiles[1].target.action);
+        var temp=nonce(profiles[1]);
+        profiles[1].target.putExtra(NONCE,nonce(profiles[0]));
+        assert FirstPage.Companion.find(host,8,profiles[1].target.action)==null;
+        profiles[1].target.putExtra(NONCE,temp);
+        for(int i:new int[]{0,1,0,1}){
+            int u=BActivityThread.user=7+i;
+            var pin=profiles[i];
+            assert start(pin.target).finished;
+            if(pages[i]!=null){
+                assert am.moved.get(i)==70+i;
+                DualWatch.event(pages[i],2);android.os.Handler.advance(12000);
+                DualWatch.event(pages[i],3);
+                continue;
+            }
+            var doc=Activity.launched.get(i);
+            assert doc.watch==1;
+            var g=pages[i]=new AuraMainActivity();g.task=70+i;
+            var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
+            DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
+            int count=i==0?3:1;
+            var nodes=tabs(g,-1,count);
+            DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(1350);
+            assert nodes[0].clicks==1:android.util.Log.events;
+            tabs(g,0,count);android.os.Handler.advance(12000);
+            assert extra.idle() && records.load(host,u,pin.target.action)!=null;
+            DualWatch.event(g,3);
+        }
+        assert android.view.accessibility.AccessibilityNodeInfo.total==2;
+        assert Activity.launched.size()==2 && AlertDialog.prompts==0 && am.moved.equals(List.of(70,71));
+        System.out.println("PASS two virtual users, identical URI/id/title/tag, 3 vs 1 tabs, swapped nonce rejected, independent tasks");
+    }
+
     static void captureLimits()throws Exception{
         MarkChecks.setup();
         var g=new AuraMainActivity();g.task=17;
@@ -982,6 +1131,9 @@ public final class SourceChecks {
         slot=Class.forName(DualLab.class.getName()+"$Slot");
         Field f=DualLab.class.getDeclaredField("slots");f.setAccessible(true);
         slots=(Object[])f.get(null);
+        if(args[0].startsWith("single")){single(args[0]);return;}
+        if(args[0].equals("repin")){repin();return;}
+        if(args[0].equals("twoProfiles")){twoProfiles();return;}
         if(args[0].startsWith("first")){firstRun(args[0]);return;}
         if(args[0].equals("captureLimits")){captureLimits();return;}
         if(args[0].equals("options")){options();return;}

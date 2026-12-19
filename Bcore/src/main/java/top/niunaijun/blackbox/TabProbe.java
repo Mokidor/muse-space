@@ -94,10 +94,10 @@ final class TabProbe {
     }
 
     private int checkMarks(Bundle out, int frame) {
-        return checkMarks(out, frame, false);
+        return checkMarks(out, frame, false, false);
     }
 
-    private int checkMarks(Bundle out, int frame, boolean multi) {
+    private int checkMarks(Bundle out, int frame, boolean multi, boolean single) {
         int tabs = items.size(), raw = tabs + pages;
         int selected = 0, clickable = 0, actions = 0, disabled = 0;
         for (Item item : items) {
@@ -124,12 +124,12 @@ final class TabProbe {
         if (duplicateTag) return 10;
         if (duplicateName) return 11;
         if (conflict) return 2;
-        if (tabs < 2) return pages == 1 ? 12 : 13;
+        if (tabs < (multi && single ? 1 : 2)) return pages == 1 ? 12 : 13;
         if (tabs > (multi ? 10 : 2)) return 14;
         if (disabled != 0) return 15;
         if (selected > 1) return 16;
-        // Only the exact passive page constant plus two proven complementary tab
-        // roles can form the three-node case. Neither role may be the reserved key.
+        // A passive page is never a tab. It requires one selected tab and
+        // every other tag must be an enabled idle control.
         if (pages == 1) {
             if (selected != 1) return 17;
             for (Item item : items) {
@@ -896,7 +896,7 @@ final class TabProbe {
             root.setQueryFromAppProcessEnabled(decor,true);
             try { p.walk(root,0); }
             finally { root.setQueryFromAppProcessEnabled(decor,false); }
-            return p.checkMarks(new Bundle(),2,true) == 1 && sameRoot(p,token,position) &&
+            return p.checkMarks(new Bundle(),2,true,order.length == 1) == 1 && sameRoot(p,token,position) &&
                     valid.getAsBoolean() && SystemClock.elapsedRealtime() < end;
         }
     }
@@ -964,6 +964,9 @@ final class TabProbe {
         long flags, postFlags;
         private byte[][] order;
         private final boolean multi;
+        // Pinned at enrollment and authenticated with the target. Never
+        // convert an incomplete pair into a single-Space authorization.
+        private boolean single;
         SpaceEntrance entrance;
         Landing parkedResume;
         boolean newRoot;
@@ -1351,7 +1354,7 @@ final class TabProbe {
         private byte[][] loading;
         private int[] loadingFlags;
         private boolean stillLoading(TabProbe p) {
-            int status = p.checkMarks(new Bundle(),2,multi);
+            int status = p.checkMarks(new Bundle(),2,multi,single);
             if (!multi || initStart < 0)
                 return p.items.isEmpty() && status == 13;
             // During initial layout the real, dual-source tab IDs may
@@ -1385,7 +1388,7 @@ final class TabProbe {
                 else if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
             }
             if (loading != null && seen != loading.length) throw new IllegalStateException();
-            if (hasTarget && hasPeer && !waitingForControls) return false;
+            if (hasTarget && (single || hasPeer) && !waitingForControls) return false;
             if (p.pages != 0 || (!hasTarget && !hasPeer)) throw new IllegalStateException();
             loading = new byte[p.items.size()][];
             loadingFlags = new int[loading.length];
@@ -1399,7 +1402,7 @@ final class TabProbe {
         private void sample(TabProbe p) throws Exception {
             reason = "sample_state";
             if (!ready()) throw new IllegalStateException();
-            int status = p.checkMarks(new Bundle(),2,multi);
+            int status = p.checkMarks(new Bundle(),2,multi,single);
             if (status != 1) {
                 if (status == 12 || status == 13) {
                     missing(p);
@@ -1410,8 +1413,8 @@ final class TabProbe {
                 throw new IllegalStateException();
             }
             reason = "mark_identity";
-            // Extra documents may have more idle tabs. The enrolled witness must
-            // still be present. Freeze every identity and position for this run.
+            // Require the exact target and any enrolled peer. A Space added
+            // later may only be idle. Freeze the whole row for this run.
             int pos = -1;
             boolean witness = false;
             long bits = 0;
@@ -1435,7 +1438,7 @@ final class TabProbe {
                     if (MessageDigest.isEqual(item.id,peer)) witness = true;
                 }
             }
-            if (pos < 0 || !witness) throw new IllegalStateException();
+            if (pos < 0 || (!single && !witness)) throw new IllegalStateException();
             reason = "mark_role";
             int role = p.items.get(pos).flags & 29;
             if (role != 17 && role != 28) throw new IllegalStateException();
@@ -1622,6 +1625,7 @@ final class TabProbe {
                     pendingKey = null;
                     life = result.life;
                     key = result.key;
+                    single = multi && MessageDigest.isEqual(peer,MarkKey.singleProof(key,target));
                     if (!ready()) { fail("after_scan"); return; }
                     mark("key_ready");
                 }
@@ -1729,7 +1733,7 @@ final class TabProbe {
             try { p.walk(root,0); }
             finally { root.setQueryFromAppProcessEnabled(decor,false); }
             if (!live.getAsBoolean() || SystemClock.elapsedRealtime()>=until ||
-                    p.checkMarks(new Bundle(),pass,true)!=1) return null;
+                    p.checkMarks(new Bundle(),pass,true,true)!=1) return null;
             if (prior==null) { prior=p; continue; }
             if (p.window!=prior.window || p.pageAt!=prior.pageAt || p.items.size()!=prior.items.size()) return null;
             int selected=-1;
@@ -1742,8 +1746,11 @@ final class TabProbe {
             }
             if (selected<0) return null;
             byte[] result=new byte[64];
-            System.arraycopy(p.items.get(selected).id,0,result,0,32);
-            System.arraycopy(p.items.get(selected==0?1:0).id,0,result,32,32);
+            byte[] target=p.items.get(selected).id;
+            byte[] guard=p.items.size()==1 ? MarkKey.singleProof(key,target)
+                    : p.items.get(selected==0?1:0).id;
+            System.arraycopy(target,0,result,0,32);
+            System.arraycopy(guard,0,result,32,32);
             return result;
         }
         return null;
@@ -1799,8 +1806,9 @@ final class TabProbe {
                     if (!ready() || SystemClock.elapsedRealtime() >= until) { done.run(); return; }
                     int count = p.items.size();
                     String document = input.getString("key");
+                    boolean independent = document != null && document.startsWith("ms-space-");
                     int status = p.checkMarks(reply.getData(),first == null ? 1 : 2,
-                            document != null && document.startsWith("ms-space-"));
+                            independent,independent);
                     if (status != 1) { finish(status); return; }
                     byte[][] ids = new byte[count][];
                     int selected = -1, shape = 0;
