@@ -833,7 +833,10 @@ public final class SourceChecks {
         var source=new AuraMainActivity();source.task=19;
         DualWatch.event(source,2);
         boolean multi=mode.equals("rejoinReorder");
-        tabs(source,0,multi?3:1);
+        boolean flip=mode.startsWith("rejoinFlip");
+        boolean cardTest=mode.startsWith("rejoinCard");
+        int count=multi || ((flip || cardTest) && !mode.endsWith("Single")) ? 3:1;
+        tabs(source,0,count);
         var pin=publish(0);
         DualWatch.paused(source);
         assert first(pin)!=null && start(pin.target).finished && AlertDialog.prompts==0;
@@ -842,17 +845,24 @@ public final class SourceChecks {
         var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
         var observer=(android.os.Binder)BlackBoxCore.observer;
         DualWatch.attach(g.task,observer,doc.key,true);
-        boolean saved=mode.equals("rejoinSaved");
-        tabs(g,saved?0:-1,1);
+        boolean saved=mode.equals("rejoinSaved") || flip || cardTest;
+        tabs(g,saved?0:-1,count);
         DualWatch.event(g,1);DualWatch.event(g,2);
         if(saved)android.os.Handler.advance(12000);
+        boolean parked=mode.equals("rejoinFlipParked");
+        if(parked){
+            assert g.backs.pending!=null;
+            g.backs.pending.onBackInvoked();
+            assert g.parked==1 && g.backs.pending==null;
+        }
         DualWatch.event(g,3);
         assert extra.idle() && (records.load(host,7,pin.target.action)!=null)==saved;
         if(!saved)assert first(pin)!=null;
-        dropManager(pin,observer);
+        if(!mode.endsWith("Local"))dropManager(pin,observer);
+        if(flip || cardTest)android.os.Handler.advance(14400000);
         boolean selected=mode.equals("rejoinSelected");
         boolean other=mode.equals("rejoinOther");
-        var nodes=tabs(g,selected?0:other?1:-1,other?2:multi?3:1);
+        var nodes=tabs(g,selected?0:other?1:-1,other?2:count);
         if(multi)TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
         if(mode.equals("rejoinDecline")){
             records.decline(host,7,pin.target.action);
@@ -878,6 +888,48 @@ public final class SourceChecks {
             assert am.moved.isEmpty() && extra.idle() && records.undecided(host,7,pin.target.action);
             System.out.println("PASS changed authorization stops handoff "+mode);return;
         }
+        if(cardTest){
+            boolean extraPage=mode.contains("Stack");
+            if(extraPage)card.info.numActivities++; else am.tasks.remove(card);
+            if(mode.contains("Brief")){
+                am.onRead=new Runnable(){int reads;
+                    public void run(){if(++reads==2){
+                        am.onRead=null;
+                        if(extraPage)card.info.numActivities--;else am.tasks.add(card);
+                    }}
+                };
+            }else{
+                boolean ended=mode.contains("Finish");
+                if(ended || mode.contains("Lost")){
+                    observer.live=false;
+                    if(ended)g.finish();
+                    DualWatch.event(g,4);
+                }
+                if(mode.contains("Reappear"))android.os.Messenger.atCheck=()->am.tasks.add(card);
+                if(mode.contains("Revoke"))android.os.Messenger.atCheck=()->pin.enabled=false;
+                if(mode.contains("Reuse")){
+                    var conflict=am.new AppTask();conflict.info.taskId=g.task;conflict.info.baseIntent=new Intent("other");
+                    am.tasks.add(conflict);
+                }
+                assert start(pin.target).finished && am.moved.isEmpty() && AlertDialog.prompts==0;
+                assert card.removals==0;
+                if(ended && mode.equals("rejoinCardFinish")){
+                    assert Activity.launched.size()==2:android.util.Log.events;
+                    Intent fresh=Activity.launched.get(1);
+                    assert !doc.key.equals(fresh.key) && fresh.watch==1;
+                    var next=new AuraMainActivity();next.task=77;
+                    var nc=am.new AppTask();nc.info.taskId=77;nc.info.baseIntent=fresh;am.tasks.add(nc);
+                    DualWatch.attach(77,BlackBoxCore.observer,fresh.key,true);
+                    var row=tabs(next,-1,count);
+                    DualWatch.event(next,1);DualWatch.event(next,2);android.os.Handler.advance(1200);
+                    assert row[0].clicks==1:android.util.Log.events;
+                    tabs(next,0,count);android.os.Handler.advance(12000);
+                    assert extra.idle() && records.load(host,7,pin.target.action)!=null;
+                }else assert Activity.launched.size()==1 && extra.idle();
+                System.out.println("PASS task departure checks "+mode);return;
+            }
+        }
+        if(flip){android.util.Log.timeline.clear();nodes=tabs(g,0,count);}
         if(mode.equals("rejoinMismatch"))card.info.taskId++;
         assert start(pin.target).finished;
         assert AlertDialog.prompts==0:"unexpected Remember prompt, count="+AlertDialog.prompts;
@@ -889,6 +941,26 @@ public final class SourceChecks {
         assert am.moved.equals(List.of(g.task)) && !extra.idle():android.util.Log.events;
         if(mode.equals("rejoinLate"))android.os.Handler.advance(3600);
         DualWatch.event(g,2);
+        if(flip){
+            android.os.Handler.advance(165);
+            if(parked)assert g.backs.pending!=null;
+            nodes=tabs(g,mode.endsWith("Other")?1:-1,count);
+            android.os.Handler.advance(165);
+            if(parked)assert g.backs.pending==null;
+            if(mode.endsWith("Input"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+            if(mode.endsWith("Revoke"))pin.enabled=false;
+            if(mode.endsWith("Again"))tabs(g,0,count);
+            if(mode.endsWith("Changed"))TabChecks.tree(g.window.decor,nodes[1],nodes[0],nodes[2]);
+            if(mode.endsWith("Other") || mode.endsWith("Input") || mode.endsWith("Revoke") ||
+                mode.endsWith("Again") || mode.endsWith("Changed")){
+                android.os.Handler.advance(30000);
+                assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                System.out.println("PASS interrupted warm check "+mode);return;
+            }
+            android.os.Handler.advance(300);
+            assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+            assert android.util.Log.timeline.toString().contains("event=warm_recheck "):android.util.Log.timeline;
+        }
         if(mode.equals("rejoinInput"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
         if(mode.equals("rejoinRevoke"))pin.enabled=false;
         if(other || mode.equals("rejoinInput") || mode.equals("rejoinLate") || mode.equals("rejoinRevoke")){
@@ -902,9 +974,10 @@ public final class SourceChecks {
         if(multi){
             nodes=tabs(g,0,3);
             TabChecks.tree(g.window.decor,nodes[2],nodes[0],nodes[1]);
-        } else if(!selected)tabs(g,0,1);
+        } else if(!selected)tabs(g,0,count);
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,pin.target.action)!=null;
+        if(parked)assert g.backs.pending!=null;
         DualWatch.event(g,3);
         assert start(pin.target).finished && AlertDialog.prompts==0;
         DualWatch.event(g,2);android.os.Handler.advance(12000);

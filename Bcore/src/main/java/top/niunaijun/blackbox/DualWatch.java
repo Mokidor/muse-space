@@ -344,6 +344,10 @@ public final class DualWatch {
     private Messenger host;
     private final String document;
     private WeakReference<Activity> owner;
+    // The original instance Binder may outlive its manager. Attest only
+    // an observed root finish, never a timeout, LOST alone or recreation.
+    private int finishedTask = -1;
+    private String finishedLife;
 
     private DualWatch(IBinder observer, String document) {
         host = new Messenger(observer);
@@ -429,6 +433,10 @@ public final class DualWatch {
             w.epoch++;
             // Losing the observer is not losing this Activity. Keep only a weak reference.
             if (phase == LOST) active.remove(id);
+            if (ending && phase == LOST && android.os.Build.VERSION.SDK_INT >= 34) {
+                w.finishedTask = id;
+                w.finishedLife = DualLife.current();
+            }
             if (w.host.getBinder().isBinderAlive()) {
                 if (ending && phase == LOST) {
                     Message ended = w.message(id, LOST);
@@ -619,6 +627,26 @@ public final class DualWatch {
         try {
             int id = request.arg1;
             Activity a = owner == null ? null : owner.get();
+            IBinder challenge = request.getData().getBinder("exitChallenge");
+            if (challenge != null) {
+                boolean ended = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
+                        id >= 0 && finishedTask == id && finishedLife != null &&
+                        finishedLife.equals(DualLife.current()) && !active.containsKey(id) &&
+                        request.arg2 == BActivityThread.getUserId() &&
+                        "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
+                        document != null && document.startsWith("ms-space-") &&
+                        document.equals(request.getData().getString("key")) &&
+                        process == request.getData().getBinder("process") &&
+                        instance == request.getData().getBinder("instance");
+                Message result = message(id, LOST);
+                if (ended) {
+                    result.getData().putBinder("exitChallenge",challenge);
+                    result.getData().putString("endedKey",document);
+                    result.getData().putString("endedLife",finishedLife);
+                }
+                request.replyTo.send(result);
+                return true;
+            }
             boolean ok = SpaceTrace.shortcuts() && stopped && active.get(id) == this
                     && request.arg2 == BActivityThread.getUserId()
                     && "com.facebook.aura".equals(BActivityThread.getAppPackageName())

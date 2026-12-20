@@ -9,6 +9,9 @@ import android.widget.Toast
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import top.niunaijun.blackbox.DualWatch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.DualRelay
@@ -237,6 +240,34 @@ internal object SpaceSessions {
 
     private fun hint(host: Context,msg: String) = Toast.makeText(host,msg,Toast.LENGTH_LONG).show()
 
+    // CHECK is read-only here. Only the original guest Binder can attest
+    // a finish missed by a dead observer. Absence from recents is insufficient.
+    @RequiresApi(34)
+    private suspend fun finished(host: Context, s: Session, b: DualBinding): SessionRecovery.InProcess? {
+        val saved = SessionRecovery.load(host,s.user,s.source) ?: return null
+        if (!saved.matches(b)) return null
+        val challenge = Binder()
+        val answer = CompletableDeferred<Boolean>()
+        val request = Message.obtain(null,DualWatch.CHECK,b.task,b.user)
+        request.data.apply {
+            putBinder("exitChallenge",challenge)
+            putBinder("process",b.process as IBinder)
+            putBinder("instance",b.instance as IBinder)
+            putString("key",b.key)
+        }
+        request.replyTo = Messenger(Handler(Looper.getMainLooper()) { m ->
+            answer.complete(m.what == DualWatch.LOST && m.data.getBinder("exitChallenge") === challenge &&
+                m.data.getString("endedKey") == b.key && m.data.getString("endedLife") == saved.life &&
+                b.confirms(m.arg1,m.arg2,m.data.getBinder("process"),m.data.getBinder("instance")))
+            true
+        })
+        try {
+            Messenger(b.instance as IBinder).send(request)
+            if (withTimeoutOrNull(650) { answer.await() } != true) return null
+        } finally { answer.cancel() }
+        return SessionRecovery.InProcess(saved,b.process as IBinder,b.instance as IBinder,b.task,b.key,true)
+    }
+
     // The service only hands off a session after its former observer died.
     // The guest must acknowledge the replacement and original document key.
     suspend fun resume(host: DualEntryActivity, source: String, user: Int, ready: () -> Boolean): Boolean {
@@ -303,11 +334,44 @@ internal object SpaceSessions {
         var needsObserver = rejoin
         fun valid() = ready() && s.user == user &&
             (if (needsObserver) sessions[source] == null else sessions[source] === s)
-        if (!valid() || s.task(host) == null) {
-            hint(host,"Could not verify the original task. Check your recent apps.")
+        if (!valid()) return true
+        val proof = DualBinding(CHANNEL,s.state,s.key,s.proxy,null)
+        var available = s.task(host) != null
+        if (!available && Build.VERSION.SDK_INT >= 34) {
+            // Only the failure path waits for Android to finish publishing
+            // the task. Never keep a task handle across a suspension.
+            for (ms in longArrayOf(55,95,150)) {
+                delay(ms)
+                if (!ready() || !idle()) return true
+                if (!valid() || s.state.phase != Phase.BACKGROUND || !s.live()) break
+                if (s.task(host) != null) {
+                    available = true
+                    android.util.Log.i("MuseDual","event=task_recovered")
+                    break
+                }
+            }
+            if (!available) {
+                // An observer can receive LOST during the wait. Otherwise
+                // query the original endpoint without taking over the task.
+                val recovered = if (valid() && s.state.phase == Phase.BACKGROUND && s.live())
+                    finished(host,s,proof) else null
+                val exit = exits[source]?.takeIf { sessions[source] == null &&
+                    it.user == user && it.process === proof.process && it.saved.matches(proof) }
+                    ?: recovered?.takeIf { valid() && s.state.phase == Phase.BACKGROUND }
+                if (exit != null && ready() && idle() && exit.valid(host) && ready()) {
+                    if (sessions[source] === s) s.discard()
+                    else if (sessions[source] != null || !DualRelay.publish(CHANNEL,user,source,null)) return true
+                    exits[source] = exit
+                    android.util.Log.i("MuseDual","event=task_finished")
+                    create(host,source,user,ready,exit)
+                    return true
+                }
+            }
+        }
+        if (!available || !valid()) {
+            if (ready()) hint(host,"Could not verify the original task. Check your recent apps.")
             return true
         }
-        val proof = DualBinding(CHANNEL,s.state,s.key,s.proxy,null)
         var learning = false
         // A failed automatic attempt must not turn a chat task into a
         // successful warm restore. Keep the exact prior proof, never learn

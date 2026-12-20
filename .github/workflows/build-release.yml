@@ -31,5 +31,6 @@ jobs:
       - name: Upload unsigned APK
         uses: actions/upload-artifact@v4
         with:
-          name: MuseSpace-1.3.6-unsigned
-          path: app/build/outputs/apk/release/*.apk
+          name: MuseSpace-1.3.7-unsigned
+          path: app/build/outputs/apk/release/MuseSpace-1.3.7-UNSIGNED.apk
+          if-no-files-found: error

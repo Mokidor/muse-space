@@ -104,6 +104,11 @@ final class SpaceEntrance {
     void close() {
         closed = true;
         reveal();
+        clearLanding();
+    }
+
+    // Keep the input guard but drop the Back handler for the vanished root.
+    void clearLanding() {
         landing = null;
         OnBackInvokedDispatcher old = dispatcher;
         dispatcher = null;

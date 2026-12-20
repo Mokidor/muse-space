@@ -972,7 +972,7 @@ final class TabProbe {
         boolean newRoot;
         private boolean waitingForLink;
         // Probe only the specifically guarded resume. Wait through a blank tree,
-        // never through conflicting evidence or a change after the first match.
+        // never through conflicting identities or an unguarded change.
         private static final int[] PROBES = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500};
         private static final int[] STARTUP = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
         // Race the first frame with a shorter fallback on independent documents.
@@ -986,7 +986,7 @@ final class TabProbe {
         private int checks, early;
         private long candidateAt, gapAvailable;
         private int gapSlot;
-        private boolean latePair;
+        private boolean latePair, warmRecheck;
         private java.util.concurrent.FutureTask<Credentials> pendingKey;
         private boolean keyWait;
         // Absolute offsets from the action return. Only gaps enable the three
@@ -1457,6 +1457,28 @@ final class TabProbe {
             }
             reason = "pair_changed";
             if (pos != at || p.window != windowId) throw new IllegalStateException();
+            // On resume Muse can briefly expose the parked selection before
+            // resetting to its idle row. Only before authorization, allow that
+            // one transition. The same ordered IDs, window and all other
+            // roles have to survive. Keep the input guard and original deadline.
+            if (stage == 1 && multi && !newRoot && entrance != null && !warmRecheck &&
+                    !acted && selected == at && chosen == -1 && p.pages == 0 &&
+                    ((bits ^ flags) & ~(31L << (5 * (count - 1 - pos)))) == 0 &&
+                    SystemClock.elapsedRealtime() - candidateAt <= 750L) {
+                warmRecheck = true;
+                entrance.clearLanding();
+                positive = false;
+                postFlags = 0;
+                postPage = -1;
+                latePair = false;
+                checks = 0;
+                selected = -1;
+                flags = bits;
+                page = -1;
+                candidateAt = SystemClock.elapsedRealtime();
+                mark("warm_recheck");
+                return; // stage 1 schedules three further reads, then a fresh commit
+            }
             if (stage <= 3) {
                 if (chosen != selected || bits != flags || p.pageAt != page) throw new IllegalStateException();
             } else {

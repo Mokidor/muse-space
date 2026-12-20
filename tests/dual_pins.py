@@ -408,7 +408,7 @@ stubs = {
        "mark_role|mark_source|not_selected|page_attached|pair_changed|pending_review|post_changed|probe_error|probe_timeout|" +
        "gap_plain_zero|gap_plain_one|gap_page_zero|gap_page_one|gap_recovered|gap_timeout|gap_read|gap_wait|gap_no_reply|gap_invalid|" +
        "query_close|queue_failed|queue_late|refresh_failed|release_failed|released|renew_failed|reply_invalid|reply_late|" +
-       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|walk_failed|window_changed) ms=[0-9]+"):m;
+       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|warm_recheck|walk_failed|window_changed) ms=[0-9]+"):m;
      timeline.add(m);
      if(resumeCost>0&&m.startsWith("event=resumed ")){android.os.SystemClock.now+=resumeCost;resumeCost=0;}
      return 0;
@@ -1623,7 +1623,23 @@ class Rewrite {
                 run_source(folder,"singleBoot","SourceChecks")
         for case in ("rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",
                      "rejoinRevoke","rejoinLate","rejoinMismatch","rejoinOther",
-                     "rejoinDecline","rejoinStale","rejoinChanged","rejoinChangedAgain","rejoinReorder"):
+                     "rejoinDecline","rejoinStale","rejoinChanged","rejoinChangedAgain","rejoinReorder",
+                     "rejoinFlipParked","rejoinCardFinishReappear","rejoinFlipLocal",
+                     "rejoinFlipSingle",
+                     "rejoinFlipRelay",
+                     "rejoinFlipInput",
+                     "rejoinFlipOther",
+                     "rejoinFlipRevoke",
+                     "rejoinFlipAgain",
+                     "rejoinFlipChanged",
+                     "rejoinCardBriefLocal",
+                     "rejoinCardBriefStack",
+                     "rejoinCardFinish",
+                     "rejoinCardFinishRevoke",
+                     "rejoinCardFinishReuse",
+                     "rejoinCardLost",
+                     "rejoinCardMissing",
+                     "rejoinCardStack"):
             folder=t/case; folder.mkdir()
             run_source(folder,case,"SourceChecks")
             if case in ("rejoinFirst","rejoinSelected","rejoinSaved"):
