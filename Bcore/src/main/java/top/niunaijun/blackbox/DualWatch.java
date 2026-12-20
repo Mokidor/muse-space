@@ -136,6 +136,74 @@ public final class DualWatch {
     private long repairUntil;
     private long pendingUntil;
     private InputGuard guard;
+    private FirstAttach firstAttach;
+
+    // On a fresh document, instrumentation returns from onResume before
+    // onPostResume and before the decor is attached. The app can still
+    // install its Window.Callback there. Bind once at first attach, never
+    // re-arm after input or after a callback change on an interactive root.
+    private final class FirstAttach implements android.view.ViewTreeObserver.OnWindowAttachListener {
+        final android.view.Window window;
+        final android.view.View decor;
+        final int task;
+        final IBinder ticket = resume;
+        final long generation = epoch;
+        final long deadline = android.os.SystemClock.elapsedRealtime() + Budget.FIRST;
+        final Runnable timeout = () -> complete(false);
+
+        FirstAttach(Activity a, int id) {
+            window = a.getWindow();
+            decor = window.getDecorView();
+            task = id;
+        }
+        void start() {
+            firstAttach = this;
+            try {
+                decor.getViewTreeObserver().addOnWindowAttachListener(this);
+                if (!probe.postDelayed(timeout,Budget.FIRST)) complete(false);
+            } catch (RuntimeException | LinkageError failure) { complete(false); }
+        }
+        void cancel() {
+            if (firstAttach != this) return;
+            firstAttach = null;
+            probe.removeCallbacks(timeout);
+            android.view.ViewTreeObserver tree = decor.getViewTreeObserver();
+            if (tree.isAlive()) tree.removeOnWindowAttachListener(this);
+        }
+        @Override public void onWindowAttached() { complete(true); }
+        @Override public void onWindowDetached() { complete(false); }
+
+        private void complete(boolean attached) {
+            if (firstAttach != this) return;
+            cancel();
+            if (active.get(task) != DualWatch.this || !resumed || consumed || guard != null ||
+                    epoch != generation || resume != ticket || !host.getBinder().isBinderAlive()) return;
+            Activity a = owner == null ? null : owner.get();
+            long left = deadline - android.os.SystemClock.elapsedRealtime();
+            guardStop = 13;
+            try {
+                if (attached && left > 0 && a != null && a.getTaskId() == task && a.isTaskRoot() &&
+                        !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations() &&
+                        !a.isInMultiWindowMode() && !a.isInPictureInPictureMode() &&
+                        a.getWindow() == window && window.getDecorView() == decor &&
+                        decor.getRootView() == decor && decor.isAttachedToWindow() &&
+                        decor.getWindowToken() != null && window.getCallback() != null) {
+                    startGuard(a,ticket,left);
+                    if (guard != null) {
+                        guard.document(a,true);
+                        Log.i("MuseDual","event=first_attach_guard");
+                    }
+                } else if (left > 0) guardStop = 14;
+            } catch (RuntimeException | LinkageError failed) {
+                guardStop = 14;
+                releaseGuard();
+            }
+            // The manager still receives the real resume. A missing guard
+            // can only generate a negative reply, never a selection.
+            if (guard == null && link != null) link.close();
+            if (!report(task,RESUMED)) releaseGuard();
+        }
+    }
 
     private InputGuard landingGuard;
     // A single successful Back carries only local tab fingerprints and
@@ -147,6 +215,8 @@ public final class DualWatch {
     // consumed: removing it must never click an unseen control underneath.
     private final class InputGuard extends androidx.appcompat.view.WindowCallbackWrapper {
         final android.view.Window original;
+        final android.view.View initialDecor;
+        final IBinder initialToken;
         final android.view.Window.Callback delegate;
         final IBinder ticket;
         SpaceEntrance entrance;
@@ -192,11 +262,17 @@ public final class DualWatch {
         InputGuard(android.view.Window w, IBinder key) {
             super(w.getCallback());
             original = w;
+            initialDecor = w.getDecorView();
+            initialToken = initialDecor.getWindowToken();
             delegate = w.getCallback();
             ticket = key;
         }
+        boolean sameWindow(Activity a) {
+            return a.getWindow() == original && original.getDecorView() == initialDecor &&
+                    (initialToken == null || initialDecor.getWindowToken() == initialToken);
+        }
         boolean current(Activity a) {
-            return guard == this && a.getWindow() == original && original.getCallback() == this;
+            return guard == this && sameWindow(a) && original.getCallback() == this;
         }
         void interrupt() {
             if (guard != this) return;
@@ -276,6 +352,10 @@ public final class DualWatch {
     }
 
     private void startGuard(Activity a, IBinder key) {
+        startGuard(a,key,Budget.FIRST);
+    }
+
+    private void startGuard(Activity a, IBinder key, long remaining) {
         try {
             guard = new InputGuard(a.getWindow(), key);
             a.getWindow().setCallback(guard);
@@ -285,11 +365,12 @@ public final class DualWatch {
             // No artificial delay, re-arming or change to the scan deadline.
             boolean coldDocument = measureResume && key == resume &&
                     document != null && document.startsWith("ms-space-");
-            probe.postDelayed(guard.expire, coldDocument ? Budget.FIRST : 3000L);
+            probe.postDelayed(guard.expire, coldDocument ? remaining : 3000L);
         } catch (Exception | LinkageError ignored) { releaseGuard(); }
     }
 
     private void endSeries() {
+        if (firstAttach != null) firstAttach.cancel();
         if (landingGuard != null) landingGuard.disarm();
         if (guard != null) guard.disarm();
         if (coldRun != null) coldRun.fail("lifecycle");
@@ -423,14 +504,22 @@ public final class DualWatch {
                 w.startGuard(a,repair);
                 if (w.guard != null) w.guard.document(a,false);
             }
+            boolean awaitAttach = false;
             if (w.armFirst && phase != CREATED) {
                 w.armFirst = false;
                 if (phase == RESUMED && next == null) {
                     w.age("resume");
                     w.resumeCpu = android.os.SystemClock.currentThreadTimeMillis();
                     w.measureResume = true;
-                    w.startGuard(a,w.resume);
-                    if (w.guard != null) w.guard.document(a,true);
+                    if (w.document != null && w.document.startsWith("ms-space-")) {
+                        android.view.View decor = a.getWindow().getDecorView();
+                        awaitAttach = !decor.isAttachedToWindow() && decor.getWindowToken() == null &&
+                                !decor.hasWindowFocus() && !a.hasWindowFocus();
+                    }
+                    if (!awaitAttach) {
+                        w.startGuard(a,w.resume);
+                        if (w.guard != null) w.guard.document(a,true);
+                    }
                 }
                 else if (w.link != null) w.link.close();
             }
@@ -439,6 +528,10 @@ public final class DualWatch {
             w.resumed = phase == RESUMED;
             w.consumed = false;
             w.epoch++;
+            if (awaitAttach) {
+                w.new FirstAttach(a,id).start();
+                return;
+            }
             // Losing the observer is not losing this Activity. Keep only a weak reference.
             if (phase == LOST) active.remove(id);
             if (ending && phase == LOST && android.os.Build.VERSION.SDK_INT >= 34) {
@@ -526,7 +619,8 @@ public final class DualWatch {
                     Log.i("MuseDual","event=begin_rejected");
                     if (!consumed && coldRun == null)
                         reportBegin(request,guardStop != 0 ? guardStop :
-                                (a != null && g != null && !g.current(a) ? 9 : 10));
+                                (a == null || g == null ? 10 : !g.sameWindow(a) ? 9 :
+                                        g.original.getCallback() == null ? 15 : !g.current(a) ? 16 : 10));
                     return true;
                 }
                 consumed = true;

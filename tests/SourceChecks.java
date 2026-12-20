@@ -303,6 +303,72 @@ public final class SourceChecks {
                 for(var node:nodes){node.clickable=false;node.enabled=false;node.action=false;}
             if(mode.equals("extraBootPartial")) TabChecks.tree(g.window.decor,nodes[i]);
             if(mode.equals("extraBootFrame")) g.window.decor.frameDelay=16;
+            if(mode.startsWith("extraAttach")){
+                String which=mode.substring("extraAttach".length());
+                android.os.Messenger.beginDelay=400;
+                var win=g.window;
+                var root=win.decor;
+                root.attached=false;root.token=null;root.focus=false;
+                DualWatch.event(g,1);DualWatch.event(g,2);
+                DualWatch.afterResume(g);
+                var pending=root.observer.attachListener;
+                android.view.Window.Callback app=which.equals("Replace")?
+                    new android.view.Window.Callback(){}:
+                    new androidx.appcompat.view.WindowCallbackWrapper(win.getCallback());
+                win.setCallback(app);
+                if(which.equals("Pause"))DualWatch.paused(g);
+                if(which.equals("Supersede"))assert start(original[3].target).finished && Activity.launched.size()==2;
+                android.os.Handler.advance(which.equals("Timeout")?9000:which.equals("Deadline")?8300:
+                        which.equals("Late")?3500:80);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                if(which.equals("Decor"))win.decor=new android.view.View();
+                if(which.equals("Null"))win.setCallback(null);
+                root.attached=true;root.token=new android.os.Binder();
+                if(pending!=null)pending.onWindowAttached();
+                assert root.observer.attachListener==null;
+                root.focus(true);
+                if(which.equals("Token"))root.token=new android.os.Binder();
+                if(which.equals("Changed"))win.setCallback(new androidx.appcompat.view.WindowCallbackWrapper(app));
+                if(which.equals("Input"))win.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                if(which.equals("Focus"))win.callback.onWindowFocusChanged(false);
+                if(which.equals("Grant"))original[i].enabled=false;
+                android.os.Handler.advance(1500);
+                int total=android.view.accessibility.AccessibilityNodeInfo.total;
+                if(which.equals("Replace") || which.equals("Wrap") || which.equals("Late") || which.equals("Back")){
+                    assert total==1 && nodes[i].clicks==1:extra.recentChecks()+android.util.Log.events;
+                    tabs(g,i,5);android.os.Handler.advance(10000);
+                    assert extra.idle() && extra.recentChecks().contains("verified");
+                    if(which.equals("Back")){
+                        assert g.backs.pending!=null;
+                        g.backs.pending.onBackInvoked();
+                        assert g.parked==1 && g.nativeBack==0;
+                    }else{
+                        win.callback.dispatchKeyEvent(new android.view.KeyEvent());
+                        if(!which.equals("Replace"))assert win.forwarded==1;
+                    }
+                    assert win.getCallback()==app;
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==1;
+                }else{
+                    assert total==0:android.util.Log.events;
+                    String reason=switch(which){
+                        case "Timeout" -> "attach_timeout";
+                        case "Deadline" -> "guard_timeout";
+                        case "Changed" -> "callback_changed";
+                        case "Token" -> "window_changed";
+                        case "Decor","Null" -> "attach_changed";
+                        case "Input" -> "early_input";
+                        case "Focus" -> "early_focus_loss";
+                        case "Supersede" -> "superseded";
+                        default -> "";
+                    };
+                    assert extra.recentChecks().contains(reason):extra.recentChecks();
+                    if(which.equals("Pause") || which.equals("Timeout"))assert win.getCallback()==app;
+                    if(which.equals("Supersede"))assert !extra.idle();
+                    android.os.Handler.advance(61000);
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                }
+                System.out.println("PASS first attach "+which+" actions="+total+" "+extra.recentChecks().replace("\n","/"));return;
+            }
             if(mode.startsWith("extraBegin")){
                 String test=mode.substring("extraBegin".length());
                 int delay=switch(test){
@@ -354,7 +420,7 @@ public final class SourceChecks {
                         case "Expired" -> "guard_timeout";
                         case "Input" -> "early_input";
                         case "Focus" -> "early_focus_loss";
-                        case "Window" -> "window_changed";
+                        case "Window" -> "callback_missing";
                         case "Task" -> "task_unverified";
                         case "Grant" -> "grant_changed";
                         case "Scan" -> "scan_pending";

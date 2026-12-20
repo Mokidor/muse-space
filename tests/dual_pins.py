@@ -644,6 +644,10 @@ stubs = {
  public void onWindowFocusChanged(boolean focus){delegate.onWindowFocusChanged(focus);}
 }""",
 "android.view.ViewTreeObserver":"""class ViewTreeObserver {
+ public interface OnWindowAttachListener {void onWindowAttached(); void onWindowDetached();}
+ public OnWindowAttachListener attachListener;
+ public void addOnWindowAttachListener(OnWindowAttachListener l){assert attachListener==null;attachListener=l;}
+ public void removeOnWindowAttachListener(OnWindowAttachListener l){if(attachListener==l)attachListener=null;}
  public interface OnWindowFocusChangeListener {void onWindowFocusChanged(boolean f);}
  public OnWindowFocusChangeListener listener;
  public boolean isAlive(){return true;}
@@ -696,7 +700,7 @@ stubs = {
  public boolean focus=true;public Runnable frame;
  public android.view.accessibility.AccessibilityNodeInfo root=new android.view.accessibility.AccessibilityNodeInfo();
  public boolean hasWindowFocus(){return focus;} public View getRootView(){return this;}
- public boolean isAttachedToWindow(){return true;} public Display getDisplay(){return new Display();}
+ public boolean attached=true; public boolean isAttachedToWindow(){return attached;} public Display getDisplay(){return new Display();}
  public android.os.IBinder getWindowToken(){return token;}
  public android.view.accessibility.AccessibilityNodeInfo createAccessibilityNodeInfo(){
    queries.add(android.os.SystemClock.now);
@@ -1667,6 +1671,7 @@ class Rewrite {
         for case in ("WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
                      "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",
                      "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
+                     "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",
                      "DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)

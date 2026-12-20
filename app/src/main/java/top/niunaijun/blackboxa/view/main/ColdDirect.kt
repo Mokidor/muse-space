@@ -115,6 +115,10 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                 10 -> "begin_rejected"
                                 11 -> "begin_expired"
                                 12 -> "begin_error"
+                                13 -> "attach_timeout"
+                                14 -> "attach_changed"
+                                15 -> "callback_missing"
+                                16 -> "callback_changed"
                                 else -> when (stopKind) {
                                     1 -> "input"
                                     2 -> "window_left"
