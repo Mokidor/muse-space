@@ -210,10 +210,20 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         synchronized (notificationRecord.mNotificationChannelGroups) {
             if (notificationRecord.mNotificationChannelGroups.isEmpty() && BuildCompat.isOreo()) {
                 String groupSuffix = getGroupSuffix(pkg, userId);
+                Set<String> referencedGroups = new HashSet<>();
+                String channelSuffix = getChannelSuffix(pkg, userId);
+                for (NotificationChannel channel : mRealNotificationManager.getNotificationChannels()) {
+                    if (channel != null && channel.getId() != null
+                            && channel.getId().endsWith(channelSuffix)
+                            && !TextUtils.isEmpty(channel.getGroup())) {
+                        referencedGroups.add(channel.getGroup());
+                    }
+                }
                 List<NotificationChannelGroup> realGroups = mRealNotificationManager.getNotificationChannelGroups();
                 if (realGroups != null) {
                     for (NotificationChannelGroup real : realGroups) {
-                        if (real != null && real.getId() != null && real.getId().endsWith(groupSuffix)) {
+                        if (real != null && real.getId() != null
+                                && (real.getId().endsWith(groupSuffix) || referencedGroups.contains(real.getId()))) {
                             String origId = getRealGroupId(real.getId());
                             NotificationChannelGroup copy = new NotificationChannelGroup(origId, real.getName());
                             notificationRecord.mNotificationChannelGroups.put(origId, copy);
@@ -246,22 +256,43 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
 
         // Migrate any legacy @black-<userId> channel BEFORE registering the app's channel definition
         // so Android preserves existing user mute/importance/sound settings instead of resetting them.
+        NotificationChannel existing = null;
         if (BuildCompat.isOreo()) {
-            getOrMigrateRealChannel(pkg, rawId, userId);
+            existing = getOrMigrateRealChannel(pkg, rawId, userId);
+            if (existing != null && !blackChannelId.equals(existing.getId())) {
+                // Migration was deferred. Do not replace the still-valid legacy channel with
+                // a fresh app definition that would discard its user-controlled settings.
+                NotificationRecord record = getNotificationRecord(pkg, userId);
+                synchronized (record.mNotificationChannels) {
+                    record.mNotificationChannels.put(origId, copyChannelWithOriginalId(existing, origId));
+                }
+                return;
+            }
         }
 
         handleNotificationChannel(pkg, notificationChannel, userId);
+        boolean retainExistingGroup = existing != null && !TextUtils.isEmpty(existing.getGroup());
+        if (retainExistingGroup) {
+            setChannelGroupDirect(notificationChannel, existing.getGroup());
+        }
 
         // Ensure referenced NotificationChannelGroup exists in host NotificationManager before
         // creating the channel; otherwise Android throws IllegalArgumentException.
         String mappedGroupId = notificationChannel.getGroup();
-        if (!TextUtils.isEmpty(mappedGroupId)) {
+        if (!retainExistingGroup && !TextUtils.isEmpty(mappedGroupId)) {
             ensureHostChannelGroupExists(mappedGroupId, origGroupId, userId);
         }
 
         try {
             mRealNotificationManager.createNotificationChannel(notificationChannel);
         } catch (IllegalArgumentException e) {
+            if (retainExistingGroup) {
+                // Never remove/recreate a persisted group to make an update succeed: doing
+                // so could undo the user's system-level group block.
+                Log.w(TAG, "Keeping existing channel/group after update failure: " + e.getMessage());
+                resetNotificationChannel(notificationChannel, origGroupId);
+                return;
+            }
             Log.w(TAG, "createNotificationChannel failed with group=" + mappedGroupId
                     + ", retrying without group: " + e.getMessage());
             setChannelGroupDirect(notificationChannel, null);
@@ -345,11 +376,25 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         if (pkg == null) {
             return;
         }
+        String origGroupId = getRealGroupId(groupId);
         NotificationRecord notificationRecord = getNotificationRecord(pkg, userId);
         synchronized (notificationRecord.mNotificationChannelGroups) {
-            notificationRecord.mNotificationChannelGroups.remove(groupId);
+            notificationRecord.mNotificationChannelGroups.remove(origGroupId);
         }
-        mRealNotificationManager.deleteNotificationChannelGroup(getBlackGroupId(pkg, groupId, userId));
+        // Migrated channels can still belong to the shared legacy system group. Delete
+        // only this package's scoped members, never that group or another package's channels.
+        String channelSuffix = getChannelSuffix(pkg, userId);
+        for (NotificationChannel channel : mRealNotificationManager.getNotificationChannels()) {
+            if (channel != null && channel.getId() != null
+                    && channel.getId().endsWith(channelSuffix)
+                    && origGroupId.equals(getRealGroupId(channel.getGroup()))) {
+                mRealNotificationManager.deleteNotificationChannel(channel.getId());
+                synchronized (notificationRecord.mNotificationChannels) {
+                    notificationRecord.mNotificationChannels.remove(getRealChannelId(channel.getId()));
+                }
+            }
+        }
+        mRealNotificationManager.deleteNotificationChannelGroup(getBlackGroupId(pkg, origGroupId, userId));
     }
 
     @Override
@@ -391,6 +436,8 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                     fallback.setShowBadge(true);
                     fallback.enableVibration(true);
                     mRealNotificationManager.createNotificationChannel(fallback);
+                } else {
+                    blackChannelId = existing.getId();
                 }
                 notificationOContext._set_mChannelId(blackChannelId);
             }
@@ -495,6 +542,9 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 Log.w(TAG, "ensureForegroundChannel create failed for " + blackChannelId + ": " + t.getMessage());
             }
         }
+        if (real != null) {
+            blackChannelId = real.getId();
+        }
         try {
             NotificationChannel verified = mRealNotificationManager.getNotificationChannel(blackChannelId);
             if (verified != null) {
@@ -582,74 +632,34 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             return null;
         }
 
-        String origGroup = !TextUtils.isEmpty(legacy.getGroup()) ? getRealGroupId(legacy.getGroup()) : null;
-        String targetGroup = !TextUtils.isEmpty(origGroup) ? getBlackGroupId(pkg, origGroup, userId) : null;
-        if (!TextUtils.isEmpty(targetGroup)) {
-            ensureHostChannelGroupExists(targetGroup, origGroup, userId);
-        }
-
+        // A group's blocked state is separate from channel importance and cannot be set
+        // by an app through the public API. Keep the existing system group, including for
+        // currently unblocked groups, so a concurrent or later user toggle still applies.
+        // A new scoped group (or an ungrouped retry) would silently opt out of that choice.
+        String targetGroup = legacy.getGroup();
         NotificationChannel migrated = cloneChannelWithIdAndGroup(legacy, blackChannelId, targetGroup);
-        if (migrated == null) {
-            return null;
-        }
-
-        boolean createdOk = false;
-        try {
-            mRealNotificationManager.createNotificationChannel(migrated);
-            createdOk = true;
-        } catch (IllegalArgumentException e) {
-            Log.w(TAG, "Migrating legacy channel " + legacy.getId() + " -> " + blackChannelId
-                    + " failed with group=" + targetGroup + ", retrying without group: " + e.getMessage());
-            setChannelGroupDirect(migrated, null);
+        if (migrated != null) {
             try {
                 mRealNotificationManager.createNotificationChannel(migrated);
-                createdOk = true;
-            } catch (Throwable e2) {
-                Log.w(TAG, "Migrating Parcel-cloned channel " + blackChannelId
-                        + " failed without group, retrying field clone: " + e2.getMessage());
+            } catch (Throwable t) {
+                Log.w(TAG, "Migrating legacy channel " + legacy.getId() + " -> " + blackChannelId
+                        + " failed, retrying field clone with the same group: " + t.getMessage());
                 try {
-                    NotificationChannel fallbackMigrated = cloneChannelFieldsFallback(legacy, blackChannelId, null);
-                    mRealNotificationManager.createNotificationChannel(fallbackMigrated);
-                    migrated = fallbackMigrated;
-                    createdOk = true;
-                } catch (Throwable e3) {
-                    Log.w(TAG, "Fallback legacy channel migration failed for " + blackChannelId + ": " + e3.getMessage());
-                }
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "Migrating Parcel-cloned channel " + blackChannelId
-                    + " failed (" + t.getClass().getSimpleName() + "), retrying field clone: " + t.getMessage());
-            try {
-                NotificationChannel fallbackMigrated = cloneChannelFieldsFallback(legacy, blackChannelId, targetGroup);
-                mRealNotificationManager.createNotificationChannel(fallbackMigrated);
-                migrated = fallbackMigrated;
-                createdOk = true;
-            } catch (Throwable t2) {
-                if (!TextUtils.isEmpty(targetGroup)) {
-                    Log.w(TAG, "Field-clone migration for " + blackChannelId
-                            + " failed with group=" + targetGroup + ", retrying without group: " + t2.getMessage());
-                    try {
-                        NotificationChannel fallbackNoGroup = cloneChannelFieldsFallback(legacy, blackChannelId, null);
-                        mRealNotificationManager.createNotificationChannel(fallbackNoGroup);
-                        migrated = fallbackNoGroup;
-                        createdOk = true;
-                    } catch (Throwable t3) {
-                        Log.w(TAG, "Fallback legacy channel migration without group failed for "
-                                + blackChannelId + ": " + t3.getMessage());
-                    }
-                } else {
-                    Log.w(TAG, "Fallback legacy channel migration failed for " + blackChannelId + ": " + t2.getMessage());
+                    NotificationChannel fallback = cloneChannelFieldsFallback(legacy, blackChannelId, targetGroup);
+                    mRealNotificationManager.createNotificationChannel(fallback);
+                } catch (Throwable fallbackError) {
+                    Log.w(TAG, "Deferring legacy channel migration for " + blackChannelId
+                            + ": " + fallbackError.getMessage());
                 }
             }
         }
 
-        // Keep legacy channel untouched so other apps in the same Space or existing active
-        // status bar notifications are not disrupted.
+        // Do not recreate a missing legacy group: its former blocked state is unknown.
+        // If migration fails (including a disappearing group), keep using the real legacy
+        // channel instead of allowing callers to create a fresh HIGH/LOW default channel.
+        // Leave legacy channels/groups intact for other apps and active notifications.
         NotificationChannel created = mRealNotificationManager.getNotificationChannel(blackChannelId);
-        if (created != null) {
-            return created;
-        }
-        return createdOk ? migrated : null;
+        return created != null ? created : legacy;
     }
 
     @TargetApi(Build.VERSION_CODES.O)
