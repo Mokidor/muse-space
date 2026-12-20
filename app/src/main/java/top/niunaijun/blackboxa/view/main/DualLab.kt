@@ -1469,7 +1469,7 @@ internal object DualLab {
     /** Never infer a target from a title. Allocate a new document for this pin.
      * Its next foreground tap after Home checks the same stopped instance. */
     suspend fun fromMuse(host: DualEntryActivity, key: String): String? {
-        if (!SpaceTrace.shortcuts() || !SpaceSessions.idle() || busy || dispatching || running != null || joining.any { it }) return null
+        if (!SpaceTrace.shortcuts() || busy || dispatching || running != null || joining.any { it }) return null
         val user = MusePins.user(key)
         val end = SystemClock.elapsedRealtime() + 90000
         val original = host.intent
@@ -1482,10 +1482,21 @@ internal object DualLab {
             host.awaitEntryFocus()
             check(active())
             val pinned = MusePins.list(host)
-            MusePins.onTap(host,key,pinned,::ready)?.let { return it }
+            val route = MusePins.onTap(host,key,pinned,::ready)
+            // Legacy routes have their own cold service bootstrap and install
+            // checks in dispatchOnce. A service that is not up yet cannot
+            // prove absence. Only preflight a legacy route here if it would
+            // interrupt another document's pending work.
+            if (route != null && SpaceSessions.idle()) return route
             // A launcher entry can outlive the guest install. A separate
             // profile’s A/B binding proves nothing about this guest.
-            if (Build.VERSION.SDK_INT >= 34) check(ColdPlan.installed(user) && ready())
+            if (Build.VERSION.SDK_INT >= 34) {
+                check(ColdPlan.installed(user) && ready())
+                // Only a fresh, focused and validated launcher request may
+                // retire a previous document's wait. Never reuse its proof.
+                if (!SpaceSessions.takeOver(key,user) || !ready()) return null
+            }
+            if (route != null) return route
             val owner = DualLedger.scope(user,false)
             val liveSlots = slots.filterNotNull()
             val local = liveSlots.filter { it.state.user == user }

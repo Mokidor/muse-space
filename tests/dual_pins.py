@@ -253,7 +253,9 @@ stubs = {
  public static int barrier;
  public static Runnable tabReply,commit,change;
  public static boolean delayCommit;
+ public static boolean dropReports;
  public void send(Message m){
+  if(dropReports && (m.what==3 || m.what==18))return;
   if(m.what==5 && holdPeer){
     assert peerPending==null;
     holdPeer=false;
@@ -408,7 +410,7 @@ stubs = {
        "mark_role|mark_source|not_selected|page_attached|pair_changed|pending_review|post_changed|probe_error|probe_timeout|" +
        "gap_plain_zero|gap_plain_one|gap_page_zero|gap_page_one|gap_recovered|gap_timeout|gap_read|gap_wait|gap_no_reply|gap_invalid|" +
        "query_close|queue_failed|queue_late|refresh_failed|release_failed|released|renew_failed|reply_invalid|reply_late|" +
-       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|warm_recheck|walk_failed|window_changed) ms=[0-9]+"):m;
+       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|tags_pending|row_grew|warm_recheck|walk_failed|window_changed) ms=[0-9]+"):m;
      timeline.add(m);
      if(resumeCost>0&&m.startsWith("event=resumed ")){android.os.SystemClock.now+=resumeCost;resumeCost=0;}
      return 0;
@@ -1615,8 +1617,8 @@ class Rewrite {
         assert not baseline
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
-               "-Dprofiles="+str(mode=="twoProfiles" or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
-        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","repin","emptyReset","limits"):
+               "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
@@ -1660,7 +1662,9 @@ class Rewrite {
         extra_seed=t/"extra";extra_seed.mkdir()
         run_source(extra_seed,"extraSeed","SourceChecks")
         import shutil
-        for case in ("DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+        for case in ("WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
+                     "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",
+                     "DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extra"+case,"SourceChecks")

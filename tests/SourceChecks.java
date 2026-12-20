@@ -303,6 +303,148 @@ public final class SourceChecks {
                 for(var node:nodes){node.clickable=false;node.enabled=false;node.action=false;}
             if(mode.equals("extraBootPartial")) TabChecks.tree(g.window.decor,nodes[i]);
             if(mode.equals("extraBootFrame")) g.window.decor.frameDelay=16;
+            if(mode.startsWith("extraLate")){
+                boolean commit=mode.endsWith("Commit");
+                android.os.Messenger.deferCold=commit;
+                if(!commit)android.os.Messenger.readyDelay=900;
+                DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(550);
+                if(commit)assert android.os.Messenger.delayedCold!=null:android.util.Log.timeline;
+                android.os.Messenger.deferCold=false;
+                assert start(original[3].target).finished && Activity.launched.size()==2 && !extra.idle():extra.recentChecks();
+                if(commit)android.os.Messenger.delayedCold.run();
+                android.os.Handler.advance(1000);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==0 && !extra.idle():extra.recentChecks();
+                assert start(original[3].target).finished && Activity.launched.size()==2 && !extra.idle():extra.recentChecks();
+                System.out.println("PASS late callback and duplicate new tap "+mode);return;
+            }
+            if(mode.startsWith("extraMixed")){
+                int delay=Integer.parseInt(mode.substring(10));
+                nodes[i].resource=null;
+                for(var node:nodes){node.enabled=false;node.action=false;node.clickable=false;}
+                DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(1500);
+                for(var node:nodes)node.enabled=true;
+                android.os.Handler.advance(delay-1500);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                nodes=tabs(g,-1,5);
+                android.os.Handler.advance(2100);
+                if(delay>18000){
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                    assert extra.recentChecks().contains("incomplete_tags"):extra.recentChecks();
+                }else{
+                    assert nodes[i].clicks==1:android.util.Log.timeline;
+                    tabs(g,i,5);android.os.Handler.advance(12000);
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==1;
+                    assert extra.recentChecks().contains("verified");
+                }
+                System.out.println("PASS mixed "+delay+" ms, selections="+android.view.accessibility.AccessibilityNodeInfo.total);
+                return;
+            }
+            if(mode.startsWith("extraChat")){
+                boolean grow=mode.contains("Grow");
+                if(grow)TabChecks.tree(g.window.decor,nodes[0],nodes[1],nodes[i]);
+                else if(mode.endsWith("Leading"))TabChecks.tree(g.window.decor,nodes[4]);
+                else if(mode.endsWith("Controls"))
+                    for(var node:nodes){node.clickable=false;node.enabled=false;node.action=false;}
+                else nodes[i].resource=mode.endsWith("Conflict")?nodes[1].tag:null;
+                DualWatch.event(g,1);DualWatch.event(g,2);
+                android.os.Handler.advance(grow?165:2500);
+                assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                if(mode.endsWith("Controls")){
+                    for(var node:nodes)node.enabled=true;
+                }
+                if(mode.endsWith("Input"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                if(mode.endsWith("Revoke"))original[i].enabled=false;
+                if(!grow)android.os.Handler.advance(3500);
+                if(!mode.endsWith("Missing"))nodes=tabs(g,-1,5);
+                if(mode.endsWith("Reorder"))TabChecks.tree(g.window.decor,nodes[1],nodes[0],nodes[2],nodes[3],nodes[4]);
+                if(grow){
+                    android.os.Handler.advance(350);
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                }
+                if(mode.endsWith("Input") || mode.endsWith("Revoke") || mode.endsWith("Missing") ||
+                        mode.endsWith("Reorder") || mode.endsWith("Conflict")){
+                    android.os.Handler.advance(30000);
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+                    if(mode.endsWith("Missing"))assert extra.recentChecks().contains("incomplete_tags");
+                    System.out.println("PASS no selection "+mode);return;
+                }
+                android.os.Handler.advance(1700);
+                assert nodes[i].clicks==1:android.util.Log.timeline;
+                tabs(g,i,5);android.os.Handler.advance(12000);
+                assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==1;
+                assert extra.recentChecks().contains("verified");
+                System.out.println("PASS complete row after chat "+mode);return;
+            }
+            if(mode.startsWith("extraWait")){
+                TabChecks.tree(g.window.decor,nodes[0]);
+                DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(3600);
+                assert !extra.idle();
+                int before=android.widget.Toast.errors;
+                if(!mode.endsWith("Active")){
+                    android.os.Messenger.dropReports=!mode.endsWith("Normal");
+                    DualWatch.paused(g);DualWatch.event(g,3);
+                    android.os.Messenger.dropReports=false;
+                }
+                if(mode.endsWith("Invalid")){
+                    original[3].enabled=false;
+                    assert start(original[3].target).finished && !extra.idle();
+                    assert Activity.launched.size()==1 && am.moved.isEmpty();
+                    assert !extra.recentChecks().contains("superseded");
+                    System.out.println("PASS invalid pin cannot interrupt a wait");return;
+                }
+                if(mode.endsWith("Same") || mode.endsWith("Active")){
+                    nodes=tabs(g,-1,5);
+                    assert start(pin).finished && Activity.launched.size()==1;
+                    if(mode.endsWith("Active")){
+                        assert am.moved.isEmpty() && extra.idle();
+                        System.out.println("PASS live guest without STOP cannot be moved");return;
+                    }
+                    assert am.moved.equals(List.of(g.task)) && !extra.idle():extra.recentChecks();
+                    assert extra.recentChecks().contains("stop_confirmed");
+                    DualWatch.event(g,2);android.os.Handler.advance(1100);
+                    assert nodes[i].clicks==1;tabs(g,i,5);android.os.Handler.advance(12000);
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==1;
+                    System.out.println("PASS same pin after lost reports, guest confirmed STOP");return;
+                }
+                if(mode.endsWith("Normal"))assert extra.idle();else assert !extra.idle();
+                int elapsed=3600;
+                int[] taps={6800,11200,14800,16000,17300,19500,21000,22600,23700};
+                int[] icons={3,3,3,3,0,1,2,3,0};
+                var guests=new AuraMainActivity[5];guests[i]=g;
+                for(int k=0;k<taps.length;k++){
+                    int index=icons[k];
+                    android.os.Handler.advance(taps[k]-elapsed);elapsed=taps[k];
+                    int count=Activity.launched.size(),moves=am.moved.size();
+                    assert start(original[index].target).finished;
+                    assert !extra.idle() && android.widget.Toast.errors==before:extra.recentChecks();
+                    var next=guests[index];
+                    if(next==null){
+                        assert Activity.launched.size()==count+1 && moves==am.moved.size():extra.recentChecks();
+                        next=guests[index]=new AuraMainActivity();next.task=80+index;
+                        var intent=Activity.launched.get(count);
+                        var item=am.new AppTask();item.info.taskId=next.task;item.info.baseIntent=intent;am.tasks.add(item);
+                        DualWatch.attach(next.task,BlackBoxCore.observer,intent.key,true);
+                        DualWatch.event(next,1);
+                    }else assert Activity.launched.size()==count && am.moved.size()==moves+1 && am.moved.get(moves)==next.task;
+                    var row=tabs(next,-1,5);
+                    if(k<8)TabChecks.tree(next.window.decor,row[index==0?1:0]);
+                    DualWatch.event(next,2);
+                    if(k==8){
+                        android.os.Handler.advance(1200);
+                        assert row[index].clicks==1:extra.recentChecks();
+                        tabs(next,index,5);android.os.Handler.advance(12000);
+                        assert extra.idle() && extra.recentChecks().contains("verified");
+                    }else{
+                        android.os.Handler.advance(300);elapsed+=300;
+                        android.os.Messenger.dropReports=mode.endsWith("All");
+                        DualWatch.paused(next);DualWatch.event(next,3);
+                        android.os.Messenger.dropReports=false;
+                    }
+                }
+                assert Activity.launched.size()==4 && android.view.accessibility.AccessibilityNodeInfo.total==1;
+                assert extra.recentChecks().split("\n").length<=12 && !extra.recentChecks().contains("http");
+                System.out.println("PASS nine taps on four pins with old timers "+mode);return;
+            }
             long tick=android.os.SystemClock.now;
             DualWatch.event(g,1);DualWatch.event(g,2);
             if(mode.startsWith("extraBootLoading")){
@@ -1156,7 +1298,7 @@ public final class SourceChecks {
         System.out.println("PASS second profile 1 to 2 to 3 Spaces, changed order, exact targets and warm reuse "+mode);
     }
 
-    static void twoProfiles()throws Exception{
+    static void twoProfiles(boolean drop)throws Exception{
         MarkChecks.setup();
         var profiles=new ShortcutInfo[2];
         var pages=new AuraMainActivity[2];
@@ -1191,11 +1333,26 @@ public final class SourceChecks {
             DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
             int count=i==0?3:1;
             var nodes=tabs(g,-1,count);
+            if(drop && i==0){
+                TabChecks.tree(g.window.decor,nodes[1]);
+                DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(3600);
+                android.os.Messenger.dropReports=true;
+                DualWatch.paused(g);DualWatch.event(g,3);
+                android.os.Messenger.dropReports=false;
+                assert !extra.idle();
+                continue;
+            }
             DualWatch.event(g,1);DualWatch.event(g,2);android.os.Handler.advance(1350);
             assert nodes[0].clicks==1:android.util.Log.events;
             tabs(g,0,count);android.os.Handler.advance(12000);
             assert extra.idle() && records.load(host,u,pin.target.action)!=null;
             DualWatch.event(g,3);
+            if(drop){
+                assert records.load(host,7,profiles[0].target.action)==null;
+                assert extra.recentChecks().contains("superseded");
+                assert android.view.accessibility.AccessibilityNodeInfo.total==1 && Activity.launched.size()==2;
+                System.out.println("PASS lost first profile cannot block second profile with same URI and label");return;
+            }
         }
         assert android.view.accessibility.AccessibilityNodeInfo.total==2;
         assert Activity.launched.size()==2 && AlertDialog.prompts==0 && am.moved.equals(List.of(70,71));
@@ -1412,7 +1569,7 @@ public final class SourceChecks {
         if(args[0].equals("repin")){repin();return;}
         if(args[0].startsWith("rejoin")){rejoin(args[0]);return;}
         if(args[0].startsWith("growth")){growing(args[0]);return;}
-        if(args[0].equals("twoProfiles")){twoProfiles();return;}
+        if(args[0].equals("twoProfiles") || args[0].equals("lostProfile")){twoProfiles(args[0].equals("lostProfile"));return;}
         if(args[0].startsWith("first")){firstRun(args[0]);return;}
         if(args[0].equals("captureLimits")){captureLimits();return;}
         if(args[0].equals("options")){options();return;}

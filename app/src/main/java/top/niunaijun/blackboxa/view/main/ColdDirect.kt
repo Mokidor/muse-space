@@ -49,9 +49,13 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
         private val token = Binder()
         var seenBeforeInput = false
             private set
+        var outcome = "no_reply"
+            private set
+        private var closed = false
         private var sent = false
         private var release: (() -> Unit)? = null
         fun close() {
+            closed = true
             val send = release
             release = null
             try { send?.invoke() } catch (_: Exception) { timeline.mark("release_failed") }
@@ -82,6 +86,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
             }
             release = { destination.send(envelope(DualWatch.COLD_RELEASE)) }
             val handler = Handler(Looper.getMainLooper()) { m ->
+                if (closed) return@Handler true
                 try {
                     val r = m.data
                     if (m.what == DualWatch.COLD_FAIL) {
@@ -90,6 +95,22 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                             r.getBinder("process") === b.process && r.getBinder("instance") === b.instance) {
                             val stopKind = r.getInt("stopKind",0).takeIf { it in 1..7 } ?: 0
                             seenBeforeInput = stopKind == 1 && challenge != null && r.getInt("targetSeen",0) == 1
+                            outcome = when (r.getInt("stopDetail",0)) {
+                                1 -> "incomplete_tags"
+                                2 -> "target_unmatched"
+                                3 -> "row_changed"
+                                4 -> "tab_not_selected"
+                                5 -> "not_ready"
+                                else -> when (stopKind) {
+                                    1 -> "input"
+                                    2 -> "window_left"
+                                    3 -> "loading_timeout"
+                                    4 -> "scan_failed"
+                                    5 -> "tag_conflict"
+                                    6 -> "post_check"
+                                    else -> "guard_stop"
+                                }
+                            }
                             timeline.mark("guest_stop")
                             finish(null,-1)
                         }
@@ -125,6 +146,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         guestLife = life
                         branch = route
                         check(valid() && SystemClock.elapsedRealtime()+DualWatch.Budget.POST < until)
+                        outcome = "commit_pending"
                         timeline.mark("commit")
                         android.util.Log.i("MuseDual",if (grant.extra != null) "event=extra_ready" else "slot=" + "AB"[i] + " event=cold_auto_ready")
                         destination.send(envelope(DualWatch.COLD_COMMIT).apply {
@@ -145,10 +167,12 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                             })
                         } else {
                             require(m.what == DualWatch.COLD_DONE)
+                            outcome = "save_failed"
                             finish(life,route)
                         }
                     }
                 } catch (_: Exception) {
+                    outcome = "reply_rejected"
                     timeline.mark(if (SystemClock.elapsedRealtime() >= until) "reply_late" else "reply_invalid")
                     finish(null,-1)
                 }

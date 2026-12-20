@@ -1292,6 +1292,11 @@ final class TabProbe {
                             event.startsWith("mark_") || "pair_changed".equals(event) ? 5 :
                             stage >= 4 ? 6 : 7;
                     failed.getData().putInt("stopKind",why);
+                    int detail = "mark_source".equals(event) || ("probe_timeout".equals(event) && partialTags) ? 1 :
+                            "mark_identity".equals(event) ? 2 : "pair_changed".equals(event) ? 3 :
+                            "not_selected".equals(event) || "rollback".equals(event) ? 4 :
+                            "mark_role".equals(event) ? 5 : 0;
+                    failed.getData().putInt("stopDetail",detail);
                     failed.getData().putInt("targetSeen",positive ? 1 : 0);
                 }
                 failed.getData().putInt("slot",request.getData().getInt("slot",-1));
@@ -1353,6 +1358,7 @@ final class TabProbe {
         // monotonic growth, unchanged roles and order. Never act on a subset.
         private byte[][] loading;
         private int[] loadingFlags;
+        private boolean partialTags, rowGrew;
         private boolean stillLoading(TabProbe p) {
             int status = p.checkMarks(new Bundle(),2,multi,single);
             if (!multi || initStart < 0)
@@ -1361,7 +1367,14 @@ final class TabProbe {
             // precede their controls. Read only. No selection or inference
             // from an unready node. Require the same identities in order
             // when controls arrive and repeat every complete check.
-            if (status != 1 && status != 13 && status != 15) return false;
+            // Compose may publish a tag before its matching resource ID.
+            // Such a frame can only delay or veto a launch. It can never
+            // qualify a candidate or contribute a stability read.
+            boolean incompleteTags = status == 7 && !p.conflict && !p.duplicateTag &&
+                    !p.duplicateName && p.pages == 0 && !p.items.isEmpty();
+            if (status != 1 && status != 13 && status != 15 && !incompleteTags) return false;
+            if (incompleteTags && !partialTags) mark("tags_pending");
+            partialTags = incompleteTags;
             if (loading == null && p.items.isEmpty() && status == 13) return true;
             boolean waitingForControls = false;
             int seen = 0;
@@ -1375,7 +1388,7 @@ final class TabProbe {
                         // A fresh root can initialize straight into the target.
                         // Only a placeholder may make this transition. Once
                         // selected it cannot become idle and authorize a click.
-                        boolean initialized = role == 28 ||
+                        boolean initialized = role == 28 || (priorRole == 0 && role == 16) ||
                                 (newRoot && status == 1 && wanted && role == 17);
                         if ((priorRole != 0 && priorRole != 16) || !initialized)
                             throw new IllegalStateException();
@@ -1388,8 +1401,10 @@ final class TabProbe {
                 else if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
             }
             if (loading != null && seen != loading.length) throw new IllegalStateException();
-            if (hasTarget && (single || hasPeer) && !waitingForControls) return false;
-            if (p.pages != 0 || (!hasTarget && !hasPeer)) throw new IllegalStateException();
+            if (!incompleteTags && hasTarget && (single || hasPeer) && !waitingForControls) return false;
+            // A leading idle tab may arrive before both enrolled IDs. It
+            // must remain in the same relative order when the rest arrive.
+            if (p.pages != 0) throw new IllegalStateException();
             loading = new byte[p.items.size()][];
             loadingFlags = new int[loading.length];
             for (int i=0;i<loading.length;i++) {
@@ -1423,6 +1438,30 @@ final class TabProbe {
                 if (stage != 0) throw new IllegalStateException();
                 order = new byte[count][];
                 maxPage = count;
+            }
+            // Before the first commit a partial idle row may finish laying
+            // out. Allow one insertion-only growth, with all original IDs
+            // and flags intact. Restart all four reads without extending end.
+            if (multi && stage == 1 && selected == -1 && !acted && !rowGrew &&
+                    count > order.length && p.window == windowId && page == -1 && p.pages == 0) {
+                int seen = 0;
+                for (Item item : p.items) {
+                    if ((item.flags & 29) != 28) throw new IllegalStateException();
+                    if (seen < order.length && MessageDigest.isEqual(order[seen],item.id)) {
+                        int old = (int)((flags >>> (5 * (order.length - 1 - seen))) & 31L);
+                        if (old != item.flags) throw new IllegalStateException();
+                        seen++;
+                    }
+                }
+                if (seen != order.length || SystemClock.elapsedRealtime() >= firstBy)
+                    throw new IllegalStateException();
+                rowGrew = true;
+                checks = 0;
+                latePair = false;
+                stage = 0;
+                order = new byte[count][];
+                maxPage = count;
+                mark("row_grew");
             }
             if (order.length != count) throw new IllegalStateException();
             for (int i=0; i<count; i++) {

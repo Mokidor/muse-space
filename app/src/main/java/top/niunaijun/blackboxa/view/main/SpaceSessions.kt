@@ -36,6 +36,29 @@ internal object SpaceSessions {
     private var pending: Session? = null
     fun idle() = pending == null
 
+    // Main looper only. A fixed vocabulary, with no titles, URIs, IDs,
+    // account details or wall-clock timestamps. Never written to disk.
+    private val events = java.util.ArrayDeque<String>()
+    private fun note(code: String) {
+        if (events.size == 12) events.removeFirst()
+        events.addLast(code)
+        android.util.Log.i("MuseDual","event=space_" + code)
+    }
+    fun recentChecks(): String = events.joinToString("\n").ifEmpty { "No checks in this process." }
+
+    fun takeOver(source: String, user: Int): Boolean {
+        val old = pending ?: return true
+        // Repeated taps while this exact document is still launching
+        // cannot safely create a second instance or reset its deadline.
+        if (old.source == source && old.user == user && old.state.pending()) {
+            note("already_opening")
+            return false
+        }
+        note("superseded")
+        old.finish(false)
+        return idle()
+    }
+
     fun recent(source: String) = recent?.source == source
 
     @RequiresApi(34)
@@ -79,7 +102,13 @@ internal object SpaceSessions {
             check(pending == null)
             pending = this
             val current = ++attempt
-            main.postDelayed({ if (pending === this && current == attempt) finish(false) },ms)
+            note(if (ticket != null) "resume" else if (grant != null) "launch" else "remember")
+            main.postDelayed({
+                if (pending === this && current == attempt) {
+                    note("wait_expired")
+                    finish(false)
+                }
+            },ms)
         }
 
         fun finish(success: Boolean) {
@@ -95,8 +124,11 @@ internal object SpaceSessions {
             retry = if (success) null else grant
             ticket = null
             pending = null
-            runner?.close()
+            val prior = runner
             runner = null
+            prior?.close()
+            if (success) note("verified")
+            else if (prior != null) note(prior.outcome)
             grant = null
             enroll = null
             observing = false
@@ -322,12 +354,32 @@ internal object SpaceSessions {
             }
         }
         if (s.state.phase == Phase.VISIBLE || s.state.phase == Phase.RESTORING) {
+            // A lost STOP report can leave a real stopped task marked
+            // visible. Never infer STOP from a tap, timeout or task list.
+            // Ask the exact guest, then revalidate the host and task again.
+            if (Build.VERSION.SDK_INT >= 34 && !rejoin && s.retry != null &&
+                    s.state.phase == Phase.VISIBLE && s.user == user && ready() &&
+                    s.task(host,true) != null) {
+                val snapshot = DualBinding.forObservation(CHANNEL,s.state,s.key,s.proxy,null,null)
+                val stopped = withTimeoutOrNull(500) {
+                    DualLab.confirmSession(snapshot,s.observer.binder,null)
+                } == true
+                if (!ready() || !idle() || sessions[source] !== s) return true
+                if (stopped && s.state.phase == Phase.VISIBLE && s.task(host,true) != null &&
+                    snapshot.confirms(s.state.task,user,s.state.process,s.state.instance)) {
+                    check(s.state.accept(DualWatch.STOPPED,snapshot.task,user,
+                        snapshot.process,snapshot.instance,null) == "stopped")
+                    s.remember()
+                    note("stop_confirmed")
+                }
+            }
             for (pass in 0..30) {
                 if (s.state.phase == Phase.BACKGROUND || s.state.phase == Phase.INVALID) break
                 delay(32)
             }
         }
         if (s.state.phase != Phase.BACKGROUND) {
+            note("not_stopped")
             hint(host,"Press Home in the target Space, then tap this shortcut again.")
             return true
         }
@@ -369,6 +421,7 @@ internal object SpaceSessions {
             }
         }
         if (!available || !valid()) {
+            note("task_unverified")
             if (ready()) hint(host,"Could not verify the original task. Check your recent apps.")
             return true
         }
@@ -460,6 +513,7 @@ internal object SpaceSessions {
                     s.enroll = life
                     s.waitForProof(8000)
                 } else if (learning) hint(host,"Could not verify Muse. Restore is still off.")
+                if (retry == null && !learning) note("resume_only")
                 task.moveToFront()
                 s.timeout(8000)
             } catch (e: Exception) {
