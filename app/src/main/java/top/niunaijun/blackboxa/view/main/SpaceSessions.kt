@@ -148,7 +148,10 @@ internal object SpaceSessions {
             fun live() = pending === this && current == attempt && observing && sessions[source] === this &&
                 b.confirms(state.task,user,state.process,state.instance) && state.phase == Phase.VISIBLE &&
                 runCatching { task(app,true) != null && SessionRecovery.safe(app,user,source) }.getOrDefault(false)
-            check(live())
+            if (!live()) {
+                note("task_unverified")
+                return finish(false)
+            }
             val life = enroll
             if (life != null) {
                 SessionRecovery.observe(app,source,b,life,observer.binder,resume,::live,::finish)
@@ -159,7 +162,10 @@ internal object SpaceSessions {
             val run = ColdDirect.Run(ColdDirect(prior),0,null,ColdDirect.Timeline())
             runner = run
             run.begin(app,b,observer.binder,resume,null,::live,{ end ->
-                main.postDelayed({ if (runner === run) finish(false) },
+                main.postDelayed({ if (runner === run) {
+                    note("reply_timeout")
+                    finish(false)
+                } },
                     maxOf(0L,end-SystemClock.elapsedRealtime()))
             }) { next,_ ->
                 if (runner === run) finish(runCatching {
@@ -196,8 +202,15 @@ internal object SpaceSessions {
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
                     if (event == "resumed" || event == "restored") {
-                        try { observe(message.data.getBinder("resume")) } catch (_: Exception) { finish(false) }
-                    } else if (event != "created") finish(false)
+                        if (observing) note("resumed_again")
+                        try { observe(message.data.getBinder("resume")) } catch (_: Exception) {
+                            if (runner == null) note("observe_failed")
+                            finish(false)
+                        }
+                    } else if (event != "created") {
+                        note(if (event == "stopped") "stopped" else "session_lost")
+                        finish(false)
+                    }
                 }
                 if (state.phase == Phase.INVALID) {
                     if (Build.VERSION.SDK_INT >= 34) runCatching { recordExit(message) }

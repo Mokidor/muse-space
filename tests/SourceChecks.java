@@ -303,6 +303,69 @@ public final class SourceChecks {
                 for(var node:nodes){node.clickable=false;node.enabled=false;node.action=false;}
             if(mode.equals("extraBootPartial")) TabChecks.tree(g.window.decor,nodes[i]);
             if(mode.equals("extraBootFrame")) g.window.decor.frameDelay=16;
+            if(mode.startsWith("extraBegin")){
+                String test=mode.substring("extraBegin".length());
+                int delay=switch(test){
+                    case "Cold" -> 3400;
+                    case "Slow" -> 7400;
+                    case "Expired" -> 9200;
+                    case "Input","Focus","Window","Stop","Supersede" -> 900;
+                    default -> 0;
+                };
+                android.os.Messenger.beginDelay=delay;
+                DualWatch.event(g,1);
+                if(test.equals("Grant")){
+                    var f=new java.io.File(host.getNoBackupFilesDir(),"space-restore-v1-7-"+pin.action.substring(pin.action.lastIndexOf('.')+1));
+                    PermitChecks.corrupt(f.toPath());
+                }
+                if(test.equals("Task"))card.info.numActivities=2;
+                if(test.equals("Scan")||test.equals("NoAck"))TabChecks.tree(g.window.decor,nodes[0]);
+                if(test.equals("NoAck"))android.os.Messenger.dropStarted=true;
+                if(test.equals("BadAck"))android.os.Messenger.tamperStarted=true;
+                DualWatch.event(g,2);
+                if(test.equals("Input"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                if(test.equals("Focus"))g.window.callback.onWindowFocusChanged(false);
+                if(test.equals("Window"))g.window.setCallback(null);
+                if(test.equals("Supersede")){
+                    assert start(original[3].target).finished && Activity.launched.size()==2 && !extra.idle();
+                    android.os.Handler.advance(2500);
+                    assert !extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0:extra.recentChecks();
+                    assert extra.recentChecks().contains("superseded");
+                    System.out.println("PASS previous BEGIN cannot authorize a late action");return;
+                }
+                if(test.equals("Stop")||test.equals("Scan")||test.equals("NoAck")){
+                    android.os.Handler.advance(test.equals("Stop")?200:2000);
+                    android.os.Messenger.dropReports=true;DualWatch.paused(g);
+                    android.os.Messenger.dropReports=false;DualWatch.event(g,3);
+                }
+                if(test.equals("Cold")||test.equals("Slow")||test.equals("BadAck")){
+                    if(delay>0) {
+                        android.os.Handler.advance(delay-1);
+                        assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                    }
+                    android.os.Handler.advance(1100);
+                    assert nodes[i].clicks==1:extra.recentChecks()+android.util.Log.timeline;
+                    tabs(g,i,5);android.os.Handler.advance(29000);
+                    assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==1;
+                    assert extra.recentChecks().equals("launch\nverified"):extra.recentChecks();
+                }else{
+                    android.os.Handler.advance(11000);
+                    String reason=switch(test){
+                        case "Expired" -> "guard_timeout";
+                        case "Input" -> "early_input";
+                        case "Focus" -> "early_focus_loss";
+                        case "Window" -> "window_changed";
+                        case "Task" -> "task_unverified";
+                        case "Grant" -> "grant_changed";
+                        case "Scan" -> "scan_pending";
+                        case "NoAck","Stop" -> "begin_pending";
+                        default -> throw new AssertionError(test);
+                    };
+                    assert extra.idle() && extra.recentChecks().endsWith(reason):extra.recentChecks()+android.util.Log.events;
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                }
+                System.out.println("PASS "+mode+" "+extra.recentChecks().replace("\n","/"));return;
+            }
             if(mode.startsWith("extraLate")){
                 boolean commit=mode.endsWith("Commit");
                 android.os.Messenger.deferCold=commit;

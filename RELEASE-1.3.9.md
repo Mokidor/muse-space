@@ -1,12 +1,36 @@
-# Muse Space 1.3.8 打包与验证
+# Muse Space 1.3.9 打包与验证
 
-请直接用压缩包里的 muse-space 目录构建。目标为 com.local.musespace，versionName 1.3.8，versionCode 438，arm64-v8a，入口 WelcomeActivity。请使用 :app:assembleRelease。调试变体 .dev 不开启这条直达路径。保留原包名和原签名，先复核 1.1.8 的独有改动，再安排覆盖测试。不要卸载已有应用或清除数据。诊断版 .spacetrace 的图标、任务、账号和授权不迁移。
+请直接用压缩包里的 muse-space 目录构建。目标为 com.local.musespace，versionName 1.3.9，versionCode 439，arm64-v8a，入口 WelcomeActivity。请使用 :app:assembleRelease。调试变体 .dev 不开启这条直达路径。保留原包名和原签名，先复核 1.1.8 的独有改动，再安排覆盖测试。不要卸载已有应用或清除数据。诊断版 .spacetrace 的图标、任务、账号和授权不迁移。
 
 ## 添加快捷方式
 
 在任一 Muse 分身中打开目标 Space，点菜单里的 **Add shortcut**，按 Android 提示确认添加。回到桌面直接点新图标。每个分身分别操作，正常情况下不需要先去容器设置、不需要第二个 Space，也不需要点“记住此页”。请保留已经正常工作的图标。普通分身图标仍然只打开应用。
 
 若旧图标从未记住目标，最直接的验证方式是只从桌面移除这一个失效图标，再从对应分身里的目标页添加。若保留原图标，先在它打开的窗口中进入目标，按 Home 后再点原图标，可以选择“Remember and open”。这项确认只给缺少有效添加记录的图标使用。不要为新图标先清除分身记录。换号前仍须单独清除本分身记录。
+
+## 1.3.9 的变化
+
+基于 1.3.8（438），目标为 Android 14 及以上的独立 Space 图标。升级后保留原图标、恢复授权及登录数据。先不要点 Reset shortcut。主界面、普通分身入口及 Help 默认内容没有增加设置项。
+
+- 修复新任务首次恢复时，容器核对请求稍晚就错过接收窗口的问题。1.3.8 的测试替身让请求延迟 3.4 秒到达，原窗口在第 3 秒已经停止接收。用户返回后显示 launch / no_reply。1.3.9 仅在新独立任务的首次恢复中将接收上限调整到 8.5 秒。无需等待满 8.5 秒，收到后立即处理。不改变原来标签校验时限、遮罩时长、后台恢复和旧 A/B 图标时限。核对期间用户输入、失焦或离开窗口时仍然停止。
+- 1.3.8 中 no_reply 是初始状态。缺少有效回执、开始前本地校验失败、用户切到后台等多种路径都可能留下该结果。仅据截图不能确定真机原因。新版记录核对请求是否到达原窗口。这个回执不能延长时限、选择标签或代替授权。沿用原有 URI、分身、系统图标和原任务身份检查。
+- 复测时保留原图标，点一次后等底部图标加载。若仍停在 Main Chat，先记下大约等了几秒，再按 Home，打开 Muse Space 的 Help 长按版本号。请在管理进程仍存活时查看。只需分享诊断弹窗，避免包含聊天或账户信息。
+
+| 最近的检查事件 | 含义 |
+|---|---|
+| launch / resume | 发起新任务核对或恢复旧任务 |
+| begin_pending | 结束时未收到窗口开始核对的有效回执，不能单凭它断定消息丢失 |
+| scan_pending | 原窗口已收到请求，结束时尚未提交选择 |
+| stopped / session_lost / resumed_again | 核对未完成时退到后台、失去原会话或收到另一次恢复通知 |
+| guard_timeout / begin_expired | 首次接收窗口或请求已过期 |
+| early_input / early_focus_loss / window_changed | 开始前收到输入、窗口失焦或窗口回调变化 |
+| task_unverified / task_changed | 任务或当前页面的启动前检查未通过 |
+| grant_changed | 现有恢复凭据未通过重新核对，可能涉及原任务、分身或记录变化 |
+| begin_rejected / begin_send_failed / begin_error | 窗口拒绝接收、请求发送失败或接收时异常 |
+| reply_timeout | 原核对时限用完 |
+| verified | 目标通过核对，最终落点仍以手机显示为准 |
+
+以下旧版本说明供追溯，以当前版本行为为准。
 
 ## 1.3.8 的变化
 
@@ -85,7 +109,7 @@
 
 ## 新电脑构建
 
-解压源码包后进入 muse-space。也可以把累计补丁应用到原始 git archive 的 muse-space 根目录。基线为 c4daed9ad1783a2ebb534db86551064deaf0b962，1.1.0 (411)，764 文件。对原附件保留原始行尾，先运行 git -c core.whitespace=cr-at-eol apply --check ../MuseSpace-1.3.8.patch，确认成功后去掉 --check 再运行一次。不要叠加之前的诊断补丁，也不要直接套在未知 1.1.8 源码上。
+解压源码包后进入 muse-space。也可以把累计补丁应用到原始 git archive 的 muse-space 根目录。基线为 c4daed9ad1783a2ebb534db86551064deaf0b962，1.1.0 (411)，764 文件。对原附件保留原始行尾，先运行 git -c core.whitespace=cr-at-eol apply --check ../MuseSpace-1.3.9.patch，确认成功后去掉 --check 再运行一次。不要叠加之前的诊断补丁，也不要直接套在未知 1.1.8 源码上。
 
 需要 JDK 21、Gradle 8.14.5（含 wrapper）、Android SDK Platform 35、Build Tools 35.0.0、NDK 29.0.13846066 (r29-beta3)、Python 3.10+。设置 JAVA_HOME、ANDROID_HOME，将 JDK 的 bin 放入 PATH。NDK 可从原 Android 官方 r29-beta3 工具包解压至 SDK 的 ndk/29.0.13846066 目录，核对 source.properties。未捆绑工具链或依赖缓存。新电脑首次构建需具备这些依赖，或由原发布环境提供。Linux、macOS 或 WSL 可执行下列命令。Windows 原生使用 gradlew.bat 和对应 SDK 工具。
 
@@ -102,7 +126,7 @@ Cloud 只使用已有缓存。离线构建命令如下，因本机缓存缺少�
 
     bash gradlew --offline --max-workers=3 -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8 -XX:ActiveProcessorCount=4" :app:assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
 
-候选在 app/build/outputs/apk/release/MuseSpace-1.3.8-UNSIGNED.apk。release 不读取签名配置，不回退到 debug。CI 只允许手动编译，未配置自动发布。debug 使用独立 .dev 后缀，不能替代正式包。
+候选在 app/build/outputs/apk/release/MuseSpace-1.3.9-UNSIGNED.apk。release 不读取签名配置，不回退到 debug。CI 只允许手动编译，未配置自动发布。debug 使用独立 .dev 后缀，不能替代正式包。
 
 ## 在原发布环境签名
 
@@ -114,15 +138,15 @@ Cloud 只使用已有缓存。离线构建命令如下，因本机缓存缺少�
 
 在原发布机用安全配置提供 MUSE_KEYSTORE_FILE、MUSE_KEY_ALIAS、MUSE_KEYSTORE_PASSWORD、MUSE_KEY_PASSWORD。脚本只在签名时读取这些环境变量。先校验来自可信交接记录的 SHA-256。示例假定旧包和未签名 APK 都在源码目录上一级。EXPECTED 为已审核的未签名 APK 的 SHA-256，勿使用签名证书摘要。
 
-    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.8-UNSIGNED.apk ../MuseSpace-1.3.8-signed.apk --sha256 "$EXPECTED" --check-only
-    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.8-UNSIGNED.apk ../MuseSpace-1.3.8-signed.apk --sha256 "$EXPECTED"
-    "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs ../MuseSpace-1.3.8-signed.apk
+    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.9-UNSIGNED.apk ../MuseSpace-1.3.9-signed.apk --sha256 "$EXPECTED" --check-only
+    python3 tools/sign_candidate.py ../1.1.8_release.apk ../MuseSpace-1.3.9-UNSIGNED.apk ../MuseSpace-1.3.9-signed.apk --sha256 "$EXPECTED"
+    "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs ../MuseSpace-1.3.9-signed.apk
 
-脚本校验旧包、候选摘要、包名、版本、入口、ABI 和对齐，签名前先用 keytool 导出公有证书并核对摘要，签名后再次核对唯一签名人。任何不符即停。脚本不会安装、上传或覆盖文件。不要卸载旧包来解决签名不匹配。1.3.8 升级后不能假定可无损降级到 419。
+脚本校验旧包、候选摘要、包名、版本、入口、ABI 和对齐，签名前先用 keytool 导出公有证书并核对摘要，签名后再次核对唯一签名人。任何不符即停。脚本不会安装、上传或覆盖文件。不要卸载旧包来解决签名不匹配。1.3.9 升级后不能假定可无损降级到 419。
 
 ## 复核与真机验收
 
-1. 由原打包方核对升级签名和差异。保留原图标、分身和登录数据，帮助页应显示 1.3.8（438）。
+1. 由原打包方核对升级签名和差异。保留原图标、分身和登录数据，帮助页应显示 1.3.9（439）。
 2. 从手机桌面打开左侧图标。出现目标内容后先不点页面，直接用系统边缘返回，检查是否一次回到桌面。再点原图标，在内容出现后立即、约半秒和约一秒时分别侧滑返回。检查是否一次回桌面、是否仍看到聊天、是否弹出错误。若系统返回到其他应用，记录此前前台任务。
 3. 进入详情页、打开菜单、输入框或切换标签，再返回。确保内部导航正常。启动三点画面时轻触一次，检查下面的控件没有误触。
 4. 在第二个和第三个 Space 交替测试。显示内容后立即滑动或返回，检查有无错误提示。另测重启后打开第一个图标，在目标内容出现后不触屏等待三秒再侧滑返回，检查能否一次回桌面。再在目标页直接 Home 以及先返回聊天再 Home，两种情况分别重开。已在目标时不应重复选择。

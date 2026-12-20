@@ -49,7 +49,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
         private val token = Binder()
         var seenBeforeInput = false
             private set
-        var outcome = "no_reply"
+        var outcome = "begin_setup"
             private set
         private var closed = false
         private var sent = false
@@ -89,10 +89,17 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                 if (closed) return@Handler true
                 try {
                     val r = m.data
-                    if (m.what == DualWatch.COLD_FAIL) {
+                    if (m.what == DualWatch.COLD_STARTED || m.what == DualWatch.COLD_FAIL) {
                         if (m.arg1 == b.task && m.arg2 == b.user && r.getInt("slot",-1) == i &&
                             r.getBinder("grant") === token && r.getBinder("resume") === resume &&
                             r.getBinder("process") === b.process && r.getBinder("instance") === b.instance) {
+                            if (m.what == DualWatch.COLD_STARTED) {
+                                // Diagnostic only. Never extend a timeout, open a tab
+                                // or authorize a response from this acknowledgment.
+                                if (grant.extra != null && challenge == null && outcome == "begin_pending")
+                                    outcome = "scan_pending"
+                                return@Handler true
+                            }
                             val stopKind = r.getInt("stopKind",0).takeIf { it in 1..7 } ?: 0
                             seenBeforeInput = stopKind == 1 && challenge != null && r.getInt("targetSeen",0) == 1
                             outcome = when (r.getInt("stopDetail",0)) {
@@ -101,6 +108,13 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                 3 -> "row_changed"
                                 4 -> "tab_not_selected"
                                 5 -> "not_ready"
+                                6 -> "guard_timeout"
+                                7 -> "early_input"
+                                8 -> "early_focus_loss"
+                                9 -> "window_changed"
+                                10 -> "begin_rejected"
+                                11 -> "begin_expired"
+                                12 -> "begin_error"
                                 else -> when (stopKind) {
                                     1 -> "input"
                                     2 -> "window_left"
@@ -178,7 +192,12 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                 }
                 true
             }
-            check(valid())
+            outcome = "task_changed"
+            check(SystemClock.elapsedRealtime() < until && active())
+            outcome = "grant_changed"
+            check(grant.valid(app))
+            outcome = "begin_expired"
+            check(SystemClock.elapsedRealtime() < until)
             start = SystemClock.elapsedRealtime()
             hard = minOf(deadline,start + when {
                 grant.extra != null -> DualWatch.Budget.DOCUMENT
@@ -189,18 +208,24 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
             until = hard
             arm(minOf(deadline,hard+500L))
             timeline.mark("begin")
-            destination.send(envelope(DualWatch.COLD_BEGIN).apply {
-                data.putBinder("endpoint",top.niunaijun.blackbox.ColdWindowService.ENDPOINT)
-                data.putLong("timingOrigin",timeline.origin)
-                replyTo = Messenger(handler)
-                data.putBinder("observer",observer)
-                data.putString("key",b.key)
-                data.putString("markScope",grant.extra?.scope ?: b.icon.scope.toString())
-                data.putByteArray("desired",grant.ids[i])
-                data.putByteArray("alternate",grant.ids[1-i])
-                if (staged) data.putLong("initStart",start)
-                data.putLong("end",hard)
-            })
+            outcome = "begin_pending"
+            try {
+                destination.send(envelope(DualWatch.COLD_BEGIN).apply {
+                    data.putBinder("endpoint",top.niunaijun.blackbox.ColdWindowService.ENDPOINT)
+                    data.putLong("timingOrigin",timeline.origin)
+                    replyTo = Messenger(handler)
+                    data.putBinder("observer",observer)
+                    data.putString("key",b.key)
+                    data.putString("markScope",grant.extra?.scope ?: b.icon.scope.toString())
+                    data.putByteArray("desired",grant.ids[i])
+                    data.putByteArray("alternate",grant.ids[1-i])
+                    if (staged) data.putLong("initStart",start)
+                    data.putLong("end",hard)
+                })
+            } catch (e: Exception) {
+                outcome = "begin_send_failed"
+                throw e
+            }
             timeline.mark("begin_sent")
         }
     }

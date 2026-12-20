@@ -22,7 +22,9 @@ public final class DualWatch {
     public static final int READ_MARKS = 11, MARKS = 12;
     public static final int COLD_BEGIN = 13, COLD_READY = 14, COLD_COMMIT = 15, COLD_DONE = 16;
     public static final int COLD_RELEASE = 17, COLD_FAIL = 18;
-    public static final int COLD_GAP = 19, COLD_CONTINUE = 20;
+    public static final int COLD_GAP = 19, COLD_CONTINUE = 20, COLD_STARTED = 21;
+    // Read-only status for this resume. It is not a grant or a saved proof.
+    private int guardStop;
     // Shared elapsed-time bounds for one restart request only. A blank
     // frame, focus callback, ACK or repeated message never renews the clock.
     public static final class Budget {
@@ -184,7 +186,7 @@ public final class DualWatch {
         final Runnable expire = () -> {
             if (guard != this || series != null) return;
             if (coldRun != null) coldRun.fail("guard_timeout");
-            else if (link != null) Log.i("MuseDual","event=guard_timeout");
+            else { guardStop = 6; if (link != null) Log.i("MuseDual","event=guard_timeout"); }
             releaseGuard();
         };
         InputGuard(android.view.Window w, IBinder key) {
@@ -199,7 +201,7 @@ public final class DualWatch {
         void interrupt() {
             if (guard != this) return;
             if (coldRun != null) coldRun.fail("input");
-            else if (link != null) Log.i("MuseDual","event=guard_input");
+            else { guardStop = 7; if (link != null) Log.i("MuseDual","event=guard_input"); }
             if (series != null) series.interrupted();
             releaseGuard();
         }
@@ -249,7 +251,7 @@ public final class DualWatch {
             if (!focus) disarm();
             if (!focus && guard == this) {
                 if (coldRun != null) coldRun.fail("focus_lost");
-                else if (link != null) Log.i("MuseDual","event=guard_focus");
+                else { guardStop = 8; if (link != null) Log.i("MuseDual","event=guard_focus"); }
                 endSeries();
             }
             super.onWindowFocusChanged(focus);
@@ -277,7 +279,13 @@ public final class DualWatch {
         try {
             guard = new InputGuard(a.getWindow(), key);
             a.getWindow().setCallback(guard);
-            probe.postDelayed(guard.expire, 3000);
+            guardStop = 0;
+            // Only a newly claimed independent document has a cold manager
+            // handshake here. Keep observing input while BEGIN is in transit.
+            // No artificial delay, re-arming or change to the scan deadline.
+            boolean coldDocument = measureResume && key == resume &&
+                    document != null && document.startsWith("ms-space-");
+            probe.postDelayed(guard.expire, coldDocument ? Budget.FIRST : 3000L);
         } catch (Exception | LinkageError ignored) { releaseGuard(); }
     }
 
@@ -462,6 +470,28 @@ public final class DualWatch {
         return false;
     }
 
+    // This reply can only report progress or failure on the original
+    // document channel. It never conveys a challenge or page identifier.
+    private void reportBegin(Message request, int detail) {
+        try {
+            if (document == null || !document.startsWith("ms-space-") ||
+                    request.replyTo == null || active.get(request.arg1) != this ||
+                    request.arg2 != BActivityThread.getUserId()) return;
+            android.os.Bundle in = request.getData();
+            IBinder token = in.getBinder("grant");
+            if (token == null || resume == null || in.getBinder("resume") != resume ||
+                    in.getBinder("process") != process || in.getBinder("instance") != instance ||
+                    in.getBinder("observer") != host.getBinder() || !document.equals(in.getString("key")) ||
+                    in.getInt("slot",-1) != 0) return;
+            Message status = message(request.arg1,detail == 0 ? COLD_STARTED : COLD_FAIL);
+            status.getData().putBinder("grant",token);
+            status.getData().putBinder("resume",resume);
+            status.getData().putInt("slot",0);
+            if (detail != 0) status.getData().putInt("stopDetail",detail);
+            request.replyTo.send(status);
+        } catch (Exception | LinkageError ignored) { Log.i("MuseDual","event=begin_status_failed"); }
+    }
+
     // Answer a one-shot challenge on the guest main thread, without inspecting the screen.
     private boolean check(Message request) {
         if (request.what == COLD_CONTINUE) {
@@ -494,6 +524,9 @@ public final class DualWatch {
                         host.getBinder() != data.getBinder("observer") || document == null ||
                         !document.equals(data.getString("key"))) {
                     Log.i("MuseDual","event=begin_rejected");
+                    if (!consumed && coldRun == null)
+                        reportBegin(request,guardStop != 0 ? guardStop :
+                                (a != null && g != null && !g.current(a) ? 9 : 10));
                     return true;
                 }
                 consumed = true;
@@ -503,6 +536,7 @@ public final class DualWatch {
                 // Independent of a blocked Looper. Never arm a stale request.
                 if (left <= 0 || left > (document.startsWith("ms-space-") ? Budget.DOCUMENT : Budget.HARD) ||
                         !probe.postDelayed(g.expire,left+1000)) {
+                    reportBegin(request,11);
                     endSeries();
                     return true;
                 }
@@ -528,9 +562,11 @@ public final class DualWatch {
                 coldRun.entrance = g.entrance;
                 coldRun.parkedResume = g.parkedResume;
                 coldRun.newRoot = g.newRoot;
+                reportBegin(request,0);
                 coldRun.begin();
             } catch (Exception | LinkageError ignored) {
                 Log.i("MuseDual","event=begin_error");
+                reportBegin(request,12);
                 endSeries();
             }
             return true;
