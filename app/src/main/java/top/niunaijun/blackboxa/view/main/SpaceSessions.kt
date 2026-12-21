@@ -47,6 +47,12 @@ internal object SpaceSessions {
     }
     fun recentChecks(): String = events.joinToString("\n").ifEmpty { "No checks in this process." }
 
+    private var previousHint: Toast? = null
+    fun dismissHint() {
+        previousHint?.cancel()
+        previousHint = null
+    }
+
     fun takeOver(source: String, user: Int): Boolean {
         val old = pending ?: return true
         // Repeated taps while this exact document is still launching
@@ -266,19 +272,34 @@ internal object SpaceSessions {
             })
         }
 
+        var taskFailure = "task_changed"
+            private set
+
         fun task(host: Context, visible: Boolean = false): ActivityManager.AppTask? {
-            if (!live() || state.phase != (if (visible) Phase.VISIBLE else Phase.BACKGROUND) || !document.matches(key) ||
-                proxy.packageName != host.packageName) return null
-            val tasks = host.getSystemService(ActivityManager::class.java).appTasks
-            val matches = tasks.map { it to requireNotNull(it.taskInfo) }.filter { (_,info) ->
-                info.taskId == state.task || info.baseIntent?.identifier == key
+            fun reject(code: String): ActivityManager.AppTask? {
+                taskFailure = code
+                return null
             }
-            val (task,info) = matches.singleOrNull() ?: return null
-            val base = info.baseIntent ?: return null
-            if (info.taskId != state.task || !info.isRunning || info.numActivities != 1 ||
-                base.identifier != key || base.component != proxy || base.data != null ||
-                base.action != null || base.flags and Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS != 0 ||
-                (info.topActivity != null && info.topActivity != proxy)) return null
+            if (!live()) return reject("guest_gone")
+            if (state.phase != (if (visible) Phase.VISIBLE else Phase.BACKGROUND) || !document.matches(key) ||
+                proxy.packageName != host.packageName) return reject("task_changed")
+            val matches = try {
+                host.getSystemService(ActivityManager::class.java).appTasks.map {
+                    it to requireNotNull(it.taskInfo)
+                }.filter { (_,info) -> info.taskId == state.task || info.baseIntent?.identifier == key }
+            } catch (_: RuntimeException) {
+                return reject("task_unreadable")
+            }
+            val (task,info) = matches.singleOrNull() ?:
+                return reject(if (matches.isEmpty()) "task_missing" else "task_duplicate")
+            val base = info.baseIntent ?: return reject("task_base")
+            if (info.taskId != state.task || base.identifier != key || base.component != proxy ||
+                base.data != null || base.action != null ||
+                base.flags and Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS != 0) return reject("task_base")
+            if (!info.isRunning) return reject("task_inactive")
+            if (info.numActivities != 1) return reject("task_stack")
+            if (info.topActivity != null && info.topActivity != proxy) return reject("task_top")
+            taskFailure = "task_changed"
             return task
         }
     }
@@ -293,7 +314,10 @@ internal object SpaceSessions {
         return ok && cleared
     }
 
-    private fun hint(host: Context,msg: String) = Toast.makeText(host,msg,Toast.LENGTH_LONG).show()
+    private fun hint(host: Context,msg: String) {
+        dismissHint()
+        previousHint = Toast.makeText(host.applicationContext,msg,Toast.LENGTH_LONG).also { it.show() }
+    }
 
     // CHECK is read-only here. Only the original guest Binder can attest
     // a finish missed by a dead observer. Absence from recents is insufficient.
@@ -443,9 +467,13 @@ internal object SpaceSessions {
                     create(host,source,user,ready,exit)
                     return true
                 }
+                // The guest exchange may span a late Android task update.
+                // A fresh snapshot still has to pass every original check.
+                if (recovered == null && valid() && idle()) available = s.task(host) != null
             }
         }
         if (!available || !valid()) {
+            note(s.taskFailure)
             note("task_unverified")
             if (ready()) hint(host,"Could not verify the original task. Check your recent apps.")
             return true

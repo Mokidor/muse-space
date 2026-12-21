@@ -253,7 +253,7 @@ public final class DualWatch {
             if (entrance != null) entrance.close();
             if (landingGuard == this) {
                 landingGuard = null;
-                if (original.getCallback() == this) original.setCallback(delegate);
+                uninstall();
             }
         }
         final Runnable expire = () -> {
@@ -280,13 +280,21 @@ public final class DualWatch {
         boolean installed() {
             android.view.Window.Callback cb = original.getCallback();
             if (cb == this) return true;
-            if (!newRoot || document == null || !document.startsWith("ms-space-")) return false;
+            // Both first and challenged warm resumes can be wrapped by
+            // AndroidX after onResume. This does not confer new-root privileges.
+            if (entrance == null || document == null || !document.startsWith("ms-space-")) return false;
             for (int depth = 0; depth < 4 && cb != null; depth++) {
                 if (cb.getClass() != androidx.appcompat.view.WindowCallbackWrapper.class) return false;
                 cb = ((androidx.appcompat.view.WindowCallbackWrapper)cb).getWrapped();
                 if (cb == this) return true;
             }
             return false;
+        }
+        void uninstall() {
+            // Avoid stacking stale guards across repeated warm resumes.
+            // Restore only through exact, stateless forwarders ending at
+            // this guard. Never touch a replacement or a subclass.
+            if (installed()) original.setCallback(delegate);
         }
         boolean current(Activity a) {
             return guard == this && sameWindow(a) && installed();
@@ -364,7 +372,7 @@ public final class DualWatch {
             landingGuard = old;
         } else {
             old.disarm();
-            if (old.original.getCallback() == old) old.original.setCallback(old.delegate);
+            old.uninstall();
         }
     }
 
@@ -821,9 +829,15 @@ public final class DualWatch {
             Activity a = owner == null ? null : owner.get();
             IBinder challenge = request.getData().getBinder("exitChallenge");
             if (challenge != null) {
+                // The root can finish after STOP, when Android already returns
+                // -1 for getTaskId and the final lifecycle event cannot find us.
+                // Confirm only an actual finish of the original tracked owner.
+                boolean missedFinish = stopped && !resumed && active.get(id) == this &&
+                        a != null && a.isFinishing() && !a.isChangingConfigurations() &&
+                        (a.getTaskId() == id || a.getTaskId() == -1) && DualLife.current() != null;
                 boolean ended = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
-                        id >= 0 && finishedTask == id && finishedLife != null &&
-                        finishedLife.equals(DualLife.current()) && !active.containsKey(id) &&
+                        id >= 0 && (missedFinish || (finishedTask == id && finishedLife != null &&
+                        finishedLife.equals(DualLife.current()) && !active.containsKey(id))) &&
                         request.arg2 == BActivityThread.getUserId() &&
                         "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
                         document != null && document.startsWith("ms-space-") &&
@@ -832,6 +846,12 @@ public final class DualWatch {
                         instance == request.getData().getBinder("instance");
                 Message result = message(id, LOST);
                 if (ended) {
+                    if (missedFinish) {
+                        finishedLife = DualLife.current();
+                        finishedTask = id;
+                        active.remove(id);
+                        endSeries();
+                    }
                     result.getData().putBinder("exitChallenge",challenge);
                     result.getData().putString("endedKey",document);
                     result.getData().putString("endedLife",finishedLife);

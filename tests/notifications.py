@@ -98,12 +98,22 @@ stubs={
  public android.content.ServiceConnection last(){return last;}
 }''',
 'top.niunaijun.blackbox.BlackBoxCore':'''class BlackBoxCore {
+ public static BlackBoxCore get(){return new BlackBoxCore();}
+ public static android.os.IBinder binder;
+ public android.os.IBinder getService(String name){return binder;}
  static android.content.Context app=new android.content.Context();public static android.content.Context getContext(){return app;}
  public static String getHostPkg(){return "host";}}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
 'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static String ACTION_KEEP_ALIVE="keep";}',
-pkg+'.notification.IBNotificationManagerService': 'interface IBNotificationManagerService {'+methods+' abstract class Stub extends android.os.Binder implements IBNotificationManagerService{}}',
+'android.util.Log':'class Log {public static int w(String s,String m){return 0;}}',
+'top.niunaijun.blackbox.app.BActivityThread':'class BActivityThread {public static int getUserId(){return 1;}}',
+pkg+'.ServiceManager':'class ServiceManager {public static String NOTIFICATION_MANAGER="notification";}',
+'top.niunaijun.blackbox.fake.frameworks.BlackManager':'''abstract class BlackManager<S> {
+ protected abstract String getServiceName();
+ public S getService(){return null;}
+}''',
+pkg+'.notification.IBNotificationManagerService': 'interface IBNotificationManagerService {android.os.IBinder asBinder();'+methods+' abstract class Stub extends android.os.Binder implements IBNotificationManagerService{public android.os.IBinder asBinder(){return this;} public static IBNotificationManagerService asInterface(android.os.IBinder b){return (IBNotificationManagerService)b;}}}',
 pkg+'.notification.NotificationChannelManager':'class NotificationChannelManager {public static NotificationChannelManager get(){return null;}}',
 pkg+'.ISystemService':'interface ISystemService {void systemReady();}',
 pkg+'.user.BUserInfo':'class BUserInfo {public int id;public BUserInfo(int i){id=i;}}',
@@ -149,5 +159,5 @@ with TemporaryDirectory() as folder:
   namespace,cls=name.rsplit('.',1)
   (t/(cls+'.java')).write_text('package '+namespace+';\n'+imports+'\npublic '+body)
  files=[n/(c+'.java') for c in ['BNotificationManagerService','NotificationRoute','NotificationRecord','NotificationChecks']]
- subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',*files,root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
+ subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',*files,base/'fake/frameworks/BNotificationManager.java',root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests'],cwd=t,check=True,timeout=20)

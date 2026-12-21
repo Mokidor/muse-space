@@ -217,12 +217,12 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         String pkg = process.getPackageName();
         try {
             if (Build.VERSION.SDK_INT >= 24 && !mRealNotificationManager.areNotificationsEnabled()) {
-                record(Event.app_blocked);
+                record(Event.app_blocked,userId);
                 return;
             }
             if (Build.VERSION.SDK_INT >= 26 && !prepareChannel(notification, userId)) return;
         } catch (RuntimeException | LinkageError failure) {
-            record(Event.channel_failed);
+            record(Event.channel_failed,userId);
             return;
         }
         try {
@@ -236,9 +236,9 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             if (Build.VERSION.SDK_INT >= 23 && state.recent.size() > 256)
                 state.recent.remove(state.recent.iterator().next());
             // Android accepting a notification is not proof of display.
-            record(Event.submitted);
+            record(Event.submitted,userId);
         } catch (RuntimeException | LinkageError failure) {
-            record(Event.submit_failed);
+            record(Event.submit_failed,userId);
         }
     }
 
@@ -258,12 +258,12 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 mRealNotificationManager.createNotificationChannel(fallback);
                 channel = mRealNotificationManager.getNotificationChannel(id);
             }
-            if (channel == null) { record(Event.channel_failed); return false; }
+            if (channel == null) { record(Event.channel_failed,userId); return false; }
             if (channel.getImportance() == NotificationManager.IMPORTANCE_NONE ||
-                    groupBlocked(channel)) { record(Event.channel_blocked); return false; }
-            if (fields._check_mChannelId() == null) { record(Event.channel_failed); return false; }
+                    groupBlocked(channel)) { record(Event.channel_blocked,userId); return false; }
+            if (fields._check_mChannelId() == null) { record(Event.channel_failed,userId); return false; }
             fields._set_mChannelId(id);
-            if (!id.equals(notification.getChannelId())) { record(Event.channel_failed); return false; }
+            if (!id.equals(notification.getChannelId())) { record(Event.channel_failed,userId); return false; }
         }
         if (fields._check_mGroupKey() != null && fields.mGroupKey() != null)
             fields._set_mGroupKey(getBlackGroupId(fields.mGroupKey(), userId));
@@ -310,8 +310,8 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             String key = NotificationRoute.tag(pkg,userId,tag);
             mRealNotificationManager.cancel(key,id);
             getNotificationRecord(pkg,userId).recent.remove(Pair.create(key,id));
-            record(Event.cancelled);
-        } catch (RuntimeException failure) { record(Event.cancel_failed); }
+            record(Event.cancelled,userId);
+        } catch (RuntimeException failure) { record(Event.cancel_failed,userId); }
     }
 
     @Override
@@ -341,7 +341,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 it.remove();
             } catch (RuntimeException failure) { failed = true; }
         }
-        record(failed ? Event.cancel_failed : Event.cleared);
+        record(failed ? Event.cancel_failed : Event.cleared,userId);
     }
 
     @TargetApi(Build.VERSION_CODES.O)

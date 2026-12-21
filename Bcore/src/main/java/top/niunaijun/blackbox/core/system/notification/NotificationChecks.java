@@ -11,7 +11,7 @@ import top.niunaijun.blackbox.BlackBoxCore;
 /** The server is the only writer. No notification contents, tags, account or profile IDs. */
 public final class NotificationChecks {
     public enum Event {
-        daemon_started, foreground_failed, daemon_stopped, no_profiles, process_unavailable,
+        resume_bind, resume_bound, daemon_started, foreground_failed, daemon_stopped, no_profiles, process_unavailable,
         init_failed, bind_declined, bind_timeout, bind_invalid, bound, disconnected,
         retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
         channel_blocked, channel_failed, submitted, submit_failed, cancelled, cleared, cancel_failed
@@ -20,10 +20,13 @@ public final class NotificationChecks {
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static final ArrayDeque<Entry> queued = new ArrayDeque<>();
     private static boolean writing;
+    // Short random labels correlate events only within a server lifetime.
+    private static final java.util.Map<Integer,String> aliases = new java.util.HashMap<>();
     private static final class Entry {
+        final String alias;
         final long minute;
         final Event event;
-        Entry(long minute, Event event) { this.minute = minute; this.event = event; }
+        Entry(long minute, Event event, String alias) { this.alias = alias; this.minute = minute; this.event = event; }
     }
     private static File file(Context context) {
         return new File(context.getNoBackupFilesDir(), "notification-checks-v1");
@@ -33,14 +36,18 @@ public final class NotificationChecks {
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
-        if (entry.event == Event.cancelled || entry.event == Event.cleared)
-            entries.removeIf(old -> old.event == entry.event);
+        if (entry.event == Event.cancelled || entry.event == Event.cleared || entry.event == Event.resume_bound)
+            entries.removeIf(old -> old.event == entry.event && (old.alias.isEmpty() || old.alias.equals(entry.alias)));
         if (entries.size() == MAX) entries.removeFirst();
         entries.addLast(entry);
     }
 
-    public static synchronized void record(Event event) {
-        append(queued,new Entry(System.currentTimeMillis()/60000L, event));
+    public static void record(Event event) { record(event,-1); }
+
+    public static synchronized void record(Event event, int user) {
+        String alias = user < 0 ? "" : aliases.computeIfAbsent(user,
+                id -> java.util.UUID.randomUUID().toString().substring(0,6));
+        append(queued,new Entry(System.currentTimeMillis()/60000L, event,alias));
         if (writing) return;
         writing = true;
         try { WRITER.execute(NotificationChecks::flush); }
@@ -66,7 +73,7 @@ public final class NotificationChecks {
                     out.writeInt(history.size());
                     for (Entry row : history) {
                         out.writeLong(row.minute);
-                        out.writeUTF(row.event.name());
+                        out.writeUTF(row.event.name() + (row.alias.isEmpty() ? "" : "/" + row.alias));
                     }
                     out.flush();
                     store.finishWrite(stream);
@@ -84,23 +91,46 @@ public final class NotificationChecks {
             if (count < 0 || count > MAX) return entries;
             for (int i = 0; i < count; i++) {
                 long time = in.readLong();
-                Event event = Event.valueOf(in.readUTF());
-                if (time >= now - 1440 && time <= now) append(entries,new Entry(time, event));
+                String[] parts = in.readUTF().split("/",-1);
+                if (parts.length > 2 || (parts.length == 2 && !parts[1].matches("[a-f0-9]{6}"))) continue;
+                Event event = Event.valueOf(parts[0]);
+                if (time >= now - 1440 && time <= now) append(entries,new Entry(time, event,parts.length == 1 ? "" : parts[1]));
             }
         } catch (Exception ignored) { entries.clear(); }
         return entries;
+    }
+
+    // A dead service cannot log its own missing IPC. One timestamp only,
+    // independent of the server's single-writer history, no notification data.
+    private static File ipcFile(Context context) {
+        return new File(context.getNoBackupFilesDir(),"notification-ipc-failure");
+    }
+
+    public static void ipcFailed() {
+        try (FileOutputStream out = new FileOutputStream(ipcFile(BlackBoxCore.getContext()))) {
+            out.write(1);
+        } catch (Exception ignored) { }
     }
 
     public static String recent(Context context) {
         ArrayDeque<Entry> entries = read(file(context));
         StringBuilder text = new StringBuilder();
         long now = System.currentTimeMillis()/60000L;
-        while (!entries.isEmpty()) {
-            Entry e = entries.removeLast();
+        long failure = ipcFile(context).lastModified()/60000L;
+        while (!entries.isEmpty() || failure != 0 && failure <= now && failure >= now-1440) {
+
             if (text.length() != 0) text.append('\n');
+            if (failure > 0 && failure <= now && failure >= now-1440 &&
+                    (entries.isEmpty() || entries.peekLast().minute <= failure)) {
+                text.append(now-failure).append("m  ipc_failed");
+                failure = 0;
+                continue;
+            }
+            Entry e = entries.removeLast();
             text.append(Math.max(0L, now-e.minute)).append("m  ").append(
                     e.event == Event.cancelled ? "cancel_requested" :
                     e.event == Event.cleared ? "clear_requested" : e.event.name());
+            if (!e.alias.isEmpty()) text.append(" · ").append(e.alias);
         }
         return text.length() == 0 ? "No recent events" : text.toString();
     }

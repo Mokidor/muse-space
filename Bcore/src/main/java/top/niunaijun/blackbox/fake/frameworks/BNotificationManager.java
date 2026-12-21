@@ -4,6 +4,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
 import android.os.RemoteException;
+import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -77,9 +79,20 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void enqueueNotificationWithTag(int id, String tag, Notification notification) {
         try {
-            getService().enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
+            IBNotificationManagerService service = getService();
+            // The shared manager can return null during its cooldown after
+            // server replacement. Reacquire only BEFORE sending, never replay.
+            if (service == null || !service.asBinder().isBinderAlive()) {
+                service = IBNotificationManagerService.Stub.asInterface(
+                        BlackBoxCore.get().getService(getServiceName()));
+            }
+            if (service == null) {
+                NotificationChecks.ipcFailed();
+                return;
+            }
+            service.enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.ipcFailed();
         }
     }
 

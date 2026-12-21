@@ -196,7 +196,7 @@ public class BProcessManagerService implements ISystemService {
 
     private void onNotificationProcessExit(ProcessRecord record) {
         if (MuseProcesses.PKG.equals(record.getPackageName())) {
-            NotificationChecks.record(NotificationChecks.Event.process_ended);
+            NotificationChecks.record(NotificationChecks.Event.process_ended,record.userId);
             return;
         }
         BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);

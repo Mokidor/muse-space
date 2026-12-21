@@ -826,6 +826,8 @@ public final class SourceChecks {
                         if(mode.endsWith("FastForeign")) tabs(g,0,5);
                         int reads=v.queries.size();
                         DualWatch.event(g,2);
+                        if(mode.endsWith("FastWrapped"))
+                            g.window.setCallback(new androidx.appcompat.view.WindowCallbackWrapper(g.window.getCallback()));
                         android.os.Handler.advance(16);
                         if(mode.endsWith("FastToken") || mode.endsWith("FastOrder") || mode.endsWith("FastForeign")){
                             android.os.Handler.advance(9000);
@@ -1010,8 +1012,14 @@ public final class SourceChecks {
                     return;
                 }
                 for(int round=0;round<3;round++){
-                    if(!mode.equals("extraExitLost"))g.finish();
-                    DualWatch.event(g,mode.equals("extraExitLost")?4:3);
+                    if(mode.equals("extraExitDetached") && round==0){
+                        DualWatch.event(g,3);
+                        g.finish();g.task=-1;
+                        DualWatch.destroyed(g);
+                    }else{
+                        if(!mode.equals("extraExitLost"))g.finish();
+                        DualWatch.event(g,mode.equals("extraExitLost")?4:3);
+                    }
                     if(!mode.equals("extraExitStill"))am.tasks.remove(card);
                     if(mode.equals("extraExitReuse")){
                         var conflict=am.new AppTask();conflict.info.taskId=g.task;

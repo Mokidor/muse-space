@@ -108,11 +108,34 @@ public final class NotificationTests {
         for(int i=0;i<150;i++) {
             Thread.sleep(10);
             log=NotificationChecks.recent(ctx);
-            if(log.startsWith("0m  app_blocked")&&log.lines().count()==16)break;
+            if(log.startsWith("0m  app_blocked\n")&&log.lines().count()==16)break;
         }
         assert log.lines().count()==16 && log.lines().allMatch(line->line.matches("[01]m  (app_blocked|submitted)")):log;
         assert !log.contains("secret");
         pass("bounded and redacted local history");
+        NotificationChecks.record(NotificationChecks.Event.bound,1);
+        NotificationChecks.record(NotificationChecks.Event.submitted,1);
+        NotificationChecks.record(NotificationChecks.Event.bound,12);
+        for(int i=0;i<150;i++) {
+            Thread.sleep(10);
+            log=NotificationChecks.recent(ctx);
+            if(log.lines().filter(l->l.contains(" · ")).count()==3)break;
+        }
+        var labels=log.lines().limit(3).map(l->l.split(" · ")[1]).toList();
+        assert labels.get(0).matches("[a-f0-9]{6}") && labels.get(1).equals(labels.get(2)) &&
+            !labels.get(0).equals(labels.get(1)):log;
+        pass("anonymous profile correlation and separation");
+        var client=top.niunaijun.blackbox.fake.frameworks.BNotificationManager.get();
+        int size=nm.rows.size();
+        BlackBoxCore.binder=null;
+        client.enqueueNotificationWithTag(417,"private",new Notification());
+        assert nm.rows.size()==size && NotificationChecks.recent(ctx).contains("ipc_failed");
+        BlackBoxCore.binder=server;
+        client.enqueueNotificationWithTag(417,"private",new Notification());
+        assert nm.rows.size()==size+1;
+        assert !NotificationChecks.recent(ctx).contains("private");
+        pass("missing IPC diagnostic and one pre-send reacquisition");
+
     }
 
     static class Timer extends ScheduledThreadPoolExecutor {
@@ -201,6 +224,26 @@ public final class NotificationTests {
         f.time.advance(150);assert f.svc.count()==1;f.end();
         f=new Fixture();f.svc.mode(3);f.time.advance(1);f.end();
         pass("explicit stop and service shutdown cancel future retries");
+        f=new Fixture();f.svc.mode(1);f.time.advance(120);
+        assert f.svc.count()==4;
+        var stale=BProcessManagerService.p;
+        var live=BProcessManagerService.p=new ProcessRecord(1);
+        f.svc.mode(0);f.keeper.resumed(stale);assert f.svc.count()==4;
+        f.keeper.resumed(live);f.keeper.resumed(live);f.time.advance(300);
+        assert f.svc.count()==5 && BProcessManagerService.p==live;
+        var other=BProcessManagerService.p=new ProcessRecord(1);
+        f.keeper.resumed(other);assert f.svc.count()==6;
+        f.keeper.stop(1);f.keeper.resumed(other);f.time.advance(300);
+        assert f.svc.count()==6;
+        f.end();f.keeper.resumed(other);assert f.svc.count()==6;
+        pass("real resume restores exhausted or replaced binding once, stop respected");
+        f=new Fixture();f.time.advance(1);
+        BUserManagerService.users.add(new BUserInfo(12));
+        live=BProcessManagerService.p=new ProcessRecord(12);
+        f.keeper.resumed(live);f.keeper.resumed(live);
+        assert f.svc.count()==2 && BProcessManagerService.p==live;
+        f.end();
+        pass("late second profile resumes without restarting either guest");
     }
     public static void main(String[] args)throws Exception {
         try { rows();connections(); } catch(Throwable t){t.printStackTrace();System.exit(1);}

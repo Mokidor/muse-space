@@ -200,9 +200,11 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             return;
         }
         UserSpace userSpace = getOrCreateSpaceLocked(process.userId);
+        boolean current;
         synchronized (userSpace.mStack) {
-            userSpace.mStack.onActivityResumed(process.userId, token, process);
+            current = userSpace.mStack.onActivityResumed(process.userId, token, process);
         }
+        if (current && token != null) top.niunaijun.blackbox.core.system.DaemonService.onGuestResume(process);
     }
 
     @Override
