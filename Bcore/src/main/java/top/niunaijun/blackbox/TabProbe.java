@@ -1537,6 +1537,22 @@ final class TabProbe {
                 at = pos; selected = chosen; flags = bits; page = p.pageAt; windowId = p.window;
             }
             reason = "pair_changed";
+            // A complete row observed before registration can veto a
+            // changed row. Require exact equality even for an otherwise
+            // allowed insertion or role transition. Restart the full interval
+            // on this read, before sending any authorization request.
+            if (stage == 1 && p.window != windowId) {
+                if (!multi || !newRoot || windowId != -1 || p.window < 0 ||
+                        p.window != initialWindow || acted || pos != at || chosen != selected ||
+                        bits != flags || p.pageAt != page || !ready()) throw new IllegalStateException();
+                long now = SystemClock.elapsedRealtime();
+                if (now >= firstBy) { reason = "probe_timeout"; throw new IllegalStateException(); }
+                windowId = p.window;
+                checks = 0;
+                latePair = false;
+                candidateAt = now;
+                return;
+            }
             if (pos != at || p.window != windowId) throw new IllegalStateException();
             // On resume Muse can briefly expose the parked selection before
             // resetting to its idle row. Only before authorization, allow that
@@ -1752,16 +1768,26 @@ final class TabProbe {
                         initialWindow = p.window;
                         mark("focused");
                     }
-                    // A blank root can precede assignment of its accessibility
-                    // window ID. No tab, peer, selection or read credit may
-                    // cross this boundary. The real window token stays fixed.
+                    // Enabling a direct query can post the registration of this
+                    // very ViewRoot after our first read. The accessibility ID
+                    // is distinct from the real window binder held by ready().
                     if (p.window != initialWindow) {
                         checkDetail = 37;
-                        if (!multi || !newRoot || stage != 0 || initialWindow != -1 || p.window < 0 ||
-                                loading != null || order != null || checks != 0 || acted ||
-                                !blankUnassigned || !ready()) throw new IllegalStateException();
-                        initialWindow = p.window;
-                        blankUnassigned = false;
+                        if (!multi || !newRoot) checkDetail = 49;
+                        else if (stage > 1 || acted) checkDetail = 50;
+                        else if (initialWindow != -1) checkDetail = p.window < 0 ? 51 : 52;
+                        else if (p.window < 0) checkDetail = 53;
+                        else if (stage == 0 && (order != null || checks != 0 ||
+                                (!blankUnassigned && loading == null))) checkDetail = 54;
+                        else if (stage == 1 && (windowId != -1 || order == null)) checkDetail = 54;
+                        else if (ready()) {
+                            // Only -1 -> assigned, once. Keep all partial IDs,
+                            // roles and order as constraints, never as credit.
+                            initialWindow = p.window;
+                            blankUnassigned = false;
+                            mark(stage == 1 ? "assigned_row" : "assigned_loading");
+                        }
+                        if (initialWindow != p.window) throw new IllegalStateException();
                     }
                     reason = "walk_failed";
                     p.walk(root,0);

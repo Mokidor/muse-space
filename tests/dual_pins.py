@@ -412,7 +412,7 @@ stubs = {
        "mark_role|mark_source|not_selected|page_attached|pair_changed|pending_review|post_changed|probe_error|probe_timeout|" +
        "gap_plain_zero|gap_plain_one|gap_page_zero|gap_page_one|gap_recovered|gap_timeout|gap_read|gap_wait|gap_no_reply|gap_invalid|" +
        "query_close|queue_failed|queue_late|refresh_failed|release_failed|released|renew_failed|reply_invalid|reply_late|" +
-       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|tags_pending|row_grew|warm_recheck|walk_failed|window_changed) ms=[0-9]+"):m;
+       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|tags_pending|assigned_row|assigned_loading|row_grew|warm_recheck|walk_failed|window_changed) ms=[0-9]+"):m;
      timeline.add(m);
      if(resumeCost>0&&m.startsWith("event=resumed ")){android.os.SystemClock.now+=resumeCost;resumeCost=0;}
      return 0;
@@ -1674,7 +1674,7 @@ class Rewrite {
                      "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",
                      "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
                      "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",
-                     "CheckWrap","CheckFour","CheckFive","CheckUnrelated","CheckSubclass","CheckInput","CheckFocus","CheckBack","CheckToken","CheckRoot","CheckId","CheckIdKnown","CheckIdAfter","CheckIdSwap","CheckIdPartial","CheckIdToken","CheckDenied","CheckEndpoint","CheckLost","CheckDetach","CheckRefresh","CheckTimeout","CheckQuery",
+                     "CheckWrap","CheckFour","CheckFive","CheckUnrelated","CheckSubclass","CheckInput","CheckFocus","CheckBack","CheckToken","CheckRoot","CheckId","CheckIdKnown","CheckIdAfter","CheckIdSwap","CheckIdPartial","CheckIdToken","CheckIdFullLate","CheckIdFullKept","CheckIdFullRole","CheckIdFullGrowth","CheckIdFullOrder","CheckIdFullMixed","CheckIdFullToken","CheckIdFullTouch","CheckIdFullFocus","CheckIdFullRepeat","CheckIdLost","CheckIdPartialSlow","CheckIdPartialRemoved","CheckDenied","CheckEndpoint","CheckLost","CheckDetach","CheckRefresh","CheckTimeout","CheckQuery",
                      "DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)

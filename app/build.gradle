@@ -59,7 +59,7 @@ android {
     }
     applicationVariants.configureEach { variant ->
         variant.outputs.configureEach { output ->
-            output.outputFileName = variant.buildType.name == "release" ? "MuseSpace-1.3.11-UNSIGNED.apk" : "MuseSpace_${variant.versionName}_${output.baseName}.apk"
+            output.outputFileName = variant.buildType.name == "release" ? "MuseSpace-${variant.versionName}-UNSIGNED.apk" : "MuseSpace_${variant.versionName}_${output.baseName}.apk"
         }
     }
 }

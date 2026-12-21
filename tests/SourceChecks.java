@@ -313,10 +313,11 @@ public final class SourceChecks {
                 if(test.equals("Refresh"))nodes[i].mode=3;
                 if(test.equals("Query"))v.root.failQuery=true;
                 if(test.startsWith("Id")){
-                    if(!test.equals("IdKnown"))v.root.window=-1;
-                    if(test.equals("IdAfter")){
+                    if(!test.equals("IdKnown") && !test.equals("IdLost"))v.root.window=-1;
+                    if(test.equals("IdAfter") || test.startsWith("IdFull")){
+                        if(test.equals("IdFullKept"))nodes=tabs(g,i,5);
                         for(var node:nodes)node.window=-1;
-                    }else if(test.equals("IdPartial")){
+                    }else if(test.startsWith("IdPartial")){
                         nodes[0].window=-1;TabChecks.tree(v,nodes[0]);
                     }else v.root.children=new android.view.accessibility.AccessibilityNodeInfo[0];
                 }
@@ -339,25 +340,52 @@ public final class SourceChecks {
                 if(test.equals("Input"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
                 if(test.equals("Focus"))g.window.callback.onWindowFocusChanged(false);
                 if(test.startsWith("Id")){
-                    android.os.Handler.advance(test.equals("IdAfter")?85:300);
+                    android.os.Handler.advance(test.equals("IdAfter")?85:test.equals("IdPartialSlow")?5500:300);
+                    assert v.root.queries>0;
+                    int beforeAssignment=v.root.queries;
                     assert android.view.accessibility.AccessibilityNodeInfo.total==0;
-                    if(test.equals("IdToken"))v.token=new android.os.Binder();
-                    v.root.window=test.equals("IdKnown")?2:1;
+                    if(test.equals("IdToken") || test.equals("IdFullToken"))v.token=new android.os.Binder();
+                    if(test.equals("IdFullTouch"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                    if(test.equals("IdFullFocus"))g.window.callback.onWindowFocusChanged(false);
+                    v.root.window=test.equals("IdKnown")?2:test.equals("IdLost")?-1:1;
                     if(test.equals("IdSwap")){
                         android.os.Handler.advance(300);v.root.window=2;
                     }
-                    nodes=tabs(g,-1,5);
+                    nodes=tabs(g,(test.equals("IdFullKept")||test.equals("IdFullRole"))?i:-1,5);
+                    if(test.equals("IdFullOrder"))Collections.reverse(Arrays.asList(nodes));
+                    if(test.equals("IdFullGrowth")){
+                        nodes=Arrays.copyOf(nodes,6);nodes[5]=MarkChecks.item("tab-f",false);
+                        TabChecks.tree(v,nodes);
+                    }
+                    if(test.equals("IdPartialRemoved"))nodes[0]=MarkChecks.item("tab-f",false);
                     for(var node:nodes)node.window=v.root.window;
+                    if(test.equals("IdFullMixed"))nodes[0].window=-1;
+                    if(test.equals("IdFullRepeat")){
+                        android.os.Handler.advance(160);v.root.window=2;
+                        for(var node:nodes)node.window=2;
+                    }
+                    if(test.equals("IdAfter")||test.equals("IdFullLate")){
+                        android.os.Handler.advance(383);
+                        assert android.view.accessibility.AccessibilityNodeInfo.total==0:v.queries;
+                        assert v.root.queries-beforeAssignment>=2:v.queries;
+                        android.os.Handler.advance(320);
+                        assert nodes[i].clicks==1 && v.root.queries-beforeAssignment>=5:v.queries;
+                        assert v.queries.get(beforeAssignment+3)-v.queries.get(beforeAssignment)>=384:v.queries;
+                    }
                 }
                 android.os.Handler.advance(1500);
-                if(java.util.List.of("Wrap","Four","Id","Back").contains(test)){
+                if(test.equals("IdFullKept")){
+                    android.os.Handler.advance(11000);
+                    assert extra.idle() && extra.recentChecks().endsWith("verified"):extra.recentChecks();
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                }else if(java.util.List.of("Wrap","Four","Id","Back","IdPartial","IdPartialSlow","IdAfter","IdFullLate").contains(test)){
                     assert nodes[i].clicks==1:extra.recentChecks()+android.util.Log.timeline;
                     tabs(g,i,5);android.os.Handler.advance(11000);
                     assert extra.idle() && extra.recentChecks().endsWith("verified");
                     if(test.equals("Back")){
                         assert g.backs.pending!=null;g.backs.pending.onBackInvoked();
                         assert g.parked==1 && g.nativeBack==0;
-                    }else if(!test.equals("Id")){
+                    }else if(!test.startsWith("Id")){
                         g.window.callback.dispatchKeyEvent(new android.view.KeyEvent());
                         assert g.window.forwarded==1 && g.backs.pending==null;
                     }
@@ -369,7 +397,15 @@ public final class SourceChecks {
                         case "Focus" -> "window_left";
                         case "Token","IdToken" -> "scan_window_changed";
                         case "Root" -> "not_task_root";
-                        case "IdKnown","IdSwap","IdAfter","IdPartial" -> "node_window_changed";
+                        case "IdKnown","IdSwap","IdFullRepeat" -> "node_id_replaced";
+                        case "IdLost" -> "node_id_lost";
+                        case "IdFullToken" -> "scan_window_changed";
+                        case "IdFullFocus" -> "window_left";
+                        case "IdFullTouch" -> "input";
+                        case "IdFullOrder","IdFullGrowth" -> "target_unmatched";
+                        case "IdFullRole" -> "row_changed";
+                        case "IdFullMixed" -> "scan_failed";
+                        case "IdPartialRemoved" -> "scan_failed";
                         case "Denied" -> "link_refused";
                         case "Endpoint" -> "endpoint_changed";
                         case "Lost" -> "link_lost";

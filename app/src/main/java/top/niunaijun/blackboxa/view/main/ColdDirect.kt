@@ -151,6 +151,12 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                 46 -> "sample_state"
                                 47 -> "deadline"
                                 48 -> "scan_other"
+                                49 -> "node_resume"
+                                50 -> "node_at_commit"
+                                51 -> "node_id_lost"
+                                52 -> "node_id_replaced"
+                                53 -> "node_unassigned"
+                                54 -> "node_state"
                                 else -> when (stopKind) {
                                     1 -> "input"
                                     2 -> "window_left"
