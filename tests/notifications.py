@@ -53,12 +53,17 @@ stubs={
  public void setDescription(String d){} public String getDescription(){return "";}
  public void setShowBadge(boolean b){}public boolean canShowBadge(){return true;}
 }''',
-'android.app.NotificationChannelGroup':'class NotificationChannelGroup {public String id;public String getId(){return id;}public boolean isBlocked(){return true;}}',
+'android.app.NotificationChannelGroup':'''class NotificationChannelGroup {
+ public String id;public boolean blocked;
+ public NotificationChannelGroup(String id,CharSequence name){this.id=id;}
+ public String getId(){return id;}public boolean isBlocked(){return blocked;}
+}''',
 'android.service.notification.StatusBarNotification':'record StatusBarNotification(String getTag,int getId){}',
 'android.app.NotificationManager':'''class NotificationManager {
  public static int IMPORTANCE_NONE=0, IMPORTANCE_HIGH=4;
  public boolean enabled=true, bad, noSnapshot;
- public final java.util.Map<String,NotificationChannel> channels=new java.util.HashMap<>();
+ public final java.util.Map<String,NotificationChannel> channels=new java.util.LinkedHashMap<>();
+ public final java.util.Map<String,NotificationChannelGroup> groups=new java.util.HashMap<>();
  public final java.util.Map<android.service.notification.StatusBarNotification,Notification> rows=new java.util.HashMap<>();
  public boolean areNotificationsEnabled(){return enabled;}
  public void notify(String tag,int id,Notification n){if(bad)throw new IllegalStateException("secret");rows.put(new android.service.notification.StatusBarNotification(tag,id),n);}
@@ -66,13 +71,18 @@ stubs={
  public android.service.notification.StatusBarNotification[] getActiveNotifications(){
   if(noSnapshot)throw new IllegalStateException();
   return rows.keySet().toArray(android.service.notification.StatusBarNotification[]::new);}
- public void createNotificationChannel(NotificationChannel c){channels.putIfAbsent(c.id,new NotificationChannel(c.id,c.id,c.imp));}
+ public void createNotificationChannel(NotificationChannel c){
+  if(c.group!=null&&!groups.containsKey(c.group))throw new IllegalArgumentException();
+  var stored=new NotificationChannel(c.id,c.id,c.imp);
+  stored.group=c.group;
+  channels.putIfAbsent(c.id,stored);
+ }
  public NotificationChannel getNotificationChannel(String s){return channels.get(s);}
  public java.util.List<NotificationChannel> getNotificationChannels(){return new java.util.ArrayList<>(channels.values());}
  public void deleteNotificationChannel(String s){channels.remove(s);}
- public NotificationChannelGroup getNotificationChannelGroup(String id){return new NotificationChannelGroup();}
- public void createNotificationChannelGroup(NotificationChannelGroup g){}
- public void deleteNotificationChannelGroup(String s){}
+ public NotificationChannelGroup getNotificationChannelGroup(String id){return groups.get(id);}
+ public void createNotificationChannelGroup(NotificationChannelGroup g){groups.putIfAbsent(g.id,g);}
+ public void deleteNotificationChannelGroup(String s){groups.remove(s);channels.values().removeIf(c->s.equals(c.group));}
 }''',
 'android.content.Context':'''class Context {
  public static final int BIND_AUTO_CREATE=1;public static final String NOTIFICATION_SERVICE="notification";

@@ -21,8 +21,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import black.android.app.BRNotificationChannel;
 import black.android.app.BRNotificationChannelGroup;
@@ -118,24 +120,24 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 String pkgScopedSuffix = CHANNEL_BLACK + packageName + "-" + userId;
                 List<NotificationChannel> realChannels = mRealNotificationManager.getNotificationChannels();
                 if (realChannels != null) {
+                    Set<String> seen = new HashSet<>();
                     for (NotificationChannel real : realChannels) {
                         if (real == null || real.getId() == null) {
                             continue;
                         }
                         String realId = real.getId();
-                        if (realId.endsWith(suffix)) {
-                            String origId = getRealChannelId(realId);
-                            NotificationChannel copy = cloneChannelPreservingSettings(
-                                    real, origId, getRealGroupId(real.getGroup()));
-                            notificationRecord.mNotificationChannels.put(origId, copy);
-                        } else if (realId.endsWith(pkgScopedSuffix)) {
-                            String origId = getRealChannelId(realId);
-                            NotificationChannel migrated = resolveOrMigrateRealChannel(packageName, origId, userId);
-                            NotificationChannel src = migrated != null ? migrated : real;
-                            NotificationChannel copy = cloneChannelPreservingSettings(
-                                    src, origId, getRealGroupId(src.getGroup()));
-                            notificationRecord.mNotificationChannels.put(origId, copy);
+                        if (!realId.endsWith(suffix) && !realId.endsWith(pkgScopedSuffix)) {
+                            continue;
                         }
+                        String origId = getRealChannelId(realId);
+                        if (!seen.add(origId)) {
+                            continue;
+                        }
+                        NotificationChannel resolved = resolveOrMigrateRealChannel(packageName, origId, userId);
+                        NotificationChannel src = resolved != null ? resolved : real;
+                        NotificationChannel copy = cloneChannelPreservingSettings(
+                                src, origId, getRealGroupId(src.getGroup()));
+                        notificationRecord.mNotificationChannels.put(origId, copy);
                     }
                 }
             }
@@ -317,16 +319,17 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         }
         String blackId = getBlackChannelId(origId, userId);
         NotificationChannel existing = resolveOrMigrateRealChannel(process.getPackageName(), origId, userId);
-        if (existing == null) {
-            NotificationChannel fgsChannel = new NotificationChannel(
-                    blackId,
-                    "Space " + (userId + 1) + " Foreground Service",
-                    2 /* NotificationManager.IMPORTANCE_LOW */
-            );
-            fgsChannel.setShowBadge(false);
-            muteChannelQuietly(fgsChannel);
-            mRealNotificationManager.createNotificationChannel(fgsChannel);
+        if (existing != null) {
+            return existing.getId();
         }
+        NotificationChannel fgsChannel = new NotificationChannel(
+                blackId,
+                "Space " + (userId + 1) + " Foreground Service",
+                2 /* NotificationManager.IMPORTANCE_LOW */
+        );
+        fgsChannel.setShowBadge(false);
+        muteChannelQuietly(fgsChannel);
+        mRealNotificationManager.createNotificationChannel(fgsChannel);
         return blackId;
     }
 
@@ -348,11 +351,11 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 channel = mRealNotificationManager.getNotificationChannel(id);
             }
             if (channel == null) { record(Event.channel_failed); return false; }
-            if (channel.getImportance() == NotificationManager.IMPORTANCE_NONE ||
-                    groupBlocked(channel)) { record(Event.channel_blocked); return false; }
+            if (isChannelBlocked(channel)) { record(Event.channel_blocked); return false; }
             if (fields._check_mChannelId() == null) { record(Event.channel_failed); return false; }
-            fields._set_mChannelId(id);
-            if (!id.equals(notification.getChannelId())) { record(Event.channel_failed); return false; }
+            String resolvedId = channel.getId();
+            fields._set_mChannelId(resolvedId);
+            if (!resolvedId.equals(notification.getChannelId())) { record(Event.channel_failed); return false; }
         }
         if (fields._check_mGroupKey() != null && fields.mGroupKey() != null)
             fields._set_mGroupKey(getBlackGroupId(getRealGroupId(fields.mGroupKey()), userId));
@@ -366,12 +369,17 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         }
         String blackId = getBlackChannelId(origChannelId, userId);
         NotificationChannel current = mRealNotificationManager.getNotificationChannel(blackId);
-        if (current != null) {
-            return current;
-        }
         if (pkg != null && !pkg.isEmpty()) {
             String pkgScopedId = origChannelId + CHANNEL_BLACK + pkg + "-" + userId;
             NotificationChannel pkgScoped = mRealNotificationManager.getNotificationChannel(pkgScopedId);
+            if (current != null) {
+                // Older builds could leave both IDs installed. Android does not tell us which
+                // settings were changed most recently. Keep the current ID by default, but
+                // respect a block on either ID (including its live Android group). Do not copy
+                // the block to the other channel, delete either ID, or write user preferences.
+                return pkgScoped != null && isChannelBlocked(pkgScoped) && !isChannelBlocked(current)
+                        ? pkgScoped : current;
+            }
             if (pkgScoped != null) {
                 String origGroup = getRealGroupId(pkgScoped.getGroup());
                 String targetGroup = (origGroup != null && !origGroup.isEmpty())
@@ -406,7 +414,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 return migrated;
             }
         }
-        return null;
+        return current;
     }
 
     /**
@@ -567,7 +575,9 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         }
     }
 
-    private boolean groupBlocked(NotificationChannel channel) {
+    @TargetApi(26)
+    private boolean isChannelBlocked(NotificationChannel channel) {
+        if (channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return true;
         if (Build.VERSION.SDK_INT < 28 || channel.getGroup() == null) return false;
         NotificationChannelGroup group = mRealNotificationManager.getNotificationChannelGroup(channel.getGroup());
         return group != null && group.isBlocked();

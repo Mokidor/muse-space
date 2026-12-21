@@ -80,7 +80,10 @@ public final class NotificationTests {
         ch.imp=0;
         server.enqueueNotificationWithTag(2,"X",new Notification(),1);
         assert nm.rows.size()==2 && nm.channels.size()==2 && ch.imp==0;
-        ch.imp=4;ch.group="blocked";
+        var blocked = new NotificationChannelGroup("blocked", "Blocked");
+        blocked.blocked = true;
+        nm.createNotificationChannelGroup(blocked);
+        ch.imp=4;ch.group=blocked.id;
         server.enqueueNotificationWithTag(2,"X",new Notification(),1);
         assert nm.rows.size()==2;
         ch.group=null;
@@ -113,6 +116,88 @@ public final class NotificationTests {
         assert log.lines().count()==16 && log.lines().allMatch(line->line.matches("[01]m  (app_blocked|submitted)")):log;
         assert !log.contains("secret");
         pass("bounded and redacted local history");
+    }
+
+    // The old fork left the per-Space channel in place after creating the package-scoped
+    // channel. Exercise the real service with both stored IDs and a live Android group toggle.
+    static void coexistingChannels() throws Exception {
+        var nm = BlackBoxCore.getContext().manager;
+        nm.channels.clear();
+        nm.groups.clear();
+        nm.rows.clear();
+        var process = new ProcessRecord(1);
+        BProcessManagerService.p = process;
+        var server = new BNotificationManagerService();
+        String pkg = process.getPackageName();
+        String currentId = "messages@black-1", scopedId = "messages@black-" + pkg + "-1";
+        String currentGroupId = "current@black-group-1", scopedGroupId = "old@black-group-" + pkg + "-1";
+        var currentGroup = new NotificationChannelGroup(currentGroupId, "Current");
+        var scopedGroup = new NotificationChannelGroup(scopedGroupId, "Old");
+        nm.createNotificationChannelGroup(currentGroup);
+        nm.createNotificationChannelGroup(scopedGroup);
+        var current = new NotificationChannel(currentId, "Current", 3);
+        var scoped = new NotificationChannel(scopedId, "Old", NotificationManager.IMPORTANCE_NONE);
+        current.setGroup(currentGroupId);
+        scoped.setGroup(scopedGroupId);
+        // Iterate the current channel last to catch silent overwrites of the scoped entry.
+        nm.createNotificationChannel(scoped);
+        nm.createNotificationChannel(current);
+        current = nm.channels.get(currentId);
+        scoped = nm.channels.get(scopedId);
+
+        server.enqueueNotificationWithTag(1, "tag", new Notification(), 1);
+        assert nm.rows.isEmpty() : "the enabled per-Space ID must not bypass a disabled scoped channel";
+        assert nm.channels.size() == 2;
+        pass("upgrade keeps package-scoped channel disabled when both IDs exist");
+
+        assert server.ensureForegroundChannel("messages", 1).equals(scopedId);
+        assert server.getNotificationChannel("messages", 1).getImportance() == NotificationManager.IMPORTANCE_NONE;
+        var channels = server.getNotificationChannels(pkg, 1);
+        assert channels.size() == 1 && channels.get(0).getId().equals("messages");
+        assert channels.get(0).getImportance() == NotificationManager.IMPORTANCE_NONE;
+        pass("foreground and channel lookup use the same persisted disabled channel");
+
+        server.createNotificationChannel(new NotificationChannel("messages", "Default", 4), 1);
+        server = new BNotificationManagerService();
+        server.enqueueNotificationWithTag(2, "tag", new Notification(), 1);
+        assert nm.rows.isEmpty() && nm.channels.size() == 2;
+        assert nm.channels.get(currentId) == current && nm.channels.get(scopedId) == scoped;
+        assert scoped.getImportance() == NotificationManager.IMPORTANCE_NONE && scopedGroupId.equals(scoped.getGroup());
+        pass("registration and restart do not reset either installed channel");
+
+        scoped.imp = 4;
+        scopedGroup.blocked = true;
+        server.enqueueNotificationWithTag(3, "tag", new Notification(), 1);
+        assert nm.rows.isEmpty() && server.ensureForegroundChannel("messages", 1).equals(scopedId);
+        scopedGroup.blocked = false;
+        server.enqueueNotificationWithTag(4, "tag", new Notification(), 1);
+        assert nm.rows.size() == 1 && nm.rows.values().iterator().next().getChannelId().equals(currentId);
+        scopedGroup.blocked = true;
+        server.enqueueNotificationWithTag(5, "tag", new Notification(), 1);
+        assert nm.rows.size() == 1 && scoped.getImportance() == 4;
+        pass("legacy group toggle blocks, restores, and blocks again without changing the channel");
+
+        scopedGroup.blocked = false;
+        current.imp = NotificationManager.IMPORTANCE_NONE;
+        server.enqueueNotificationWithTag(6, "tag", new Notification(), 1);
+        assert nm.rows.size() == 1 && server.ensureForegroundChannel("messages", 1).equals(currentId);
+        current.imp = 3;
+        currentGroup.blocked = true;
+        server.enqueueNotificationWithTag(7, "tag", new Notification(), 1);
+        assert nm.rows.size() == 1 && server.ensureForegroundChannel("messages", 1).equals(currentId);
+        pass("muting the current channel or group is not undone by an enabled scoped channel");
+
+        currentGroup.blocked = false;
+        assert server.ensureForegroundChannel("messages", 1).equals(currentId);
+        assert server.getNotificationChannel("messages", 1).getImportance() == 3;
+        assert server.getNotificationChannels(pkg, 1).get(0).getImportance() == 3;
+        nm.channels.remove(scopedId);
+        nm.createNotificationChannel(new NotificationChannel("messages@black-com.example.other-1", "Peer", 0));
+        nm.createNotificationChannel(new NotificationChannel("messages@black-" + pkg + "-12", "Peer Space", 0));
+        server.enqueueNotificationWithTag(8, "tag", new Notification(), 1);
+        assert nm.rows.size() == 2;
+        assert server.ensureForegroundChannel("messages", 1).equals(currentId);
+        pass("enabled channels keep the current ID and ignore other packages and Spaces");
     }
 
     static class Timer extends ScheduledThreadPoolExecutor {
@@ -203,7 +288,7 @@ public final class NotificationTests {
         pass("explicit stop and service shutdown cancel future retries");
     }
     public static void main(String[] args)throws Exception {
-        try { rows();connections(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
+        try { rows();connections();coexistingChannels(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
         System.exit(0);
     }
 }
