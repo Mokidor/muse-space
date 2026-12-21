@@ -28,7 +28,7 @@ public class ProxyService extends Service {
             if (!BActivityThread.currentActivityThread().isInit()) {
                 return null;
             }
-            if (top.niunaijun.blackbox.SpaceTrace.enabled()) {
+            if (top.niunaijun.blackbox.SpaceTrace.enabled() || intent.hasExtra("keep_user")) {
                 top.niunaijun.blackbox.entity.AppConfig config = BActivityThread.getAppConfig();
                 if (config == null || !"com.facebook.aura".equals(config.packageName)
                         || !config.packageName.equals(config.processName)

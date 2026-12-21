@@ -32,6 +32,8 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.core.GmsCore;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
+import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
+import top.niunaijun.blackbox.core.system.DaemonService;
 import top.niunaijun.blackbox.core.system.ISystemService;
 import top.niunaijun.blackbox.core.system.ProcessRecord;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
@@ -531,6 +533,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                     return;
                 }
                 boolean removeApp = ps.getUserState().size() <= 1;
+                DaemonService.stopNotificationsFor(packageName, userId);
                 BProcessManagerService.get().killPackageAsUser(packageName, userId);
                 int i = BPackageInstallerService.get().uninstallPackageAsUser(ps, removeApp, userId);
                 if (i < 0) {
@@ -558,6 +561,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                     return;
                 BProcessManagerService.get().killAllByPackageName(packageName);
                     for (Integer userId : ps.getUserIds()) {
+                        DaemonService.stopNotificationsFor(packageName, userId);
                         int i = BPackageInstallerService.get().uninstallPackageAsUser(ps, true, userId);
                         if (i < 0) {
                             continue;
@@ -575,16 +579,20 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         if (!isInstalled(packageName, userId)) {
             return;
         }
+        DaemonService.stopNotificationsFor(packageName, userId);
         BProcessManagerService.get().killPackageAsUser(packageName, userId);
         BPackageSettings ps = mPackages.get(packageName);
         if (ps == null)
             return;
+        BNotificationManagerService.get().deletePackageNotification(packageName, userId);
         int i = BPackageInstallerService.get().clearPackage(ps, userId);
     }
 
     @Override
     public void stopPackage(String packageName, int userId) {
+        DaemonService.stopNotificationsFor(packageName, userId);
         BProcessManagerService.get().killPackageAsUser(packageName, userId);
+        BNotificationManagerService.get().clearRows(packageName, userId);
     }
 
     @Override
@@ -779,6 +787,7 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     }
 
     void onPackageUninstalled(String packageName, boolean isRemove, int userId) {
+        if (userId >= 0) BNotificationManagerService.get().deletePackageNotification(packageName, userId);
         for (PackageMonitor packageMonitor : mPackageMonitors) {
             packageMonitor.onPackageUninstalled(packageName, isRemove, userId);
         }

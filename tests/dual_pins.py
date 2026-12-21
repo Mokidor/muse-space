@@ -23,6 +23,8 @@ def jar(artifact):
 stubs = {
 "android.os.SystemClock": "class SystemClock {public static long now;public static long currentThreadTimeMillis(){return 0;} public static long uptimeMillis(){return now;} public static long base,originNanos; public static void beginHost(){base=now;originNanos=System.nanoTime();} public static void endHost(){now=elapsedRealtime();originNanos=0;} public static long elapsedRealtime(){return originNanos==0?now:base+(System.nanoTime()-originNanos)/1000000;}}",
 "android.app.Service": """class Service extends android.content.Context {
+ public static int START_NOT_STICKY=2;
+ public void stopSelf(){}
  public static final int START_STICKY=1;
  public void onCreate(){} public void onDestroy(){}
  public android.os.IBinder onBind(android.content.Intent i){return null;}
@@ -54,7 +56,9 @@ stubs = {
 "top.niunaijun.blackbox.core.system.user.BUserInfo":"class BUserInfo {public int id;}",
 "top.niunaijun.blackbox.core.system.user.BUserManagerService":"""class BUserManagerService {
  public static BUserManagerService get(){return new BUserManagerService();}
- public java.util.List<BUserInfo> getUsers(){return java.util.List.of();}
+ public static final java.util.List<BUserInfo> users=new java.util.ArrayList<>();
+ public BUserInfo getUserInfo(int u){for(var info:users)if(info.id==u)return info;return null;}
+ public java.util.List<BUserInfo> getUsers(){return users;}
 }""",
 "top.niunaijun.blackbox.core.system.pm.BPackageManagerService":"""class BPackageManagerService {
  public static BPackageManagerService get(){return new BPackageManagerService();}
@@ -1539,6 +1543,7 @@ class Rewrite {
         "    static synchronized String hold()", "    public static synchronized String hold()").replace(
         "    static synchronized String current()", "    public static synchronized String current()"))
     subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+                    core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
                     root/"tests/SourceChecks.java",root/"tests/GapChecks.java",root/"tests/StartupChecks.java",root/"tests/WindowChecks.java",root/"tests/PaceChecks.java",root/"tests/PermitChecks.java",root/"tests/RestartChecks.java",root/"tests/DirectChecks.java",root/"tests/TabChecks.java",root/"tests/ColdChecks.java",root/"tests/MarkChecks.java",app/"DualState.java",app/"DualBinding.java",app/"DualLedger.java",*t.glob("*.java")],check=True)

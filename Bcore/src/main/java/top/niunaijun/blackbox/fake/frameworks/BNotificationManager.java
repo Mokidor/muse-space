@@ -83,6 +83,14 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         }
     }
 
+    public void cancelAllForCaller() {
+        try {
+            getService().cancelAllForCaller(BActivityThread.getUserId());
+        } catch (RemoteException ignored) {
+            android.util.Log.w("MuseNotifications", "event=cancel_ipc_failed");
+        }
+    }
+
     public void cancelNotificationWithTag(int id, String tag) {
         try {
             getService().cancelNotificationWithTag(id, tag, BActivityThread.getUserId());

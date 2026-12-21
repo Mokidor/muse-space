@@ -1,0 +1,182 @@
+package top.niunaijun.blackbox.core.system;
+
+import android.app.*;
+import android.os.SystemClock;
+import java.util.*;
+import java.util.concurrent.*;
+import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.system.notification.*;
+import top.niunaijun.blackbox.core.system.user.*;
+import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
+
+public final class NotificationTests {
+    static void pass(String label){System.out.println("PASS "+label);}
+    static void rows() throws Exception {
+        var server = BNotificationManagerService.get();
+        var ctx = BlackBoxCore.getContext();
+        var nm = ctx.manager;
+        var one = new ProcessRecord(1);
+        var two = new ProcessRecord(12);
+        BProcessManagerService.p = one;
+        server.createNotificationChannel(new NotificationChannel("messages","Updates",3),1);
+        server.enqueueNotificationWithTag(23,"A",new Notification(),1);
+        server.enqueueNotificationWithTag(23,"B",new Notification(),1);
+        server.enqueueNotificationWithTag(23,"A",new Notification(),1);
+        assert nm.rows.size()==2;
+        server.cancelNotificationWithTag(23,"A",1);
+        assert nm.rows.size()==1;
+        pass("tag update and exact cancellation");
+        for (String tag : new String[]{null,"","secret","SECRET"}) server.enqueueNotificationWithTag(23,tag,new Notification(),1);
+        assert nm.rows.size()==5;
+        for(var row:nm.rows.keySet())assert !row.getTag().contains("secret");
+        pass("null, empty and case-sensitive tags remain distinct");
+        BProcessManagerService.p=two;
+        server.enqueueNotificationWithTag(3,"B",new Notification(),12);
+        assert nm.rows.size()==6;
+        server.cancelAllForCaller(1);
+        server.cancelNotificationWithTag(23,"B",1);
+        assert nm.rows.size()==6;
+        BProcessManagerService.p=null;
+        server.enqueueNotificationWithTag(23,"test",new Notification(),1);
+        assert nm.rows.size()==6;
+        pass("1/23 and 12/3 isolation, wrong user and unknown caller");
+        BProcessManagerService.p=one;
+        BProcessManagerService.get().exit();
+        assert nm.rows.size()==6 && nm.channels.size()==2;
+        pass("process death preserves notifications and channels");
+        nm.notify(null,555,new Notification());
+        server=new BNotificationManagerService();
+        server.cancelAllForCaller(1);
+        assert nm.rows.size()==2 && nm.rows.keySet().stream().anyMatch(r->r.getTag()==null);
+        pass("server restart and scoped clear preserve peer and host rows");
+        var ch=nm.channels.get("messages@black-1");
+        ch.imp=0;
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        assert nm.rows.size()==2 && nm.channels.size()==2 && ch.imp==0;
+        ch.imp=4;ch.group="blocked";
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        assert nm.rows.size()==2;
+        ch.group=null;
+        nm.enabled=false;
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        assert nm.rows.size()==2;
+        nm.enabled=true;nm.bad=true;
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        assert nm.rows.size()==2;
+        pass("blocked channel, blocked group, denied app, dispatch failure");
+        nm.bad=false;
+        nm.channels.remove("messages@black-1");
+        server.enqueueNotificationWithTag(2,"X",new Notification(),1);
+        assert nm.rows.size()==3 && nm.channels.size()==2;
+        nm.noSnapshot=true;
+        server.cancelAllForCaller(1);
+        assert nm.rows.size()==2;
+        nm.noSnapshot=false;
+        server.deletePackageNotification(one.getPackageName(),12);
+        assert nm.rows.size()==1;
+        pass("channel re-create, snapshot unavailable, explicit cleanup");
+        for(int i=0;i<100;i++)NotificationChecks.record(NotificationChecks.Event.submitted);
+        NotificationChecks.record(NotificationChecks.Event.app_blocked);
+        String log="";
+        for(int i=0;i<150;i++) {
+            Thread.sleep(10);
+            log=NotificationChecks.recent(ctx);
+            if(log.startsWith("0m  app_blocked")&&log.lines().count()==16)break;
+        }
+        assert log.lines().count()==16 && log.lines().allMatch(line->line.matches("[01]m  (app_blocked|submitted)")):log;
+        assert !log.contains("secret");
+        pass("bounded and redacted local history");
+    }
+
+    static class Timer extends ScheduledThreadPoolExecutor {
+        Timer(){super(1);}
+        class Entry extends FutureTask<Void> implements ScheduledFuture<Void> {
+            long due;
+            Entry(Runnable r,long delay){super(r,null);due=SystemClock.now+delay;}
+            public long getDelay(TimeUnit u){return u.convert(due-SystemClock.now,TimeUnit.MILLISECONDS);}
+            public int compareTo(Delayed other){return Long.compare(due,((Entry)other).due);}
+        }
+        PriorityQueue<Entry> jobs=new PriorityQueue<>();
+        @Override public ScheduledFuture<?> schedule(Runnable r,long delay,TimeUnit unit){
+            Entry task=new Entry(r,unit.toMillis(delay));jobs.add(task);return task;
+        }
+        void advance(long seconds)throws Exception{
+            long limit=SystemClock.now+1000*seconds;
+            int max=100;
+            while(!jobs.isEmpty() && jobs.peek().due<=limit) {
+                assert --max>0;
+                Entry e=jobs.remove();SystemClock.now=e.due;
+                if(!e.isCancelled()){e.run();if(!e.isCancelled())e.get();}
+            }
+            SystemClock.now=limit;
+        }
+    }
+    static class Inline extends ScheduledThreadPoolExecutor {
+        Inline(){super(1);}
+        public void execute(Runnable r){r.run();}
+    }
+    static class Fixture {
+        final Service svc=new Service();
+        final Timer time=new Timer();
+        final NotificationKeeper keeper=new NotificationKeeper(svc,time,new Inline());
+        Fixture() {
+            BUserManagerService.users.clear();
+            BUserManagerService.users.add(new BUserInfo(1));
+            keeper.start();keeper.start();
+        }
+        void end()throws Exception{
+            keeper.close();int count=svc.count();time.advance(600);assert count==svc.count();time.shutdownNow();
+        }
+    }
+
+    static void connections()throws Exception {
+        Fixture f=new Fixture();
+        BUserManagerService.users.clear();f.time.advance(1);
+        BUserManagerService.users.add(new BUserInfo(1));f.time.advance(5);
+        assert f.svc.count()==1;f.end();
+        pass("late user list and duplicate starts");
+        f=new Fixture();
+        BProcessManagerService.unavailable=true;f.time.advance(1);
+        BProcessManagerService.unavailable=false;ProcessRecord.bad=true;f.time.advance(5);
+        ProcessRecord.bad=false;f.time.advance(20);
+        assert f.svc.count()==1;f.end();
+        pass("initial process lookup and initialization failure recover");
+        for(int mode:new int[]{1,2,3}) {
+            f=new Fixture();f.svc.mode(mode);f.time.advance(1);
+            assert f.svc.count()==1;
+            if(mode==3) f.time.advance(30);
+            var old=f.svc.last();f.svc.mode(0);
+            f.time.advance(4);assert f.svc.count()==1;
+            f.time.advance(1);assert f.svc.count()==2;
+            old.onBindingDied(null);old.onNullBinding(null);
+            f.time.advance(600);assert f.svc.count()==2;
+            f.end();
+        }
+        pass("refusal, bind exception, timeout and stale callback");
+        f=new Fixture();f.svc.mode(1);f.time.advance(1000);assert f.svc.count()==4;f.end();
+        pass("5/20/60 retry budget exhausted");
+        f=new Fixture();f.time.advance(1);
+        var old=f.svc.last();old.onServiceDisconnected(null);old.onBindingDied(null);
+        f.time.advance(5);assert f.svc.count()==2;
+        f.svc.last().onNullBinding(null);f.time.advance(19);assert f.svc.count()==2;
+        f.time.advance(1);assert f.svc.count()==3;
+        f.time.advance(61);f.svc.last().onBindingDied(null);
+        f.time.advance(5);assert f.svc.count()==4;f.end();
+        pass("one retry per disconnect and budget reset only after stable connection");
+        f=new Fixture();f.svc.mode(1);f.time.advance(1);
+        BUserManagerService.users.set(0,new BUserInfo(1));f.time.advance(100);
+        assert f.svc.count()==1;f.end();
+        f=new Fixture();f.svc.mode(1);f.time.advance(1);
+        BPackageManagerService.available=false;f.time.advance(100);
+        assert f.svc.count()==1;f.end();BPackageManagerService.available=true;
+        pass("no retry for recycled profile or removed application");
+        f=new Fixture();f.svc.mode(1);f.time.advance(1);f.keeper.stop(1);
+        f.time.advance(150);assert f.svc.count()==1;f.end();
+        f=new Fixture();f.svc.mode(3);f.time.advance(1);f.end();
+        pass("explicit stop and service shutdown cancel future retries");
+    }
+    public static void main(String[] args)throws Exception {
+        try { rows();connections(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
+        System.exit(0);
+    }
+}

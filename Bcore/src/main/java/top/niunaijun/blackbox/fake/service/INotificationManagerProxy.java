@@ -44,7 +44,10 @@ public class INotificationManagerProxy extends BinderInvocationStub {
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
 
-        MethodParameterUtils.replaceAllAppPkg(args);
+        // Do not rewrite a tag that happens to equal a virtual package name.
+        String name = method.getName();
+        if (!"enqueueNotificationWithTag".equals(name) && !"cancelNotificationWithTag".equals(name))
+            MethodParameterUtils.replaceAllAppPkg(args);
         return super.invoke(proxy, method, args);
     }
 
@@ -81,6 +84,15 @@ public class INotificationManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             List<NotificationChannel> notificationChannels = BNotificationManager.get().getNotificationChannels(BActivityThread.getAppPackageName());
             return ParceledListSliceCompat.create(notificationChannels);
+        }
+    }
+
+    // Never forward a guest cancelAll as a host-wide Android cancellation.
+    @ProxyMethod("cancelAllNotifications")
+    public static class CancelAllForCaller extends MethodHook {
+        @Override protected Object hook(Object who, Method method, Object[] args) {
+            BNotificationManager.get().cancelAllForCaller();
+            return 0;
         }
     }
 

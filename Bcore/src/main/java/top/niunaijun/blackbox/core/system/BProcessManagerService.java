@@ -25,6 +25,7 @@ import top.niunaijun.blackbox.SpaceTrace;
 import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
 import top.niunaijun.blackbox.entity.AppConfig;
@@ -193,6 +194,14 @@ public class BProcessManagerService implements ISystemService {
         app.initLock.open();
     }
 
+    private void onNotificationProcessExit(ProcessRecord record) {
+        if (MuseProcesses.PKG.equals(record.getPackageName())) {
+            NotificationChecks.record(NotificationChecks.Event.process_ended);
+            return;
+        }
+        BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
+    }
+
     public void onProcessDie(ProcessRecord record) {
         synchronized (mProcessLock) {
             // An already-dead diagnostic guest may have a recycled pid. Its map key includes
@@ -208,7 +217,7 @@ public class BProcessManagerService implements ISystemService {
                 mPidsSelfLocked.remove(record);
                 if (mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid)) removeProc(record);
                 Log.i("MuseAudit", "event=keep_process_died");
-                BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
+                onNotificationProcessExit(record);
                 return;
             }
             record.kill();
@@ -222,7 +231,7 @@ public class BProcessManagerService implements ISystemService {
             mPidsSelfLocked.remove(record);
 
             removeProc(record);
-            BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
+            onNotificationProcessExit(record);
         }
     }
 
