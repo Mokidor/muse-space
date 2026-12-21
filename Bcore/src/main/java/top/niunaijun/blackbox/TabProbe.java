@@ -901,6 +901,17 @@ final class TabProbe {
         }
     }
 
+    static int linkDetail(String event) {
+        switch (event) {
+            case "link_refused": return 24;
+            case "link_error": return 25;
+            case "link_invalid": case "link_null": return 26;
+            case "link_timeout": return 27;
+            case "link_owner_lost": case "link_disconnected": case "link_died": return 28;
+            default: return 0;
+        }
+    }
+
     static final class ColdRun implements Runnable, android.view.ViewTreeObserver.OnWindowFocusChangeListener,
             View.OnAttachStateChangeListener {
         final Activity a;
@@ -909,6 +920,33 @@ final class TabProbe {
         final IBinder challenge = new Binder();
         final BooleanSupplier pending, live;
         private String reason = "probe_error";
+        java.util.function.IntSupplier invalidReason;
+        private int checkDetail;
+
+        private int stopDetail(String event) {
+            int link = linkDetail(event);
+            if (link != 0) return link;
+            switch (event) {
+                case "link_or_guard":
+                    int status = invalidReason == null ? 0 : invalidReason.getAsInt();
+                    return status == 0 ? 29 : status;
+                case "window_changed": return a.isTaskRoot() ? 30 : 31;
+                case "detached": return 32;
+                case "probe_error": return checkDetail == 0 ? 33 : checkDetail;
+                case "refresh_failed": return 38;
+                case "commit_invalid": return 39;
+                case "commit_timeout": return 40;
+                case "begin_invalid": return 41;
+                case "after_scan": return 42;
+                case "queue_failed": return 43;
+                case "query_close": return 44;
+                case "send_failed": return 45;
+                case "sample_state": return 46;
+                case "deadline": return 47;
+                case "guard_timeout": return 6;
+                default: return 48;
+            }
+        }
         // Diagnostic only. No UI access or continuation from this thread.
         // A process-wide freeze can delay this watchdog too.
         private java.util.Timer watchdog;
@@ -1296,6 +1334,10 @@ final class TabProbe {
                             "mark_identity".equals(event) ? 2 : "pair_changed".equals(event) ? 3 :
                             "not_selected".equals(event) || "rollback".equals(event) ? 4 :
                             "mark_role".equals(event) ? 5 : 0;
+                    if (detail == 0 && why == 7) {
+                        try { detail = stopDetail(event); }
+                        catch (Exception | LinkageError unavailable) { detail = 48; }
+                    }
                     failed.getData().putInt("stopDetail",detail);
                     failed.getData().putInt("targetSeen",positive ? 1 : 0);
                 }
@@ -1358,7 +1400,7 @@ final class TabProbe {
         // monotonic growth, unchanged roles and order. Never act on a subset.
         private byte[][] loading;
         private int[] loadingFlags;
-        private boolean partialTags, rowGrew;
+        private boolean partialTags, rowGrew, blankUnassigned;
         private boolean stillLoading(TabProbe p) {
             int status = p.checkMarks(new Bundle(),2,multi,single);
             if (!multi || initStart < 0)
@@ -1613,6 +1655,7 @@ final class TabProbe {
             try {
                 if (closed) return;
                 reason = "probe_error";
+                checkDetail = 0;
                 if (due > 0 && (stage == 1 || stage == 4 && early < FIRST_CHECK)) {
                     long now = SystemClock.elapsedRealtime();
                     long elapsed = now - enqueued;
@@ -1681,6 +1724,7 @@ final class TabProbe {
                         schedule(16);
                         return;
                     }
+                    checkDetail = 34;
                     Credentials result = pendingKey == null ?
                             new Credentials(request.getData().getString("markScope")) : pendingKey.get();
                     pendingKey = null;
@@ -1692,12 +1736,14 @@ final class TabProbe {
                 }
                 final long walkStart = SystemClock.elapsedRealtime();
                 final long cpuStart = SystemClock.currentThreadTimeMillis();
+                checkDetail = 35;
                 AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
                 TabProbe p = new TabProbe(this::ready,end,root.getWindowId());
                 p.edgeGuard = this::edgeReady;
                 p.crossKey = key;
                 p.chat = p.strict = true;
                 if (stage == 3) p.capture = target;
+                checkDetail = 36;
                 root.setQueryFromAppProcessEnabled(decor,true);
                 int before = stage;
                 try {
@@ -1706,7 +1752,17 @@ final class TabProbe {
                         initialWindow = p.window;
                         mark("focused");
                     }
-                    if (p.window != initialWindow) throw new IllegalStateException();
+                    // A blank root can precede assignment of its accessibility
+                    // window ID. No tab, peer, selection or read credit may
+                    // cross this boundary. The real window token stays fixed.
+                    if (p.window != initialWindow) {
+                        checkDetail = 37;
+                        if (!multi || !newRoot || stage != 0 || initialWindow != -1 || p.window < 0 ||
+                                loading != null || order != null || checks != 0 || acted ||
+                                !blankUnassigned || !ready()) throw new IllegalStateException();
+                        initialWindow = p.window;
+                        blankUnassigned = false;
+                    }
                     reason = "walk_failed";
                     p.walk(root,0);
                     DualWatch.walkTime(stage == 0 ? "initial" : stage == 1 ?
@@ -1714,6 +1770,8 @@ final class TabProbe {
                             stage == 3 ? "commit" : "post",SystemClock.elapsedRealtime()-walkStart,
                             SystemClock.currentThreadTimeMillis()-cpuStart);
                     if (stage == 0 && stillLoading(p)) {
+                        blankUnassigned = p.window == -1 && p.items.isEmpty() && p.pages == 0 &&
+                                loading == null && !p.malformed && !p.conflict && !p.sourceMismatch;
                         nextProbe();
                         return;
                     }

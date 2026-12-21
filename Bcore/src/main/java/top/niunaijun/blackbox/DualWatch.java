@@ -45,6 +45,7 @@ public final class DualWatch {
     }
     private TabProbe.ColdRun coldRun;
     private WindowLink link;
+    private int linkFailure;
 
     // Called from the guest, not a self-bind by the manager. Only the original
     // observer can supply the same manager endpoint in the guarded BEGIN.
@@ -56,6 +57,7 @@ public final class DualWatch {
         boolean requested, watching, ended;
 
         void open() {
+            linkFailure = 0;
             try {
                 observer.linkToDeath(this,0);
                 watching = true;
@@ -83,6 +85,7 @@ public final class DualWatch {
         void fail(String reason) {
             if (ended) return;
             Log.i("MuseDual","event=" + reason);
+            linkFailure = TabProbe.linkDetail(reason);
             if (coldRun != null) coldRun.fail(reason);
             close();
         }
@@ -232,7 +235,7 @@ public final class DualWatch {
             parkedResume = parked;
             int task = a.getTaskId(), user = BActivityThread.getUserId();
             entrance = new SpaceEntrance(a,probe,() ->
-                    (guard == this || landingGuard == this) && original.getCallback() == this &&
+                    (guard == this || landingGuard == this) && sameWindow(a) && installed() &&
                     resumed && resume == ticket && owner.get() == a && active.get(task) == DualWatch.this &&
                     SpaceTrace.shortcuts() && user == BActivityThread.getUserId() &&
                     "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
@@ -271,8 +274,22 @@ public final class DualWatch {
             return a.getWindow() == original && original.getDecorView() == initialDecor &&
                     (initialToken == null || initialDecor.getWindowToken() == initialToken);
         }
+        // Accept only the exact AndroidX forwarding implementation. A
+        // subclass could swallow input. Never trust a name, foreign class
+        // loader, arbitrary delegate or a wrapper around the old callback.
+        boolean installed() {
+            android.view.Window.Callback cb = original.getCallback();
+            if (cb == this) return true;
+            if (!newRoot || document == null || !document.startsWith("ms-space-")) return false;
+            for (int depth = 0; depth < 4 && cb != null; depth++) {
+                if (cb.getClass() != androidx.appcompat.view.WindowCallbackWrapper.class) return false;
+                cb = ((androidx.appcompat.view.WindowCallbackWrapper)cb).getWrapped();
+                if (cb == this) return true;
+            }
+            return false;
+        }
         boolean current(Activity a) {
-            return guard == this && sameWindow(a) && original.getCallback() == this;
+            return guard == this && sameWindow(a) && installed();
         }
         void interrupt() {
             if (guard != this) return;
@@ -341,7 +358,7 @@ public final class DualWatch {
         if (old == null) return;
         probe.removeCallbacks(old.expire);
         if (old.entrance != null && (old.dismissGesture || old.entrance.armed()) &&
-                old.original.getCallback() == old) {
+                old.installed()) {
             // Keep only the Back callback and the input veto. The IPC guard,
             // all action privileges and the original timeout have ended.
             landingGuard = old;
@@ -644,15 +661,25 @@ public final class DualWatch {
                 reply.getData().putBinder("resume",resume);
                 WindowLink bound = link;
                 IBinder endpoint = data.getBinder("endpoint");
+                // One predicate for the live check and its diagnostic. No
+                // retry or permission comes from the status code.
+                java.util.function.IntSupplier invalid = () -> {
+                    if (bound == null || bound != link || bound.ended)
+                        return linkFailure != 0 ? linkFailure : 17;
+                    if (endpoint == null || endpoint != bound.remote || !endpoint.isBinderAlive()) return 18;
+                    if (active.get(id) != this || epoch != generation || !resumed || guard != g) return 19;
+                    if (!g.sameWindow(a)) return 20;
+                    if (!g.installed()) return 21;
+                    if (a.getTaskId() != id || owner.get() != a || !host.getBinder().isBinderAlive()) return 22;
+                    if (user != BActivityThread.getUserId() || !SpaceTrace.shortcuts() || !grant.isBinderAlive() ||
+                            !"com.facebook.aura".equals(BActivityThread.getAppPackageName())) return 23;
+                    return 0;
+                };
                 coldRun = new TabProbe.ColdRun(a,Message.obtain(request),reply,
                     () -> bound != null && bound == link && !bound.ended && bound.remote == null,
-                    () -> bound != null && bound == link && !bound.ended && endpoint != null &&
-                    endpoint == bound.remote && endpoint.isBinderAlive() &&
-                    active.get(id) == this && epoch == generation && resumed && g.current(a) &&
-                    a.getTaskId() == id && owner.get() == a && host.getBinder().isBinderAlive() &&
-                    user == BActivityThread.getUserId() && SpaceTrace.shortcuts() && grant.isBinderAlive() &&
-                    "com.facebook.aura".equals(BActivityThread.getAppPackageName()),
+                    () -> invalid.getAsInt() == 0,
                     () -> { coldRun = null; if (guard == g) releaseGuard(); });
+                coldRun.invalidReason = invalid;
                 coldRun.entrance = g.entrance;
                 coldRun.parkedResume = g.parkedResume;
                 coldRun.newRoot = g.newRoot;

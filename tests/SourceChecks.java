@@ -288,6 +288,9 @@ public final class SourceChecks {
             AuraMainActivity g=new AuraMainActivity();g.task=(again?71:51)+i;
             var card=am.new AppTask();card.info.taskId=g.task;card.info.baseIntent=doc;am.tasks.add(card);
             if(mode.startsWith("extraBootLink")) android.content.Context.linkMode="slowLink";
+            if(mode.equals("extraCheckDenied"))android.content.Context.linkMode="denied";
+            if(mode.equals("extraCheckEndpoint"))android.content.Context.linkMode="wrongLink";
+            if(mode.equals("extraCheckTimeout"))android.content.Context.linkMode="silent";
             DualWatch.attach(g.task,BlackBoxCore.observer,doc.key,true);
             boolean wrong=mode.equals("extraWrong"), kept=mode.equals("extraKept");
             var nodes=tabs(g,wrong?1:kept?i:-1,5);
@@ -303,6 +306,85 @@ public final class SourceChecks {
                 for(var node:nodes){node.clickable=false;node.enabled=false;node.action=false;}
             if(mode.equals("extraBootPartial")) TabChecks.tree(g.window.decor,nodes[i]);
             if(mode.equals("extraBootFrame")) g.window.decor.frameDelay=16;
+            if(mode.startsWith("extraCheck")){
+                String test=mode.substring("extraCheck".length());
+                var v=g.window.decor;
+                if(test.equals("Lost"))android.content.Context.connection.onServiceDisconnected(doc.cmp);
+                if(test.equals("Refresh"))nodes[i].mode=3;
+                if(test.equals("Query"))v.root.failQuery=true;
+                if(test.startsWith("Id")){
+                    if(!test.equals("IdKnown"))v.root.window=-1;
+                    if(test.equals("IdAfter")){
+                        for(var node:nodes)node.window=-1;
+                    }else if(test.equals("IdPartial")){
+                        nodes[0].window=-1;TabChecks.tree(v,nodes[0]);
+                    }else v.root.children=new android.view.accessibility.AccessibilityNodeInfo[0];
+                }
+                DualWatch.event(g,1);DualWatch.event(g,2);
+                if(test.equals("Root"))g.root=false;
+                if(test.equals("Token"))v.token=new android.os.Binder();
+                if(test.equals("Detach"))v.attachment.onViewDetachedFromWindow(v);
+                int layers=switch(test){
+                    case "Wrap","Input","Focus","Back","Unrelated" -> 1;
+                    case "Four" -> 4;
+                    case "Five" -> 5;
+                    default -> 0;
+                };
+                if(test.equals("Unrelated"))g.window.setCallback(g.window.base);
+                for(int nLayer=0;nLayer<layers;nLayer++)
+                    g.window.setCallback(new androidx.appcompat.view.WindowCallbackWrapper(g.window.getCallback()));
+                if(test.equals("Subclass"))g.window.setCallback(new androidx.appcompat.view.WindowCallbackWrapper(g.window.getCallback()){
+                    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){return true;}
+                });
+                if(test.equals("Input"))g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                if(test.equals("Focus"))g.window.callback.onWindowFocusChanged(false);
+                if(test.startsWith("Id")){
+                    android.os.Handler.advance(test.equals("IdAfter")?85:300);
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                    if(test.equals("IdToken"))v.token=new android.os.Binder();
+                    v.root.window=test.equals("IdKnown")?2:1;
+                    if(test.equals("IdSwap")){
+                        android.os.Handler.advance(300);v.root.window=2;
+                    }
+                    nodes=tabs(g,-1,5);
+                    for(var node:nodes)node.window=v.root.window;
+                }
+                android.os.Handler.advance(1500);
+                if(java.util.List.of("Wrap","Four","Id","Back").contains(test)){
+                    assert nodes[i].clicks==1:extra.recentChecks()+android.util.Log.timeline;
+                    tabs(g,i,5);android.os.Handler.advance(11000);
+                    assert extra.idle() && extra.recentChecks().endsWith("verified");
+                    if(test.equals("Back")){
+                        assert g.backs.pending!=null;g.backs.pending.onBackInvoked();
+                        assert g.parked==1 && g.nativeBack==0;
+                    }else if(!test.equals("Id")){
+                        g.window.callback.dispatchKeyEvent(new android.view.KeyEvent());
+                        assert g.window.forwarded==1 && g.backs.pending==null;
+                    }
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==1;
+                }else{
+                    String reason=switch(test){
+                        case "Five","Unrelated","Subclass" -> "scan_callback_changed";
+                        case "Input" -> "input";
+                        case "Focus" -> "window_left";
+                        case "Token","IdToken" -> "scan_window_changed";
+                        case "Root" -> "not_task_root";
+                        case "IdKnown","IdSwap","IdAfter","IdPartial" -> "node_window_changed";
+                        case "Denied" -> "link_refused";
+                        case "Endpoint" -> "endpoint_changed";
+                        case "Lost" -> "link_lost";
+                        case "Detach" -> "detached";
+                        case "Refresh" -> "refresh_failed";
+                        case "Timeout" -> "link_timeout";
+                        case "Query" -> "query_open";
+                        default -> throw new AssertionError(test);
+                    };
+                    android.os.Handler.advance(31000);
+                    assert extra.idle() && extra.recentChecks().endsWith(reason):test+" "+extra.recentChecks()+android.util.Log.timeline;
+                    assert android.view.accessibility.AccessibilityNodeInfo.total==0;
+                }
+                System.out.println("PASS cold guard "+test+" "+extra.recentChecks().replace("\n","/")+" actions="+android.view.accessibility.AccessibilityNodeInfo.total);return;
+            }
             if(mode.startsWith("extraAttach")){
                 String which=mode.substring("extraAttach".length());
                 android.os.Messenger.beginDelay=400;

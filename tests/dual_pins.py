@@ -636,6 +636,7 @@ stubs = {
 }""",
 "androidx.appcompat.view.WindowCallbackWrapper":"""class WindowCallbackWrapper implements android.view.Window.Callback {
  final android.view.Window.Callback delegate;
+ public final android.view.Window.Callback getWrapped(){return delegate;}
  public WindowCallbackWrapper(android.view.Window.Callback c){if(c==null)throw new IllegalArgumentException();delegate=c;}
  public boolean dispatchTouchEvent(android.view.MotionEvent e){return delegate.dispatchTouchEvent(e);}
  public boolean dispatchKeyEvent(android.view.KeyEvent e){return delegate.dispatchKeyEvent(e);}
@@ -768,8 +769,9 @@ stubs = {
    if(beforeChild!=null){Runnable action=beforeChild;beforeChild=null;action.run();}
    return children[i];
  }
- public boolean open;
+ public boolean open,failQuery;
  public void setQueryFromAppProcessEnabled(android.view.View v,boolean enable){
+  if(enable && failQuery)throw new IllegalStateException();
   assert enable!=open;open=enable;if(enable)queries++;
  }
 }""",
@@ -1672,6 +1674,7 @@ class Rewrite {
                      "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",
                      "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
                      "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",
+                     "CheckWrap","CheckFour","CheckFive","CheckUnrelated","CheckSubclass","CheckInput","CheckFocus","CheckBack","CheckToken","CheckRoot","CheckId","CheckIdKnown","CheckIdAfter","CheckIdSwap","CheckIdPartial","CheckIdToken","CheckDenied","CheckEndpoint","CheckLost","CheckDetach","CheckRefresh","CheckTimeout","CheckQuery",
                      "DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
