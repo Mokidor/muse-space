@@ -18,6 +18,33 @@ public final class NotificationTests {
         var one = new ProcessRecord(1);
         var two = new ProcessRecord(12);
         BProcessManagerService.p = one;
+        // Existing v1 history must be compacted before receiving another write.
+        var file=new java.io.File(ctx.getNoBackupFilesDir(),"notification-checks-v1");
+        try(var out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
+            out.writeInt(16);
+            for(int i=0;i<16;i++){
+                out.writeLong(System.currentTimeMillis()/60000L);
+                out.writeUTF(i==0?"bound":"cancelled");
+            }
+        }
+        String old=NotificationChecks.recent(ctx);
+        assert old.lines().count()==2 && old.contains("cancel_requested") && old.endsWith("bound"):old;
+        pass("compact 1.3.13 cancellation history on read");
+        NotificationChecks.record(NotificationChecks.Event.disconnected);
+        NotificationChecks.record(NotificationChecks.Event.cancel_failed);
+        for(int i=0;i<100;i++){
+            server.cancelNotificationWithTag(312,"absent",1);
+            server.cancelAllForCaller(1);
+        }
+        String history="";
+        for(int i=0;i<150;i++){
+            Thread.sleep(10);
+            history=NotificationChecks.recent(ctx);
+            if(history.lines().count()==5 && history.contains("clear_requested") && history.contains("cancel_requested"))break;
+        }
+        assert nm.rows.isEmpty() && history.lines().count()==5 && history.contains("disconnected") &&
+            history.contains("cancel_failed") && history.endsWith("bound") && !history.contains("absent"):history;
+        pass("200 cancel requests retain binding, disconnect and failure evidence");
         server.createNotificationChannel(new NotificationChannel("messages","Updates",3),1);
         server.enqueueNotificationWithTag(23,"A",new Notification(),1);
         server.enqueueNotificationWithTag(23,"B",new Notification(),1);

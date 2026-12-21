@@ -250,7 +250,7 @@ stubs = {
  public static boolean stall,dropCheck,badReady,deferCold,badDone,wrongCommit,negative; public static Runnable delayedCold;
  public static boolean holdPeer;
  public static Runnable peerPending;
- public static Runnable late,atCheck;
+ public static Runnable late,atCheck; public static boolean wrongLife;
  public static boolean compare,delayTab,chatOnly;
  public static int tamper,markTamper;
  public static boolean slowFirstAck,alterFirst;
@@ -268,6 +268,7 @@ stubs = {
     peerPending=()->h.c.handleMessage(m);
     return;
   }
+  if(m.what==5 && wrongLife)m.b.putString("savedLife","wrong");
   if(m.what==5 && atCheck!=null){Runnable r=atCheck;atCheck=null;r.run();}
   if(dropCheck && m.what==5)return;
   if(negative && m.what==5){
@@ -1631,6 +1632,13 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        for case in ("Recover","Repeat","Reject","Destroy","Replace","Starting","Dead","Root","Stack",
+                     "Key","Revoke","Race","Life","Reset"):
+            folder=t/("idle"+case);folder.mkdir()
+            run_source(folder,"singleIdle"+case,"SourceChecks")
+        for case in ("Local","Relay","Single","Other","Revoke","Input"):
+            folder=t/("tracked"+case);folder.mkdir()
+            run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
         for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")

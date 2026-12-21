@@ -1247,6 +1247,7 @@ public final class SourceChecks {
         DualWatch.event(g,3);
         assert extra.idle() && (records.load(host,7,pin.target.action)!=null)==saved;
         if(!saved)assert first(pin)!=null;
+        if(mode.startsWith("rejoinFlipTracked")) DualWatch.event(g,DualWatch.LOST);
         if(!mode.endsWith("Local"))dropManager(pin,observer);
         if(flip || cardTest)android.os.Handler.advance(14400000);
         boolean selected=mode.equals("rejoinSelected");
@@ -1445,10 +1446,49 @@ public final class SourceChecks {
         g.backs.pending.onBackInvoked();
         assert g.parked==1 && g.nativeBack==0;
         DualWatch.event(g,3);
+        if(mode.startsWith("singleIdle")){
+            android.os.Handler.advance(3*3600*1000);
+            DualWatch.event(g,DualWatch.LOST);
+            assert extra.recentChecks().contains("tracking_paused"):extra.recentChecks();
+            if(mode.endsWith("Repeat")){
+                DualWatch.event(g,DualWatch.LOST);
+                DualWatch.event(g,DualWatch.RESUMED);
+                DualWatch.event(g,DualWatch.STOPPED);
+                android.os.Handler.advance(7*60*1000);
+            }else if(mode.endsWith("Reject")){
+                android.os.Messenger.negative=true;
+                assert start(p.target).finished && am.moved.isEmpty() && Activity.launched.size()==1;
+                android.os.Messenger.negative=false;
+                android.os.Handler.advance(7*60*1000);
+            }else if(!mode.endsWith("Recover")){
+                switch(mode){
+                    case "singleIdleDestroy":DualWatch.destroyed(g);break;
+                    case "singleIdleReplace":var otherRoot=new AuraMainActivity();otherRoot.task=g.task;
+                        DualWatch.event(otherRoot,DualWatch.CREATED);break;
+                    case "singleIdleStarting":DualWatch.starting(g);break;
+                    case "singleIdleDead":g.dead=true;break;
+                    case "singleIdleRoot":g.root=false;break;
+                    case "singleIdleStack":card.info.numActivities=2;break;
+                    case "singleIdleKey":doc.key="different";break;
+                    case "singleIdleRevoke":android.os.Messenger.atCheck=()->p.enabled=false;break;
+                    case "singleIdleRace":android.os.Messenger.atCheck=()->card.info.numActivities=2;break;
+                    case "singleIdleLife":android.os.Messenger.wrongLife=true;break;
+                    case "singleIdleReset":extra.reset(host,7,p.target.action);break;
+                    default:throw new AssertionError(mode);
+                }
+                assert start(p.target).finished && am.moved.isEmpty() && Activity.launched.size()==1:android.util.Log.events;
+                assert extra.idle() && card.removals==0 && AlertDialog.prompts==0;
+                System.out.println("PASS no movement or replacement "+mode);return;
+            }
+        }
         assert start(p.target).finished && am.moved.equals(List.of(g.task));
         DualWatch.event(g,2);android.os.Handler.advance(12000);
         assert android.view.accessibility.AccessibilityNodeInfo.total==(kept?0:1);
         assert AlertDialog.prompts==0 && Activity.launched.size()==1 && extra.idle();
+        if(mode.startsWith("singleIdle")){
+            assert extra.recentChecks().contains("tracking_rechecked") && extra.recentChecks().endsWith("verified"):extra.recentChecks();
+            assert card.removals==0;
+        }
         System.out.println("PASS single target, no setup, Back and warm restore "+mode);
     }
 

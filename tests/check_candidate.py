@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.13-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.14-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='443' versionName='1.3.13'" in info
+assert "package: name='com.local.musespace' versionCode='444' versionName='1.3.14'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -44,14 +44,14 @@ with zipfile.ZipFile(apk) as z:
 print('PASS ZIP integrity, native library, alignment and no signature')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','443'),('VERSION_NAME','"1.3.13"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','444'),('VERSION_NAME','"1.3.14"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
     assert "Class descriptor  : 'L"+ns.replace('.','/')+name+";'" in dump,name
 for name in ['SpacePin','DualRelay','DualWatch','DualAudit','TabProbe','MarkKey','ColdWindowService','SpaceTrace','DualLife']:
     assert "Class descriptor  : 'Ltop/niunaijun/blackbox/"+name+";'" in dump,name
-for word in ["Notification checks","notification-checks-v1","cancelAllNotifications","bind_timeout","retry_pending","submit_failed","channel_blocked","app_blocked","retries_exhausted","msn1:"]:
+for word in ["tracking_rechecked","tracking_paused","previous_guest_live","cancel_requested","clear_requested","Notification checks","notification-checks-v1","cancelAllNotifications","bind_timeout","retry_pending","submit_failed","channel_blocked","app_blocked","retries_exhausted","msn1:"]:
     assert word.encode() in dex,word
 print("PASS notification routing, retry and diagnostics markers in release DEX")
 for word in ['assigned_row','assigned_loading','node_resume', 'node_at_commit', 'node_id_lost', 'node_id_replaced', 'node_unassigned', 'node_state'] + ['scan_callback_changed','credentials_unavailable','not_task_root','node_window_changed','link_refused','endpoint_changed','attach_timeout','attach_changed','callback_changed','callback_missing','event=first_attach_guard','begin_pending','scan_pending','early_focus_loss','early_input','guard_timeout','grant_changed','incomplete_tags','superseded','stop_confirmed','row_grew','tags_pending','Shortcut checks','warm_recheck','exitChallenge','event=task_finished','event=task_recovered','entry_preselected','entry_existing','entry_parked','back_preselected','idle_recheck','entry_revealed','back_restored','back_selected','back_parked','back_refused','back_changed','back_disarmed','link_ready_probe','registerOnBackInvokedCallback','unregisterOnBackInvokedCallback','moveTaskToBack','getOverlay','repairTicket','repairOwner','com.local.musespace.FIRST.v1','Reset shortcut','space-restore-v1-', 'Clear records','Remember and open','Open only, don’t ask again','ms-space-','No Space shortcuts found for this profile.', 'Clear shortcut records for this profile?', 'Ready to retry on the next tap', 'Could not verify ','com.local.musespace.ADD.v1.', 'com.local.musespace.RESTORE.', 'mt3-', 'skipPresence','shortcuts','getTaskForActivity','hatch-space-tab-','prepareDualTask','setDualLink','getDualLink','requestPinShortcut','updateShortcuts','moveToFront']:

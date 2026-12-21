@@ -29,9 +29,18 @@ public final class NotificationChecks {
         return new File(context.getNoBackupFilesDir(), "notification-checks-v1");
     }
 
+    // A cancel call can succeed even when no row exists. Keep only the latest
+    // request of each kind, including pending writes and history from 1.3.13.
+    // Failures and delivery events retain their individual chronology.
+    private static void append(ArrayDeque<Entry> entries, Entry entry) {
+        if (entry.event == Event.cancelled || entry.event == Event.cleared)
+            entries.removeIf(old -> old.event == entry.event);
+        if (entries.size() == MAX) entries.removeFirst();
+        entries.addLast(entry);
+    }
+
     public static synchronized void record(Event event) {
-        if (queued.size() == MAX) queued.removeFirst();
-        queued.addLast(new Entry(System.currentTimeMillis()/60000L, event));
+        append(queued,new Entry(System.currentTimeMillis()/60000L, event));
         if (writing) return;
         writing = true;
         try { WRITER.execute(NotificationChecks::flush); }
@@ -49,8 +58,7 @@ public final class NotificationChecks {
             try {
                 File path = file(BlackBoxCore.getContext());
                 ArrayDeque<Entry> history = read(path);
-                history.addAll(batch);
-                while (history.size() > MAX) history.removeFirst();
+                for (Entry entry : batch) append(history,entry);
                 AtomicFile store = new AtomicFile(path);
                 FileOutputStream stream = store.startWrite();
                 try {
@@ -77,7 +85,7 @@ public final class NotificationChecks {
             for (int i = 0; i < count; i++) {
                 long time = in.readLong();
                 Event event = Event.valueOf(in.readUTF());
-                if (time >= now - 1440 && time <= now) entries.addLast(new Entry(time, event));
+                if (time >= now - 1440 && time <= now) append(entries,new Entry(time, event));
             }
         } catch (Exception ignored) { entries.clear(); }
         return entries;
@@ -90,7 +98,9 @@ public final class NotificationChecks {
         while (!entries.isEmpty()) {
             Entry e = entries.removeLast();
             if (text.length() != 0) text.append('\n');
-            text.append(Math.max(0L, now-e.minute)).append("m  ").append(e.event.name());
+            text.append(Math.max(0L, now-e.minute)).append("m  ").append(
+                    e.event == Event.cancelled ? "cancel_requested" :
+                    e.event == Event.cleared ? "clear_requested" : e.event.name());
         }
         return text.length() == 0 ? "No recent events" : text.toString();
     }

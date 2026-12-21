@@ -15,6 +15,7 @@ import top.niunaijun.blackbox.DualWatch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.DualRelay
+import top.niunaijun.blackbox.DualLife
 import top.niunaijun.blackboxa.view.main.DualState.Phase
 
 /**
@@ -95,6 +96,7 @@ internal object SpaceSessions {
         var grant: PageGrant? = null
         var enroll: String? = null
         var runner: ColdDirect.Run? = null
+        var interrupted = false
         private var observing = false
         private var attempt = 0L
 
@@ -198,6 +200,14 @@ internal object SpaceSessions {
         val state = DualState(user)
         val observer = Messenger(Handler(Looper.getMainLooper()) { message ->
             if (sessions[source] === this) {
+                if (message.what == DualWatch.INTERRUPTED && state.phase == Phase.BACKGROUND &&
+                    message.arg1 == state.task && message.arg2 == user &&
+                    message.data.getBinder("process") === state.process &&
+                    message.data.getBinder("instance") === state.instance) {
+                    interrupted = true
+                    note("tracking_paused")
+                    return@Handler true
+                }
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
@@ -350,6 +360,8 @@ internal object SpaceSessions {
                 }
                 if (!ready()) return true
                 if (!verified) {
+                    note(if (saved is SessionRecovery && DualLife.inspect(host,saved.life) == DualLife.State.HELD)
+                        "previous_guest_live" else "previous_unverified")
                     hint(host,"Could not verify the previous task. Try again or choose Reset shortcut in Muse Space.")
                     return true
                 }
@@ -464,11 +476,21 @@ internal object SpaceSessions {
                 else -> null
             }
         } else null
+        // A lost tracking event can retain the original endpoint, never a grant.
+        // Only an authenticated record for this exact live document may resume.
+        val savedLife = (retry as? SessionRecovery.InProcess)?.takeIf {
+            !it.ended && it.saved.matches(proof) && it.accepts(proof,it.saved.life)
+        }?.saved?.life
+        if (s.interrupted && savedLife == null) {
+            note("tracking_unverified")
+            hint(host,"Could not verify the previous Space. Check your recent apps.")
+            return true
+        }
         // The service can retain a stopped guest after its manager dies.
         // Reattach first. DualWatch accepts a one-use resume ticket only
         // from the current observer, never in the replacement transaction.
         if (needsObserver && retry != null) {
-            if (!DualLab.confirmSession(proof,s.observer.binder,null) ||
+            if (!DualLab.confirmSession(proof,s.observer.binder,null,savedLife) ||
                 !valid() || !idle() || s.task(host) == null ||
                 !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
                 hint(host,"Could not verify the original task. No Space was opened.")
@@ -501,11 +523,13 @@ internal object SpaceSessions {
             }
         }
         var life: String? = null
-        val confirmed = if (ticket != null) DualLab.confirmRetry(proof,s.observer.binder,ticket)
+        val confirmed = if (ticket != null) DualLab.confirmRetry(proof,s.observer.binder,ticket,savedLife)
             else DualLab.confirmSession(proof,if (needsObserver) s.observer.binder else null,
                 if (learning) ({ value -> life = value }) else null)
-        if (!confirmed || !valid() || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
+        if (!confirmed || !valid() || !idle() || s.state.phase != Phase.BACKGROUND ||
+            (s.interrupted && savedLife == null) || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
             !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
+            if (s.interrupted) note("tracking_rejected")
             hint(host,"Could not verify the original task. No Space was opened.")
             return true
         }
@@ -527,6 +551,10 @@ internal object SpaceSessions {
                     s.waitForProof(8000)
                 } else if (learning) hint(host,"Could not verify Muse. Restore is still off.")
                 if (retry == null && !learning) note("resume_only")
+                if (s.interrupted) {
+                    note("tracking_rechecked")
+                    s.interrupted = false
+                }
                 task.moveToFront()
                 s.timeout(8000)
             } catch (e: Exception) {

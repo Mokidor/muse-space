@@ -399,19 +399,20 @@ internal object DualLab {
         }
     }
 
-    internal suspend fun confirmSession(binding: DualBinding, observer: IBinder?, life: ((String?) -> Unit)?): Boolean {
+    internal suspend fun confirmSession(binding: DualBinding, observer: IBinder?, life: ((String?) -> Unit)?,
+                                        savedLife: String? = null): Boolean {
         check(binding.index == 2 && binding.icon == null && binding.key.startsWith("ms-space-"))
-        return confirm(binding,observer,life=life)
+        return confirm(binding,observer,life=life,savedLife=savedLife)
     }
 
-    internal suspend fun confirmRetry(binding: DualBinding, owner: IBinder, ticket: IBinder): Boolean {
+    internal suspend fun confirmRetry(binding: DualBinding, owner: IBinder, ticket: IBinder, savedLife: String?): Boolean {
         check(binding.index == 2 && binding.icon == null && binding.key.startsWith("ms-space-"))
-        return confirm(binding,repair=owner to ticket)
+        return confirm(binding,repair=owner to ticket,savedLife=savedLife)
     }
 
     private suspend fun confirm(binding: DualBinding, observer: IBinder? = null, desktop: IBinder? = null,
                                 life: ((String?) -> Unit)? = null, replied: (() -> Unit)? = null,
-                                repair: Pair<IBinder,IBinder>? = null): Boolean {
+                                repair: Pair<IBinder,IBinder>? = null, savedLife: String? = null): Boolean {
         val answer = CompletableDeferred<Boolean>()
         val receiver = Handler(Looper.getMainLooper()) { message ->
             if (!answer.isCompleted) {
@@ -433,6 +434,7 @@ internal object DualLab {
             request.data.putBinder("instance",binding.instance as IBinder)
             request.data.putString("key",binding.key)
         }
+        if (savedLife != null) request.data.putString("savedLife",savedLife)
         if (life != null) request.data.putInt("lifeCheck",1)
         if (desktop != null) {
             request.data.putBinder("desktopTicket", desktop)

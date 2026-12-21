@@ -395,6 +395,14 @@ public final class DualWatch {
         releaseGuard();
     }
     private boolean stopped, resumed, consumed;
+    public static final int INTERRUPTED = 22;
+    private boolean interrupted, starting;
+
+    public static void starting(Activity a) {
+        if (active.isEmpty()) return;
+        DualWatch w = active.get(a.getTaskId());
+        if (w != null && w.owner != null && w.owner.get() == a) w.starting = true;
+    }
     private long epoch;
 
     public static void paused(Activity a) {
@@ -486,12 +494,36 @@ public final class DualWatch {
     }
 
     public static void event(Activity a, int phase) {
+        event(a,phase,false);
+    }
+
+    public static void destroyed(Activity a) {
+        event(a,LOST,true);
+    }
+
+    private static void event(Activity a, int phase, boolean destroying) {
         if (android.os.Build.VERSION.SDK_INT >= 34) PinCapture.lifecycle(a,phase);
         if (active.isEmpty()) return;
         try {
             int id = a.getTaskId();
             DualWatch w = active.get(id);
             if (w == null) return;
+            // A new intent interrupts navigation but does not itself destroy a
+            // stopped document. Retain only its original weak owner and endpoint.
+            // Never infer a STOP, transfer to another Activity or reuse a ticket.
+            if (phase == LOST && !destroying && w.stopped && w.owner != null &&
+                    w.owner.get() == a && w.document != null && w.document.startsWith("ms-space-") &&
+                    android.os.Build.VERSION.SDK_INT >= 34 && DualLife.current() != null &&
+                    a.isTaskRoot() && !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations()) {
+                w.interrupted = true;
+                w.epoch++;
+                w.endSeries();
+                w.pendingDesktop = w.repairTicket = w.resume = null;
+                w.parked = null;
+                w.report(id, INTERRUPTED);
+                return;
+            }
+            if (phase == STOPPED || phase == RESUMED) w.starting = false;
             // LOST also means new intent, replacement or configuration change.
             // Only the tracked root's actual finish may attest its departure.
             boolean ending = (phase == STOPPED || phase == LOST) && w.owner != null &&
@@ -511,6 +543,8 @@ public final class DualWatch {
             if (phase == RESUMED && next != null && android.os.SystemClock.elapsedRealtime() < w.pendingUntil)
                 w.startGuard(a, next);
             IBinder repair = w.repairTicket;
+            if (phase == RESUMED && repair != null && android.os.SystemClock.elapsedRealtime() < w.repairUntil)
+                w.interrupted = false;
             w.repairTicket = null;
             w.resume = phase == RESUMED ? new Binder() : null;
             if (phase == RESUMED && repair != null && next == null && !w.armFirst &&
@@ -604,6 +638,7 @@ public final class DualWatch {
 
     // Answer a one-shot challenge on the guest main thread, without inspecting the screen.
     private boolean check(Message request) {
+        if (interrupted && request.what != CHECK) return true;
         if (request.what == COLD_CONTINUE) {
             try { if (coldRun != null) coldRun.continueRead(request); }
             catch (Exception | LinkageError e) { endSeries(); }
@@ -810,6 +845,14 @@ public final class DualWatch {
                     && a != null && !a.isDestroyed() && !a.isFinishing() && !a.isChangingConfigurations()
                     && a.getTaskId() == id && a.isTaskRoot();
             IBinder replacement = request.getData().getBinder("observer");
+            // Rejoining the original observer is a separate transaction. Neither
+            // a bare CHECK nor an observer change may arm a navigation attempt.
+            if (interrupted) {
+                String expected = request.getData().getString("savedLife");
+                ok = ok && !starting && expected != null && expected.equals(DualLife.current()) &&
+                        (replacement != null || request.getData().getBinder("repairTicket") != null) &&
+                        request.getData().getBinder("desktopTicket") == null;
+            }
             if (replacement != null) {
                 ok = ok && replacement.isBinderAlive() && process == request.getData().getBinder("process")
                         && instance == request.getData().getBinder("instance")
