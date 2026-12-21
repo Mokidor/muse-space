@@ -4,13 +4,12 @@ import top.niunaijun.blackbox.SpaceTrace;
 import top.niunaijun.blackbox.DualPause;
 import top.niunaijun.blackbox.DualRelay;
 import android.app.Notification;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
-import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
-import android.content.ServiceConnection;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
@@ -19,8 +18,6 @@ import android.util.Log;
 import androidx.core.app.NotificationCompat;
 
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -29,8 +26,6 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserInfo;
 import top.niunaijun.blackbox.core.system.user.BUserManagerService;
-import top.niunaijun.blackbox.proxy.ProxyManifest;
-import top.niunaijun.blackbox.proxy.ProxyService;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
 
 
@@ -46,7 +41,7 @@ public class DaemonService extends Service {
     // The diagnostic path has a separate per-user controller and never falls through to legacy IPC.
     private static volatile DaemonService active;
     private volatile KeepRecovery recovery;
-    private final Map<Integer, KeepConnection> mKeepAliveConnections = new ConcurrentHashMap<>();
+    private volatile NotificationKeeper keeper;
     private volatile boolean mDestroyed = false;
 
     @Override
@@ -59,8 +54,10 @@ public class DaemonService extends Service {
         super.onCreate();
         if (SpaceTrace.enabled()) {
             recovery = new KeepRecovery(this, mWarmupExecutor);
-            active = this;
+        } else {
+            keeper = new NotificationKeeper(this, mWarmupExecutor);
         }
+        active = this;
         Log.d(TAG, "DaemonService onCreate");
         if (BuildCompat.isOreo()) {
             createNotificationChannel();
@@ -73,10 +70,15 @@ public class DaemonService extends Service {
         try {
             if (BuildCompat.isOreo()) {
                 if (!startForegroundService()) {
-                    Log.w(TAG, "Failed to start foreground service, continuing as regular service");
+                    NotificationChecks.record(Event.foreground_failed);
+                    stopSelf();
+                    return START_NOT_STICKY;
                 }
             }
-            scheduleWarmupAllSpaces(1000L);
+            if (keeper != null) {
+                NotificationChecks.record(Event.daemon_started);
+                keeper.start();
+            } else scheduleWarmupAllSpaces(1000L);
             Log.d(TAG, "DaemonService started successfully");
             return START_STICKY;
         } catch (Exception e) {
@@ -88,18 +90,13 @@ public class DaemonService extends Service {
     @Override
     public void onDestroy() {
         Log.d(TAG, "DaemonService onDestroy");
-        synchronized (mKeepAliveConnections) {
-            mDestroyed = true;
-            if (active == this) active = null;
-        }
+        mDestroyed = true;
+        if (active == this) active = null;
         if (recovery != null) recovery.shutdown();
-        for (Map.Entry<Integer, KeepConnection> entry : mKeepAliveConnections.entrySet()) {
-            try {
-                unbindService(entry.getValue());
-            } catch (Throwable ignored) {
-            }
+        if (keeper != null) {
+            keeper.close();
+            NotificationChecks.record(Event.daemon_stopped);
         }
-        mKeepAliveConnections.clear();
         mWarmupExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -148,83 +145,12 @@ public class DaemonService extends Service {
             recovery.warmup(userId);
             return;
         }
-        synchronized (mKeepAliveConnections) {
-            if (skipLocked(userId)) return;
-        }
-        try {
-            if (!BPackageManagerService.get().isInstalled(MUSE_PKG, userId)) {
-                return;
-            }
-            SpaceTrace.event(MUSE_PKG, userId, "daemon.warmup", null);
-            ProcessRecord record = BProcessManagerService.get()
-                    .startProcessLocked(MUSE_PKG, MUSE_PKG, userId, -1, -1);
-            if (record == null || record.bActivityThread == null) {
-                Log.w(TAG, "Failed to start Muse process for Space " + userId);
-                return;
-            }
-            // Ensure the virtual Application is fully bound (onCreate + HatchGatewayConnectStartupJob)
-            // BEFORE binding ProxyService keep-alive; otherwise Android leaves an empty shell process
-            // that black-screens when the user later taps that Space's shortcut.
-            try {
-                record.bActivityThread.bindApplication();
-            } catch (Throwable bindErr) {
-                Log.w(TAG, "bindApplication failed for Muse Space " + userId + ": " + bindErr.getMessage());
-                return;
-            }
-            Intent bindIntent = new Intent(ProxyService.ACTION_KEEP_ALIVE);
-            bindIntent.setComponent(new ComponentName(
-                    BlackBoxCore.getHostPkg(),
-                    ProxyManifest.getProxyService(record.bpid)
-            ));
-            synchronized (mKeepAliveConnections) {
-                if (skipLocked(userId)) return;
-                KeepConnection conn = new KeepConnection(userId, record);
-                if (bindService(bindIntent, conn, Context.BIND_AUTO_CREATE)) {
-                    mKeepAliveConnections.put(userId, conn);
-                } else {
-                    Log.w(TAG, "Keep-alive bind declined");
-                }
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "Error warming up/binding Muse Space " + userId + ": " + t.getMessage());
-        }
     }
 
-    private final class KeepConnection implements ServiceConnection {
-        final int user;
-        final ProcessRecord record;
-        IBinder connected;
-
-        KeepConnection(int user, ProcessRecord record) {
-            this.user = user;
-            this.record = record;
-        }
-
-        @Override public void onServiceConnected(ComponentName name, IBinder service) {
-            synchronized (mKeepAliveConnections) {
-                if (mDestroyed || mKeepAliveConnections.get(user) != this) return;
-                connected = service;
-                if (SpaceTrace.enabled()) Log.i("MuseAudit", "event=keep_bound");
-            }
-        }
-
-        @Override public void onServiceDisconnected(ComponentName name) { recover(); }
-        @Override public void onNullBinding(ComponentName name) { recover(); }
-        @Override public void onBindingDied(ComponentName name) { recover(); }
-
-        private void recover() {
-            synchronized (mKeepAliveConnections) {
-                // Ignore late callbacks from a deliberately unbound or superseded connection.
-                if (mDestroyed || mKeepAliveConnections.get(user) != this) return;
-                mKeepAliveConnections.remove(user);
-                try { unbindService(this); } catch (RuntimeException ignored) {}
-                mWarmupExecutor.schedule(() -> warmupAndBindSpace(user), 5L, TimeUnit.SECONDS);
-            }
-        }
-    }
-
-    private boolean skipLocked(int user) {
-        return mDestroyed || mKeepAliveConnections.containsKey(user);
+    public static void stopNotificationsFor(String pkg, int user) {
+        DaemonService service = active;
+        if (service != null && service.keeper != null && MUSE_PKG.equals(pkg))
+            service.keeper.stop(user);
     }
 
     public static int control(int user, String scope, int op, DualRelay relay) {

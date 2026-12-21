@@ -36,7 +36,7 @@ public final class DirectChecks {
         URL classes=DualWatch.class.getProtectionDomain().getCodeSource().getLocation();
         guest=new URLClassLoader(new URL[]{classes},DirectChecks.class.getClassLoader()){
             protected Class<?> loadClass(String name,boolean resolve)throws ClassNotFoundException {
-                if(!name.startsWith("top.niunaijun.blackbox.PinCapture")&&!name.startsWith(DualWatch.class.getName())&&!name.startsWith("top.niunaijun.blackbox.TabProbe"))
+                if(!name.startsWith("top.niunaijun.blackbox.SpaceEntrance")&&!name.startsWith("top.niunaijun.blackbox.PinCapture")&&!name.startsWith(DualWatch.class.getName())&&!name.startsWith("top.niunaijun.blackbox.TabProbe"))
                     return super.loadClass(name,resolve);
                 Class<?> c=findLoadedClass(name);
                 if(c==null)c=findClass(name);

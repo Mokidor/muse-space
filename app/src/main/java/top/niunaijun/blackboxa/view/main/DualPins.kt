@@ -95,7 +95,7 @@ internal object DualPins {
     }
 
     fun expired(context: Context, action: String? = null) {
-        val text = "请打开 Muse Space，在原分身右上角选择「一键修复快捷方式」"
+        val text = "Open the original profile in Muse Space and choose Reset shortcut."
         Toast.makeText(context.applicationContext, text, Toast.LENGTH_LONG).show()
     }
 }
@@ -210,7 +210,7 @@ class DualEntryActivity : ComponentActivity() {
             request.component != componentName || request.data != null ||
             request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
             if (Build.VERSION.SDK_INT >= 29) TabLab.cancelTap()
-            Toast.makeText(this, "快捷方式无效，请重新绑定", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Invalid shortcut. Open the Space in Muse and choose Add shortcut.", Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -257,7 +257,7 @@ class DualEntryActivity : ComponentActivity() {
         column.addView(android.widget.TextView(this).apply { text = message; textSize = 16f })
         val scroll = android.widget.ScrollView(this).apply { addView(column) }
         val dialog = android.app.AlertDialog.Builder(this).setTitle(title).setView(scroll)
-            .setNegativeButton("取消") { _,_ -> result.complete(null) }
+            .setNegativeButton("Cancel") { _,_ -> result.complete(null) }
             .setOnCancelListener { result.complete(null) }.create()
         for ((index,label) in buttons) column.addView(android.widget.Button(this).apply {
             text = label
@@ -276,9 +276,9 @@ class DualEntryActivity : ComponentActivity() {
     }
 
     // The user confirms the page they left via Home, never an inferred slug or slot.
-    internal suspend fun rememberPage(name: String) = prompt("记住此页？",
-        "如果刚才停在「$name」对应的 Space，请确认记住。\n\n进程退出或手机重启后，点这个图标会尝试在原分身中选择已核对的标签。换号前请在「一键修复快捷方式」中清除记录。",
-        linkedMapOf(1 to "记住并打开", 0 to "仅打开，以后不再询问"))
+    internal suspend fun rememberPage(name: String) = prompt("Remember this Space?",
+        "Confirm only if you left “$name” open. This shortcut will try to restore that Space in this profile after a restart.\n\nBefore switching accounts, choose Reset shortcut, then Clear records.",
+        linkedMapOf(1 to "Remember and open", 0 to "Open only, don’t ask again"))
 
     internal suspend fun confirmCold(label: Char, replace: Boolean, retry: Boolean = false): Boolean {
         if (!foreground || isFinishing || isDestroyed || !hasWindowFocus()) return false

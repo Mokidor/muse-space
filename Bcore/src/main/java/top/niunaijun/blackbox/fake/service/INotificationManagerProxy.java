@@ -13,8 +13,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import black.android.app.BRNotificationManager;
@@ -24,6 +27,7 @@ import black.android.service.notification.BRStatusBarNotification;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
+import top.niunaijun.blackbox.core.system.notification.NotificationRoute;
 import top.niunaijun.blackbox.fake.frameworks.BNotificationManager;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
@@ -61,6 +65,17 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             "getAppActiveNotifications"
     ));
 
+    // In-process transient cache (guest process RAM only, never persisted or sent to system)
+    // so getActiveNotifications() inside the guest can recover its non-null tag strings from msn1: hashes.
+    private static final Map<String, String> LOCAL_ROUTE_TAGS = Collections.synchronizedMap(
+            new LinkedHashMap<String, String>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > 256;
+                }
+            }
+    );
+
     public INotificationManagerProxy() {
         super(BRNotificationManager.get().getService().asBinder());
     }
@@ -78,7 +93,7 @@ public class INotificationManagerProxy extends BinderInvocationStub {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        // Never mutate channelId / tag / groupId before @ProxyMethod hooks run.
+        // Do not rewrite a tag, channelId, or groupId that happens to equal a virtual package name.
         // Only rewrite caller identity args on pass-through (unhooked) methods.
         if (args != null && !HANDLED_METHODS.contains(method.getName())) {
             rewritePassThroughArgs(args);
@@ -205,6 +220,16 @@ public class INotificationManagerProxy extends BinderInvocationStub {
     public static class GetNotificationChannelsForPackage extends GetNotificationChannels {
     }
 
+    // Never forward a guest cancelAll as a host-wide Android cancellation.
+    @ProxyMethod("cancelAllNotifications")
+    public static class CancelAllForCaller extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) {
+            BNotificationManager.get().cancelAllForCaller();
+            return 0;
+        }
+    }
+
     /**
      * AOSP:
      * - API 30+: cancelNotificationWithTag(String pkg, String opPkg, String tag, int id, int userId)
@@ -219,7 +244,7 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             String tag = (String) args[tagIdx];
             int id = (Integer) args[tagIdx + 1];
             BNotificationManager.get().cancelNotificationWithTag(id, tag);
-            return null;
+            return 0;
         }
 
         private int getTagIndex(Object[] args) {
@@ -227,20 +252,6 @@ public class INotificationManagerProxy extends BinderInvocationStub {
                 return 2;
             }
             return 1;
-        }
-    }
-
-    /**
-     * AOSP: cancelAllNotifications(String pkg, int userId)
-     * Must be scoped to the calling virtual package and userId so it never cancels other Spaces or DaemonService.
-     */
-    @ProxyMethod("cancelAllNotifications")
-    public static class CancelAllNotifications extends MethodHook {
-
-        @Override
-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            BNotificationManager.get().cancelAllNotifications();
-            return null;
         }
     }
 
@@ -255,8 +266,18 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             String tag = (String) args[2];
             int id = (Integer) args[3];
             Notification notification = MethodParameterUtils.getFirstParam(args, Notification.class);
+            if (tag != null) {
+                try {
+                    String appPkg = BActivityThread.getAppPackageName();
+                    int userId = BActivityThread.getUserId();
+                    if (appPkg != null && !appPkg.isEmpty() && userId >= 0) {
+                        LOCAL_ROUTE_TAGS.put(NotificationRoute.tag(appPkg, userId, tag), tag);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
             BNotificationManager.get().enqueueNotificationWithTag(id, tag, notification);
-            return null;
+            return 0;
         }
     }
 
@@ -272,18 +293,18 @@ public class INotificationManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Object slice = findParceledListSlice(args);
             if (slice == null) {
-                return null;
+                return 0;
             }
             List<?> list = BRParceledListSlice.get(slice).getList();
             if (list == null) {
-                return null;
+                return 0;
             }
             for (Object o : list) {
                 if (o instanceof NotificationChannel) {
                     BNotificationManager.get().createNotificationChannel((NotificationChannel) o);
                 }
             }
-            return null;
+            return 0;
         }
     }
 
@@ -300,7 +321,7 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             if (args != null && args.length >= 2 && args[1] instanceof String) {
                 BNotificationManager.get().deleteNotificationChannel((String) args[1]);
             }
-            return null;
+            return 0;
         }
     }
 
@@ -312,18 +333,18 @@ public class INotificationManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Object slice = findParceledListSlice(args);
             if (slice == null) {
-                return null;
+                return 0;
             }
             List<?> list = BRParceledListSlice.get(slice).getList();
             if (list == null) {
-                return null;
+                return 0;
             }
             for (Object o : list) {
                 if (o instanceof NotificationChannelGroup) {
                     BNotificationManager.get().createNotificationChannelGroup((NotificationChannelGroup) o);
                 }
             }
-            return null;
+            return 0;
         }
     }
 
@@ -335,7 +356,7 @@ public class INotificationManagerProxy extends BinderInvocationStub {
             if (args != null && args.length >= 2 && args[1] instanceof String) {
                 BNotificationManager.get().deleteNotificationChannelGroup((String) args[1]);
             }
-            return null;
+            return 0;
         }
     }
 
@@ -415,26 +436,29 @@ public class INotificationManagerProxy extends BinderInvocationStub {
 
     private static Object filterActiveNotifications(Object who, Method method, Object[] args, boolean asSlice) {
         try {
+            String appPkg = BActivityThread.getAppPackageName();
+            int userId = BActivityThread.getUserId();
+            if (appPkg == null || appPkg.isEmpty() || userId < 0) {
+                return asSlice ? ParceledListSliceCompat.create(new ArrayList<>()) : new StatusBarNotification[0];
+            }
             if (args != null) {
                 if (args.length > 0 && args[0] instanceof String) {
                     args[0] = BlackBoxCore.getHostPkg();
                 }
                 if (args.length > 1 && args[args.length - 1] instanceof Integer) {
                     int val = (Integer) args[args.length - 1];
-                    if (val == BActivityThread.getUserId() && val != BlackBoxCore.getHostUserId()) {
+                    if (val == userId && val != BlackBoxCore.getHostUserId()) {
                         args[args.length - 1] = BlackBoxCore.getHostUserId();
                     }
                 }
             }
             Object raw = invokeUnwrapped(who, method, args);
-            String appPkg = BActivityThread.getAppPackageName();
-            int userId = BActivityThread.getUserId();
-            String scopePrefix = BNotificationManagerService.getTagScopePrefix(appPkg, userId);
+            String scopePrefix = NotificationRoute.prefix(appPkg, userId);
 
             List<StatusBarNotification> filtered = new ArrayList<>();
             if (raw instanceof StatusBarNotification[]) {
                 for (StatusBarNotification sbn : (StatusBarNotification[]) raw) {
-                    if (sbn != null && BNotificationManagerService.matchesTagScope(sbn.getTag(), scopePrefix)) {
+                    if (sbn != null && sbn.getTag() != null && sbn.getTag().startsWith(scopePrefix)) {
                         restoreStatusBarNotification(sbn, appPkg, scopePrefix);
                         filtered.add(sbn);
                     }
@@ -445,7 +469,7 @@ public class INotificationManagerProxy extends BinderInvocationStub {
                     for (Object item : list) {
                         if (item instanceof StatusBarNotification) {
                             StatusBarNotification sbn = (StatusBarNotification) item;
-                            if (BNotificationManagerService.matchesTagScope(sbn.getTag(), scopePrefix)) {
+                            if (sbn.getTag() != null && sbn.getTag().startsWith(scopePrefix)) {
                                 restoreStatusBarNotification(sbn, appPkg, scopePrefix);
                                 filtered.add(sbn);
                             }
@@ -465,7 +489,13 @@ public class INotificationManagerProxy extends BinderInvocationStub {
 
     private static void restoreStatusBarNotification(StatusBarNotification sbn, String appPkg, String scopePrefix) {
         try {
-            String origTag = BNotificationManagerService.extractOriginalTag(sbn.getTag(), scopePrefix);
+            String routeTag = sbn.getTag();
+            String origTag;
+            if ((scopePrefix + "none").equals(routeTag)) {
+                origTag = null;
+            } else {
+                origTag = LOCAL_ROUTE_TAGS.get(routeTag);
+            }
             BRStatusBarNotification.get(sbn)._set_pkg(appPkg);
             BRStatusBarNotification.get(sbn)._set_opPkg(appPkg);
             BRStatusBarNotification.get(sbn)._set_tag(origTag);

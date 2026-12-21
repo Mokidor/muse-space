@@ -25,6 +25,14 @@ public final class MarkKey {
         return new SecretKeySpec(mac(base,"mt20/" + purpose + "/" + scope, new byte[0]), "HmacSHA256");
     }
 
+    // Second field in the signed document record when there was only one
+    // Space at enrollment. Separate domain from actual tab fingerprints.
+    // Never use this field as a selectable tab or infer it on a partial scan.
+    public static byte[] singleProof(SecretKey key, byte[] target) throws Exception {
+        if (target.length != 32) throw new IllegalArgumentException();
+        return mac(key,"single-space-v1",target);
+    }
+
     public static byte[] mac(SecretKey key, String domain, byte[] data) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(key);

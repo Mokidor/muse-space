@@ -46,6 +46,20 @@ internal object MusePins {
             it.startsWith(DualBinding.prefix(icon.id)) }
     }
 
+    // A/B files are shared. An unrelated pair can neither authorize nor
+    // veto an independent Android 14+ document. Never ignore a generation
+    // mismatch for the same user, mixed owners, or unreadable records.
+    private fun legacyRecords(host: Context, user: Int, owner: java.util.UUID): List<DualLedger> {
+        val all = (0..1).mapNotNull { DualLedger.read(host,it) }
+        if (android.os.Build.VERSION.SDK_INT >= 34 && all.isNotEmpty() && all.none { it.user == user }) {
+            val prior = all.first()
+            check(all.all { it.ownedBy(prior.user,prior.scope) })
+            return emptyList()
+        }
+        check(all.all { it.ownedBy(user,owner) })
+        return all
+    }
+
     // Never returns a launch permission. Only the read-only worker uses this
     // hint. resolve() must independently validate the actual launcher entry.
     fun readHint(host: Context, key: String): String? {
@@ -60,8 +74,7 @@ internal object MusePins {
         check(valid(host,key,pins))
         val u = user(key)
         val owner = DualLedger.scope(u,false)
-        val icons = (0..1).mapNotNull { DualLedger.read(host,it) }
-        check(icons.all { it.ownedBy(u,owner) })
+        val icons = legacyRecords(host,u,owner)
         val linked = icons.filter { it.source == key }
         if (linked.isEmpty()) return null
         val icon = linked.single()
@@ -147,8 +160,7 @@ internal object MusePins {
             }
             val owner = DualLedger.scope(user,false)
             fun current() = ready() && owner == DualLedger.scope(user,false)
-            val records = (0..1).mapNotNull { DualLedger.read(host,it) }
-            check(records.all { it.ownedBy(user,owner) })
+            val records = legacyRecords(host,user,owner)
             val icon = records.filter { it.source == key }.also { check(it.size <= 1) }.singleOrNull()
             var changed = false
             if (migrate || target.flags and FLAGS != FLAGS) {

@@ -24,6 +24,8 @@ import top.niunaijun.blackbox.DualPause;
 import top.niunaijun.blackbox.SpaceTrace;
 import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.core.env.BEnvironment;
+import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.core.system.proxy.BProxyManagerService;
 import top.niunaijun.blackbox.core.system.user.BUserHandle;
@@ -194,6 +196,14 @@ public class BProcessManagerService implements ISystemService {
         app.initLock.open();
     }
 
+    private void onNotificationProcessExit(ProcessRecord record) {
+        if (MuseProcesses.PKG.equals(record.getPackageName())) {
+            NotificationChecks.record(NotificationChecks.Event.process_ended);
+            return;
+        }
+        BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);
+    }
+
     public void onProcessDie(ProcessRecord record) {
         synchronized (mProcessLock) {
             // An already-dead diagnostic guest may have a recycled pid. Its map key includes
@@ -209,6 +219,7 @@ public class BProcessManagerService implements ISystemService {
                 mPidsSelfLocked.remove(record);
                 if (mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid)) removeProc(record);
                 Log.i("MuseAudit", "event=keep_process_died");
+                onNotificationProcessExit(record);
                 return;
             }
             record.kill();
@@ -222,6 +233,7 @@ public class BProcessManagerService implements ISystemService {
             mPidsSelfLocked.remove(record);
 
             removeProc(record);
+            onNotificationProcessExit(record);
         }
     }
 

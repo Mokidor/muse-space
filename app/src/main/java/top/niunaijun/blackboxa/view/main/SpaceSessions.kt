@@ -9,9 +9,13 @@ import android.widget.Toast
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import top.niunaijun.blackbox.DualWatch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.DualRelay
+import top.niunaijun.blackbox.DualLife
 import top.niunaijun.blackboxa.view.main.DualState.Phase
 
 /**
@@ -23,6 +27,9 @@ import top.niunaijun.blackboxa.view.main.DualState.Phase
 internal object SpaceSessions {
     private const val CHANNEL = 2
     private val sessions = mutableMapOf<String, Session>()
+    // At most one confirmed departure per shortcut. A normal loss, a dead
+    // Binder or an empty recent-tasks list by itself is never a departure.
+    private val exits = mutableMapOf<String, SessionRecovery.InProcess>()
     private val main = Handler(Looper.getMainLooper())
     private val document = Regex("ms-space-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 
@@ -30,12 +37,37 @@ internal object SpaceSessions {
     private var pending: Session? = null
     fun idle() = pending == null
 
+    // Main looper only. A fixed vocabulary, with no titles, URIs, IDs,
+    // account details or wall-clock timestamps. Never written to disk.
+    private val events = java.util.ArrayDeque<String>()
+    private fun note(code: String) {
+        if (events.size == 12) events.removeFirst()
+        events.addLast(code)
+        android.util.Log.i("MuseDual","event=space_" + code)
+    }
+    fun recentChecks(): String = events.joinToString("\n").ifEmpty { "No checks in this process." }
+
+    fun takeOver(source: String, user: Int): Boolean {
+        val old = pending ?: return true
+        // Repeated taps while this exact document is still launching
+        // cannot safely create a second instance or reset its deadline.
+        if (old.source == source && old.user == user && old.state.pending()) {
+            note("already_opening")
+            return false
+        }
+        note("superseded")
+        old.finish(false)
+        return idle()
+    }
+
     fun recent(source: String) = recent?.source == source
 
     @RequiresApi(34)
     fun reset(host: Context, user: Int, source: String) {
         check(idle())
+        exits.remove(source)
         SessionRecovery.reset(host,user,source)
+        sessions[source]?.apply { userTookOver = false; retry = null; failedFirst = false; predecessor = null }
         // Keep the live page so the next visit can enroll it again.
     }
 
@@ -54,12 +86,17 @@ internal object SpaceSessions {
     }
 
     private class Session(val source: String, val user: Int) {
+        var predecessor: SessionRecovery.InProcess? = null
         var failedFirst = false
+        // Suppresses only a redundant setup prompt for the exact live page.
+        // This is not an enrollment, a target grant or a navigation permission.
+        var userTookOver = false
         var retry: PageGrant? = null
         var ticket: IBinder? = null
         var grant: PageGrant? = null
         var enroll: String? = null
         var runner: ColdDirect.Run? = null
+        var interrupted = false
         private var observing = false
         private var attempt = 0L
 
@@ -67,28 +104,40 @@ internal object SpaceSessions {
             check(pending == null)
             pending = this
             val current = ++attempt
-            main.postDelayed({ if (pending === this && current == attempt) finish(false) },ms)
+            note(if (ticket != null) "resume" else if (grant != null) "launch" else "remember")
+            main.postDelayed({
+                if (pending === this && current == attempt) {
+                    note("wait_expired")
+                    finish(false)
+                }
+            },ms)
         }
 
         fun finish(success: Boolean) {
             if (pending !== this) return
             val learning = enroll != null
             val first = grant is FirstPage
-            if (first) failedFirst = !success
+            if (grant != null) {
+                userTookOver = !success && runner?.seenBeforeInput == true
+            }
+            if (first) failedFirst = !success && !userTookOver
+            // Early input never authorizes learning the visible page. Keep
+            // the prior proof for a new explicit tap, including after Back.
             retry = if (success) null else grant
             ticket = null
             pending = null
-            runner?.close()
+            val prior = runner
             runner = null
+            prior?.close()
+            if (success) note("verified")
+            else if (prior != null) note(prior.outcome)
             grant = null
             enroll = null
             observing = false
-            if (!success || learning) hint(BlackBoxCore.getContext(),when {
-                success -> "已记住此页，重启后可点原图标恢复"
-                first -> "目标页未就绪，按 Home 后再点原图标可重新核对"
-                learning -> "未记住。请停在目标 Space，按 Home 后再点图标"
-                else -> "页面未能恢复，按 Home 后再点原图标可重新核对"
-            })
+            // An interrupted final check cannot establish which page is
+            // visible. Only explicit "remember" operations need a toast.
+            if (learning) hint(BlackBoxCore.getContext(),if (success)
+                "Space saved. Use this shortcut after a restart." else "Space not saved. Open the target Space, press Home and tap the shortcut again.")
         }
 
         @RequiresApi(34)
@@ -101,18 +150,24 @@ internal object SpaceSessions {
             fun live() = pending === this && current == attempt && observing && sessions[source] === this &&
                 b.confirms(state.task,user,state.process,state.instance) && state.phase == Phase.VISIBLE &&
                 runCatching { task(app,true) != null && SessionRecovery.safe(app,user,source) }.getOrDefault(false)
-            check(live())
+            if (!live()) {
+                note("task_unverified")
+                return finish(false)
+            }
             val life = enroll
             if (life != null) {
                 SessionRecovery.observe(app,source,b,life,observer.binder,resume,::live,::finish)
                 return
             }
             val prior = requireNotNull(grant)
-            // The protocol index addresses [desired, witness] only. No slot is read or assigned.
+            // Index 0 is the target. Index 1 is the peer or single-Space proof. No slot is read or assigned.
             val run = ColdDirect.Run(ColdDirect(prior),0,null,ColdDirect.Timeline())
             runner = run
             run.begin(app,b,observer.binder,resume,null,::live,{ end ->
-                main.postDelayed({ if (runner === run) finish(false) },
+                main.postDelayed({ if (runner === run) {
+                    note("reply_timeout")
+                    finish(false)
+                } },
                     maxOf(0L,end-SystemClock.elapsedRealtime()))
             }) { next,_ ->
                 if (runner === run) finish(runCatching {
@@ -122,20 +177,55 @@ internal object SpaceSessions {
             }
         }
 
+        @RequiresApi(34)
+        fun recordExit(m: Message) {
+            if (m.what != top.niunaijun.blackbox.DualWatch.LOST || m.arg1 != state.task ||
+                m.arg2 != user || m.data.getString("endedKey") != key || !live() ||
+                m.data.getBinder("process") !== state.process || m.data.getBinder("instance") !== state.instance) return
+            val app = BlackBoxCore.getContext()
+            val saved = SessionRecovery.load(app,user,source) ?: return
+            if (m.data.getString("endedLife") != saved.life) return
+            // If Back interrupted the final checks, the signed record still
+            // names the predecessor. Carry only that same verified target.
+            if (!saved.identifies(state.task,key,proxy)) {
+                val old = predecessor ?: return
+                if (!old.ended || old.process !== state.process || !old.valid(app)) return
+            }
+            exits[source] = SessionRecovery.InProcess(saved,state.process as IBinder,
+                state.instance as IBinder,state.task,key,true)
+        }
+
         lateinit var key: String
         lateinit var proxy: ComponentName
         val state = DualState(user)
         val observer = Messenger(Handler(Looper.getMainLooper()) { message ->
             if (sessions[source] === this) {
+                if (message.what == DualWatch.INTERRUPTED && state.phase == Phase.BACKGROUND &&
+                    message.arg1 == state.task && message.arg2 == user &&
+                    message.data.getBinder("process") === state.process &&
+                    message.data.getBinder("instance") === state.instance) {
+                    interrupted = true
+                    note("tracking_paused")
+                    return@Handler true
+                }
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
                     if (event == "resumed" || event == "restored") {
-                        try { observe(message.data.getBinder("resume")) } catch (_: Exception) { finish(false) }
-                    } else if (event != "created") finish(false)
+                        if (observing) note("resumed_again")
+                        try { observe(message.data.getBinder("resume")) } catch (_: Exception) {
+                            if (runner == null) note("observe_failed")
+                            finish(false)
+                        }
+                    } else if (event != "created") {
+                        note(if (event == "stopped") "stopped" else "session_lost")
+                        finish(false)
+                    }
                 }
-                if (state.phase == Phase.INVALID) discard()
-                else if (event == "stopped") remember()
+                if (state.phase == Phase.INVALID) {
+                    if (Build.VERSION.SDK_INT >= 34) runCatching { recordExit(message) }
+                    discard()
+                } else if (event == "stopped") remember()
             }
             true
         })
@@ -194,6 +284,7 @@ internal object SpaceSessions {
     }
 
     fun clear(user: Int): Boolean {
+        exits.entries.removeAll { it.value.user == user }
         if (pending?.user == user) pending?.finish(false)
         if (recent?.user == user) recent = null
         val cleared = Build.VERSION.SDK_INT < 34 || SessionRecovery.clear(BlackBoxCore.getContext(),user)
@@ -203,6 +294,34 @@ internal object SpaceSessions {
     }
 
     private fun hint(host: Context,msg: String) = Toast.makeText(host,msg,Toast.LENGTH_LONG).show()
+
+    // CHECK is read-only here. Only the original guest Binder can attest
+    // a finish missed by a dead observer. Absence from recents is insufficient.
+    @RequiresApi(34)
+    private suspend fun finished(host: Context, s: Session, b: DualBinding): SessionRecovery.InProcess? {
+        val saved = SessionRecovery.load(host,s.user,s.source) ?: return null
+        if (!saved.matches(b)) return null
+        val challenge = Binder()
+        val answer = CompletableDeferred<Boolean>()
+        val request = Message.obtain(null,DualWatch.CHECK,b.task,b.user)
+        request.data.apply {
+            putBinder("exitChallenge",challenge)
+            putBinder("process",b.process as IBinder)
+            putBinder("instance",b.instance as IBinder)
+            putString("key",b.key)
+        }
+        request.replyTo = Messenger(Handler(Looper.getMainLooper()) { m ->
+            answer.complete(m.what == DualWatch.LOST && m.data.getBinder("exitChallenge") === challenge &&
+                m.data.getString("endedKey") == b.key && m.data.getString("endedLife") == saved.life &&
+                b.confirms(m.arg1,m.arg2,m.data.getBinder("process"),m.data.getBinder("instance")))
+            true
+        })
+        try {
+            Messenger(b.instance as IBinder).send(request)
+            if (withTimeoutOrNull(650) { answer.await() } != true) return null
+        } finally { answer.cancel() }
+        return SessionRecovery.InProcess(saved,b.process as IBinder,b.instance as IBinder,b.task,b.key,true)
+    }
 
     // The service only hands off a session after its former observer died.
     // The guest must acknowledge the replacement and original document key.
@@ -218,14 +337,35 @@ internal object SpaceSessions {
             if (old == null) {
                 if (Build.VERSION.SDK_INT < 34) return false
                 val saved = try { SessionRecovery.load(host,user,source) } catch (_: Exception) {
-                    hint(host,"记录不可用，请在 Muse Space 中选择「一键修复快捷方式」")
+                    hint(host,"Shortcut record unavailable. Choose Reset shortcut in Muse Space.")
                     return true
                 } ?: FirstPage.find(host,user,source) ?: return false
-                if (!ready() || !saved.valid(host)) {
-                    hint(host,"原页面仍可能在运行，请从最近任务打开")
+                var next: PageGrant = saved
+                var verified = saved.valid(host)
+                if (!verified && saved is SessionRecovery) {
+                    val exit = exits[source]?.takeIf { it.user == user && it.saved.life == saved.life }
+                    if (exit != null) {
+                        // STOP may reach the observer before Android removes the
+                        // task. Allow a short, bounded drain only for a real finish.
+                        for (pass in 0..5) {
+                            if (!ready() || exits[source] !== exit || !exit.process.isBinderAlive) break
+                            if (exit.valid(host)) {
+                                next = exit
+                                verified = true
+                                break
+                            }
+                            if (pass < 5) delay(55)
+                        }
+                    }
+                }
+                if (!ready()) return true
+                if (!verified) {
+                    note(if (saved is SessionRecovery && DualLife.inspect(host,saved.life) == DualLife.State.HELD)
+                        "previous_guest_live" else "previous_unverified")
+                    hint(host,"Could not verify the previous task. Try again or choose Reset shortcut in Muse Space.")
                     return true
                 }
-                create(host,source,user,ready,saved)
+                create(host,source,user,ready,next)
                 return true
             }
             check(ready() && old.getString("icon") == source && old.getInt("user",-1) == user)
@@ -239,30 +379,133 @@ internal object SpaceSessions {
             }
         }
         if (s.state.phase == Phase.VISIBLE || s.state.phase == Phase.RESTORING) {
+            // A lost STOP report can leave a real stopped task marked
+            // visible. Never infer STOP from a tap, timeout or task list.
+            // Ask the exact guest, then revalidate the host and task again.
+            if (Build.VERSION.SDK_INT >= 34 && !rejoin && s.retry != null &&
+                    s.state.phase == Phase.VISIBLE && s.user == user && ready() &&
+                    s.task(host,true) != null) {
+                val snapshot = DualBinding.forObservation(CHANNEL,s.state,s.key,s.proxy,null,null)
+                val stopped = withTimeoutOrNull(500) {
+                    DualLab.confirmSession(snapshot,s.observer.binder,null)
+                } == true
+                if (!ready() || !idle() || sessions[source] !== s) return true
+                if (stopped && s.state.phase == Phase.VISIBLE && s.task(host,true) != null &&
+                    snapshot.confirms(s.state.task,user,s.state.process,s.state.instance)) {
+                    check(s.state.accept(DualWatch.STOPPED,snapshot.task,user,
+                        snapshot.process,snapshot.instance,null) == "stopped")
+                    s.remember()
+                    note("stop_confirmed")
+                }
+            }
             for (pass in 0..30) {
                 if (s.state.phase == Phase.BACKGROUND || s.state.phase == Phase.INVALID) break
                 delay(32)
             }
         }
         if (s.state.phase != Phase.BACKGROUND) {
-            hint(host,"请在对应的 Space 按 Home 回桌面，再点同一图标")
+            note("not_stopped")
+            hint(host,"Press Home in the target Space, then tap this shortcut again.")
             return true
         }
-        fun valid() = ready() && s.user == user && (if (rejoin) sessions[source] == null else sessions[source] === s)
-        if (!valid() || s.task(host) == null) {
-            hint(host,"无法核实原任务，请先查看最近任务。未打开其他 Space")
-            return true
-        }
+        var needsObserver = rejoin
+        fun valid() = ready() && s.user == user &&
+            (if (needsObserver) sessions[source] == null else sessions[source] === s)
+        if (!valid()) return true
         val proof = DualBinding(CHANNEL,s.state,s.key,s.proxy,null)
+        var available = s.task(host) != null
+        if (!available && Build.VERSION.SDK_INT >= 34) {
+            // Only the failure path waits for Android to finish publishing
+            // the task. Never keep a task handle across a suspension.
+            for (ms in longArrayOf(55,95,150)) {
+                delay(ms)
+                if (!ready() || !idle()) return true
+                if (!valid() || s.state.phase != Phase.BACKGROUND || !s.live()) break
+                if (s.task(host) != null) {
+                    available = true
+                    android.util.Log.i("MuseDual","event=task_recovered")
+                    break
+                }
+            }
+            if (!available) {
+                // An observer can receive LOST during the wait. Otherwise
+                // query the original endpoint without taking over the task.
+                val recovered = if (valid() && s.state.phase == Phase.BACKGROUND && s.live())
+                    finished(host,s,proof) else null
+                val exit = exits[source]?.takeIf { sessions[source] == null &&
+                    it.user == user && it.process === proof.process && it.saved.matches(proof) }
+                    ?: recovered?.takeIf { valid() && s.state.phase == Phase.BACKGROUND }
+                if (exit != null && ready() && idle() && exit.valid(host) && ready()) {
+                    if (sessions[source] === s) s.discard()
+                    else if (sessions[source] != null || !DualRelay.publish(CHANNEL,user,source,null)) return true
+                    exits[source] = exit
+                    android.util.Log.i("MuseDual","event=task_finished")
+                    create(host,source,user,ready,exit)
+                    return true
+                }
+            }
+        }
+        if (!available || !valid()) {
+            note("task_unverified")
+            if (ready()) hint(host,"Could not verify the original task. Check your recent apps.")
+            return true
+        }
         var learning = false
         // A failed automatic attempt must not turn a chat task into a
         // successful warm restore. Keep the exact prior proof, never learn
         // the visible page. A new launcher tap is required for every retry.
-        val retry = if (Build.VERSION.SDK_INT >= 34 && !rejoin) s.retry?.takeIf {
-            it.source == source && it.user == user && it.valid(host)
+        val retry = if (Build.VERSION.SDK_INT >= 34) {
+            // Back can return to chat without finishing the root. Bring the
+            // same task forward immediately and verify its tab on resume.
+            if (s.retry == null) {
+                val saved = SessionRecovery.load(host,user,source)
+                if (saved != null && saved.matches(proof)) {
+                    s.retry = SessionRecovery.InProcess(saved,proof.process as IBinder,
+                        proof.instance as IBinder,proof.task,proof.key,false)
+                }
+            }
+            val previous = s.retry
+            when {
+                previous != null && previous.source == source && previous.user == user &&
+                    previous.valid(host) -> previous
+                // Re-adding an unverified icon can keep the same source while
+                // its old chat task is still stopped. Only the current system
+                // pin and a new signed capture can authorize this resume.
+                previous == null || previous is FirstPage ->
+                    FirstPage.find(host,user,source)?.also { s.retry = it }
+                else -> null
+            }
         } else null
+        // A lost tracking event can retain the original endpoint, never a grant.
+        // Only an authenticated record for this exact live document may resume.
+        val savedLife = (retry as? SessionRecovery.InProcess)?.takeIf {
+            !it.ended && it.saved.matches(proof) && it.accepts(proof,it.saved.life)
+        }?.saved?.life
+        if (s.interrupted && savedLife == null) {
+            note("tracking_unverified")
+            hint(host,"Could not verify the previous Space. Check your recent apps.")
+            return true
+        }
+        // The service can retain a stopped guest after its manager dies.
+        // Reattach first. DualWatch accepts a one-use resume ticket only
+        // from the current observer, never in the replacement transaction.
+        if (needsObserver && retry != null) {
+            if (!DualLab.confirmSession(proof,s.observer.binder,null,savedLife) ||
+                !valid() || !idle() || s.task(host) == null ||
+                !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
+                hint(host,"Could not verify the original task. No Space was opened.")
+                return true
+            }
+            // Keep the verified observer even if authorization changes
+            // before the second check. A new tap must revalidate the grant.
+            sessions[source] = s
+            needsObserver = false
+            s.remember()
+            if (!valid() || !retry.valid(host)) return true
+        }
         val ticket = retry?.let { Binder() }
-        if (retry == null && Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source)) {
+        if (retry == null && Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source) &&
+            !(s.userTookOver && FirstPage.find(host,user,source) != null)) {
             val pin = MusePins.list(host).single { it.intent?.action == source }
             val name = SessionRecovery.label(pin)
             val choice = host.rememberPage(name) ?: return true
@@ -280,17 +523,19 @@ internal object SpaceSessions {
             }
         }
         var life: String? = null
-        val confirmed = if (ticket != null) DualLab.confirmRetry(proof,s.observer.binder,ticket)
-            else DualLab.confirmSession(proof,if (rejoin) s.observer.binder else null,
+        val confirmed = if (ticket != null) DualLab.confirmRetry(proof,s.observer.binder,ticket,savedLife)
+            else DualLab.confirmSession(proof,if (needsObserver) s.observer.binder else null,
                 if (learning) ({ value -> life = value }) else null)
-        if (!confirmed || !valid() || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
+        if (!confirmed || !valid() || !idle() || s.state.phase != Phase.BACKGROUND ||
+            (s.interrupted && savedLife == null) || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
             !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
-            hint(host,"原任务未确认，未切换页面")
+            if (s.interrupted) note("tracking_rejected")
+            hint(host,"Could not verify the original task. No Space was opened.")
             return true
         }
         val task = s.task(host) ?: return true
         if (!valid()) return true
-        if (rejoin) {
+        if (needsObserver) {
             sessions[source] = s
             s.remember()
         }
@@ -304,7 +549,12 @@ internal object SpaceSessions {
                 } else if (learning && life != null) {
                     s.enroll = life
                     s.waitForProof(8000)
-                } else if (learning) hint(host,"无法核对原进程，未开启恢复")
+                } else if (learning) hint(host,"Could not verify Muse. Restore is still off.")
+                if (retry == null && !learning) note("resume_only")
+                if (s.interrupted) {
+                    note("tracking_rechecked")
+                    s.interrupted = false
+                }
                 task.moveToFront()
                 s.timeout(8000)
             } catch (e: Exception) {
@@ -325,7 +575,7 @@ internal object SpaceSessions {
             intent.identifier?.startsWith("ms-dual-") != true || intent.flags != 0x18082000 ||
             intent.action != null || intent.data != null || intent.selector != null ||
             intent.clipData != null || intent.type != null || !intent.categories.isNullOrEmpty() || intent.`package` != null || !ready()) {
-            hint(host,"无法创建独立任务，请确认原分身里的 Muse 可用")
+            hint(host,"Could not open this Space. Check that Muse works in this profile.")
             return
         }
         val key = "ms-space-" + requireNotNull(intent.identifier).removePrefix("ms-dual-")
@@ -343,16 +593,20 @@ internal object SpaceSessions {
             intent.putExtra("mt22.guard",1)
             s.waitForProof(60000)
         }
+        s.predecessor = saved as? SessionRecovery.InProcess
+        val exit = exits.remove(source)
         sessions[source] = s
         try {
-            if (saved == null) hint(host,if (Build.VERSION.SDK_INT >= 34 &&
-                SessionRecovery.undecided(host,user,source))
-                "进入目标 Space 后按 Home，再点同一图标，选择「记住并打开」"
-                else "进入目标 Space 后按 Home，再点此图标即可返回")
+            if (saved == null) {
+                if (Build.VERSION.SDK_INT >= 34 && SessionRecovery.undecided(host,user,source)) {
+                    hint(host,"Open the target Space, press Home, then tap this shortcut and choose Remember and open.")
+                } else hint(host,"Press Home in the target Space, then tap this shortcut to return.")
+            }
             host.startActivity(intent)
             s.timeout(30000)
         } catch (e: Exception) {
             s.discard()
+            if (exit != null) exits[source] = exit
             throw e
         }
     }

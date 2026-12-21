@@ -54,10 +54,7 @@
     <string name="battery_keep_alive_summary">Open app settings to set Battery to Unrestricted for reliable notifications</string>
     <string name="help_title">Help</string>
     <string name="help_version">Version %1$s (build %2$d)</string>
-    <string name="help_source">Source on GitHub</string>
     <string name="help_no_browser">Cannot open the link. Touch and hold the address to copy it.</string>
-    <string name="help_shortcuts">Space shortcuts</string>
-    <string name="help_steps">Choose Add shortcut inside a Space, then tap its icon. If it opens the wrong page, switch to that clone in Muse Space and choose 一键修复快捷方式 from the top-right menu. Clear its records before changing accounts.</string>
     <string name="help_repo_url" translatable="false">https://github.com/leojinliu/muse-space</string>
     <string name="device_spoof">Device Spoofing (Pixel 6)</string>
     <string name="device_spoof_summary">Spoof native system properties as Pixel 6 in virtual apps (off by default to pass through real device info)</string>

@@ -23,6 +23,8 @@ def jar(artifact):
 stubs = {
 "android.os.SystemClock": "class SystemClock {public static long now;public static long currentThreadTimeMillis(){return 0;} public static long uptimeMillis(){return now;} public static long base,originNanos; public static void beginHost(){base=now;originNanos=System.nanoTime();} public static void endHost(){now=elapsedRealtime();originNanos=0;} public static long elapsedRealtime(){return originNanos==0?now:base+(System.nanoTime()-originNanos)/1000000;}}",
 "android.app.Service": """class Service extends android.content.Context {
+ public static int START_NOT_STICKY=2;
+ public void stopSelf(){}
  public static final int START_STICKY=1;
  public void onCreate(){} public void onDestroy(){}
  public android.os.IBinder onBind(android.content.Intent i){return null;}
@@ -54,7 +56,9 @@ stubs = {
 "top.niunaijun.blackbox.core.system.user.BUserInfo":"class BUserInfo {public int id;}",
 "top.niunaijun.blackbox.core.system.user.BUserManagerService":"""class BUserManagerService {
  public static BUserManagerService get(){return new BUserManagerService();}
- public java.util.List<BUserInfo> getUsers(){return java.util.List.of();}
+ public static final java.util.List<BUserInfo> users=new java.util.ArrayList<>();
+ public BUserInfo getUserInfo(int u){for(var info:users)if(info.id==u)return info;return null;}
+ public java.util.List<BUserInfo> getUsers(){return users;}
 }""",
 "top.niunaijun.blackbox.core.system.pm.BPackageManagerService":"""class BPackageManagerService {
  public static BPackageManagerService get(){return new BPackageManagerService();}
@@ -142,7 +146,7 @@ stubs = {
  public android.os.IInterface getService(){
   if(!available||top.niunaijun.blackbox.BlackBoxCore.server==null)return null;
   return (top.niunaijun.blackbox.core.system.pm.IBPackageManagerService)((pkg,user) ->
-   top.niunaijun.blackbox.BlackBoxCore.installed && user==7 && pkg.equals("com.facebook.aura"));
+   top.niunaijun.blackbox.BlackBoxCore.installed && (user==7 || (user==8 && Boolean.getBoolean("profiles"))) && pkg.equals("com.facebook.aura"));
  }
 }""",
 "android.os.IBinder": "interface IBinder { interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient d,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient d,int flags); boolean isBinderAlive(); boolean pingBinder(); }",
@@ -246,20 +250,25 @@ stubs = {
  public static boolean stall,dropCheck,badReady,deferCold,badDone,wrongCommit,negative; public static Runnable delayedCold;
  public static boolean holdPeer;
  public static Runnable peerPending;
- public static Runnable late,atCheck;
+ public static Runnable late,atCheck; public static boolean wrongLife;
  public static boolean compare,delayTab,chatOnly;
  public static int tamper,markTamper;
  public static boolean slowFirstAck,alterFirst;
  public static int barrier;
  public static Runnable tabReply,commit,change;
  public static boolean delayCommit;
+ public static boolean dropReports,dropStarted,tamperStarted;
  public void send(Message m){
+  if(dropReports && (m.what==3 || m.what==18))return;
+  if(m.what==21 && dropStarted)return;
+  if(m.what==21 && tamperStarted)m.b.putBinder("grant",new Binder());
   if(m.what==5 && holdPeer){
     assert peerPending==null;
     holdPeer=false;
     peerPending=()->h.c.handleMessage(m);
     return;
   }
+  if(m.what==5 && wrongLife)m.b.putString("savedLife","wrong");
   if(m.what==5 && atCheck!=null){Runnable r=atCheck;atCheck=null;r.run();}
   if(dropCheck && m.what==5)return;
   if(negative && m.what==5){
@@ -397,7 +406,7 @@ stubs = {
    }
    if(t.equals("MuseDualBoot")){assert m.matches("event=entry_created ms=[0-9]+"):m;return 0;}
    if(t.equals("MuseDualTime")){
-     assert m.matches("event=(dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
+     assert m.matches("event=(entry_parked|entry_existing|entry_preselected|idle_recheck|back_preselected|entry_revealed|back_restored|back_selected|back_disarmed|back_parked|back_changed|back_refused|link_ready_probe|dispatch|relay_reread|relay_check|relay_reply|gap_reply_wait|entry_read|pending_draft|proxy_returned|focus_race|init_reserved|review_conflict|review_prompt|credentials_inline|busy_gap|busy_pair|local_endpoints|hot_lookup|entry_focused|permit_worker|permit_verified|focus_timer|cards_complete|pair_checked|late_pair|gap_advanced|frame_queued|entry_focus_wait|relay_candidates|relay_joined|mid_sync|overlap_first|overlap_pair|stop_wait|stop_wait_end|permit_loaded|cards_first|hot_check|hot_confirmed|inspect_start|peer_verified|prepare_start|prepared|" +
        "consume_start|consumed|ready_received|begin_sent|guard_ready|probe_entry|key_wait|key_ready|candidate_done|mid_done|late_done|relay_verified|sample_mid|sample_late|sample_end|frame|commit|live_pair|live_peer|move|restored|service_wait|service_ready|cards_stable|launch|resumed|" +
        "begin|guest|focused|candidate|stable|action|positive|check_one|check_two|final_check|verified|bound|stop|" +
        "action_call|timer_failed|action_stalled|queue_stalled|sample_stalled|check_due|check_stop|action_false|action_return|" +
@@ -408,7 +417,7 @@ stubs = {
        "mark_role|mark_source|not_selected|page_attached|pair_changed|pending_review|post_changed|probe_error|probe_timeout|" +
        "gap_plain_zero|gap_plain_one|gap_page_zero|gap_page_one|gap_recovered|gap_timeout|gap_read|gap_wait|gap_no_reply|gap_invalid|" +
        "query_close|queue_failed|queue_late|refresh_failed|release_failed|released|renew_failed|reply_invalid|reply_late|" +
-       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|walk_failed|window_changed) ms=[0-9]+"):m;
+       "reply_timeout|rollback|sample_state|send_failed|stage_error|timeout_late|tags_pending|assigned_row|assigned_loading|row_grew|warm_recheck|walk_failed|window_changed) ms=[0-9]+"):m;
      timeline.add(m);
      if(resumeCost>0&&m.startsWith("event=resumed ")){android.os.SystemClock.now+=resumeCost;resumeCost=0;}
      return 0;
@@ -463,7 +472,7 @@ stubs = {
 "android.app.AlertDialog": """class AlertDialog implements android.content.DialogInterface {
  public static boolean accept;
  public static volatile int prompts; public static int choice;
- public static volatile String message;
+ public static volatile String message,title,positive,neutral;
  public static Runnable during;
  public static boolean cancel;
  public static java.util.List<android.view.View.OnClickListener> presses=new java.util.ArrayList<>();
@@ -483,14 +492,14 @@ stubs = {
  public static class Builder {
   android.content.DialogInterface.OnClickListener yes,no;
   public Builder(android.content.Context c){}
-  public Builder setTitle(CharSequence s){return this;}
+  public Builder setTitle(CharSequence s){title=s.toString();return this;}
   public Builder setMessage(CharSequence s){message=s.toString();return this;}
   public Builder setItems(CharSequence[] items,android.content.DialogInterface.OnClickListener l){assert items.length==1;yes=l;return this;}
   public Builder setView(android.view.View v){presses.clear();return this;}
   public AlertDialog create(){AlertDialog d=new AlertDialog();d.negative=no;return d;}
   public Builder setOnCancelListener(android.content.DialogInterface.OnCancelListener l){return this;}
-  public Builder setPositiveButton(CharSequence s,android.content.DialogInterface.OnClickListener l){yes=l;return this;}
-  public Builder setNeutralButton(CharSequence s,android.content.DialogInterface.OnClickListener l){return this;}
+  public Builder setPositiveButton(CharSequence s,android.content.DialogInterface.OnClickListener l){positive=s.toString();yes=l;return this;}
+  public Builder setNeutralButton(CharSequence s,android.content.DialogInterface.OnClickListener l){neutral=s.toString();return this;}
   public Builder setNegativeButton(CharSequence s,android.content.DialogInterface.OnClickListener l){no=l;return this;}
   public AlertDialog show(){prompts++;AlertDialog d=new AlertDialog();if((accept?yes:no)!=null)(accept?yes:no).onClick(d,0);return d;}
  }
@@ -578,15 +587,39 @@ stubs = {
 "android.graphics.drawable.Icon": "class Icon {public static Icon createWithAdaptiveBitmap(android.graphics.Bitmap b){return new Icon();}}",
 "android.graphics.Color": "class Color {public static int rgb(int x,int y,int z){return 0;}}",
 "android.graphics.Typeface": "class Typeface {public static Typeface DEFAULT_BOLD=new Typeface();}",
-"android.graphics.Paint": """class Paint {public Paint(int flags){}public enum Align{CENTER}
+"android.graphics.Paint": """class Paint {public static final int ANTI_ALIAS_FLAG=1; public Paint(int flags){}public enum Align{CENTER}
  public void setTextAlign(Align a){} public void setColor(int c){} public void setTextSize(float f){}
  public Typeface setTypeface(Typeface t){return t;} public float ascent(){return 0;} public float descent(){return 0;}
 }""",
-"android.graphics.Canvas": """class Canvas {public Canvas(Bitmap b){}public void drawColor(int c){}
+"android.graphics.Canvas": """class Canvas {public void drawCircle(float x,float y,float r,Paint p){} public Canvas(Bitmap b){}public void drawColor(int c){}
  public void drawText(String s,float x,float y,Paint p){assert s.equals("A")||s.equals("B");}
 }""",
 "android.view.Display":"class Display { public static final int DEFAULT_DISPLAY=0; public int getDisplayId(){return 0;} }",
-"android.view.MotionEvent":"class MotionEvent {}",
+"android.view.MotionEvent":"""class MotionEvent {
+ public static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_CANCEL=3,ACTION_POINTER_DOWN=5;
+ final int action;
+ public MotionEvent(){this(1);} public MotionEvent(int n){action=n;}
+ public int getActionMasked(){return action;}
+}""",
+"android.graphics.drawable.ColorDrawable":"""class ColorDrawable {
+ public ColorDrawable(int color){}
+ public void draw(android.graphics.Canvas c){}
+ public void setBounds(int a,int b,int c,int d){}
+}""",
+"android.view.ViewOverlay":"""class ViewOverlay {
+ public android.graphics.drawable.ColorDrawable cover;
+ public void add(android.graphics.drawable.ColorDrawable d){assert cover==null;cover=d;}
+ public void remove(android.graphics.drawable.ColorDrawable d){assert cover==d;cover=null;}
+}""",
+"android.window.OnBackInvokedCallback":"interface OnBackInvokedCallback {void onBackInvoked();}",
+"android.window.OnBackInvokedDispatcher":"""class OnBackInvokedDispatcher {
+ public static final int PRIORITY_DEFAULT=0;
+ public OnBackInvokedCallback pending;
+ public void registerOnBackInvokedCallback(int priority,OnBackInvokedCallback cb){
+  assert priority==0 && pending==null;pending=cb;
+ }
+ public void unregisterOnBackInvokedCallback(OnBackInvokedCallback cb){assert pending==cb;pending=null;}
+}""",
 "android.view.KeyEvent":"class KeyEvent {}",
 "android.view.Window":"""class Window {
  public View decor=new View();public View getDecorView(){return decor;}
@@ -608,6 +641,7 @@ stubs = {
 }""",
 "androidx.appcompat.view.WindowCallbackWrapper":"""class WindowCallbackWrapper implements android.view.Window.Callback {
  final android.view.Window.Callback delegate;
+ public final android.view.Window.Callback getWrapped(){return delegate;}
  public WindowCallbackWrapper(android.view.Window.Callback c){if(c==null)throw new IllegalArgumentException();delegate=c;}
  public boolean dispatchTouchEvent(android.view.MotionEvent e){return delegate.dispatchTouchEvent(e);}
  public boolean dispatchKeyEvent(android.view.KeyEvent e){return delegate.dispatchKeyEvent(e);}
@@ -616,6 +650,10 @@ stubs = {
  public void onWindowFocusChanged(boolean focus){delegate.onWindowFocusChanged(focus);}
 }""",
 "android.view.ViewTreeObserver":"""class ViewTreeObserver {
+ public interface OnWindowAttachListener {void onWindowAttached(); void onWindowDetached();}
+ public OnWindowAttachListener attachListener;
+ public void addOnWindowAttachListener(OnWindowAttachListener l){assert attachListener==null;attachListener=l;}
+ public void removeOnWindowAttachListener(OnWindowAttachListener l){if(attachListener==l)attachListener=null;}
  public interface OnWindowFocusChangeListener {void onWindowFocusChanged(boolean f);}
  public OnWindowFocusChangeListener listener;
  public boolean isAlive(){return true;}
@@ -648,6 +686,13 @@ stubs = {
  public void setOnClickListener(OnClickListener listener){android.app.AlertDialog.presses.add(listener);}
 }""",
 "android.view.View":"""class View {
+ public interface OnLayoutChangeListener {void onLayoutChange(View v,int a,int b,int c,int d,int e,int f,int g,int h);}
+ public ViewOverlay overlay=new ViewOverlay(); public ViewOverlay getOverlay(){return overlay;}
+ public OnLayoutChangeListener layout;
+ public void addOnLayoutChangeListener(OnLayoutChangeListener l){assert layout==null;layout=l;}
+ public void removeOnLayoutChangeListener(OnLayoutChangeListener l){assert layout==l;layout=null;}
+ public int getWidth(){return 720;} public int getHeight(){return 1768;}
+ public android.content.res.Resources getResources(){return new android.content.res.Resources();}
  public interface OnClickListener {void onClick(View v);}
  public interface OnAttachStateChangeListener {void onViewAttachedToWindow(View v);void onViewDetachedFromWindow(View v);}
  public OnAttachStateChangeListener attachment;
@@ -661,7 +706,7 @@ stubs = {
  public boolean focus=true;public Runnable frame;
  public android.view.accessibility.AccessibilityNodeInfo root=new android.view.accessibility.AccessibilityNodeInfo();
  public boolean hasWindowFocus(){return focus;} public View getRootView(){return this;}
- public boolean isAttachedToWindow(){return true;} public Display getDisplay(){return new Display();}
+ public boolean attached=true; public boolean isAttachedToWindow(){return attached;} public Display getDisplay(){return new Display();}
  public android.os.IBinder getWindowToken(){return token;}
  public android.view.accessibility.AccessibilityNodeInfo createAccessibilityNodeInfo(){
    queries.add(android.os.SystemClock.now);
@@ -729,12 +774,18 @@ stubs = {
    if(beforeChild!=null){Runnable action=beforeChild;beforeChild=null;action.run();}
    return children[i];
  }
- public boolean open;
+ public boolean open,failQuery;
  public void setQueryFromAppProcessEnabled(android.view.View v,boolean enable){
+  if(enable && failQuery)throw new IllegalStateException();
   assert enable!=open;open=enable;if(enable)queries++;
  }
 }""",
 "android.app.Activity": """class Activity extends android.content.Context {
+ public final android.window.OnBackInvokedDispatcher backs=new android.window.OnBackInvokedDispatcher();
+ public android.window.OnBackInvokedDispatcher getOnBackInvokedDispatcher(){return backs;}
+ public int parked,nativeBack;public boolean canPark=true;
+ public boolean moveTaskToBack(boolean nonroot){assert !nonroot;if(canPark)parked++;return canPark;}
+ public void onBackPressed(){nativeBack++;}
  public android.view.Window window=new android.view.Window();
  public static java.util.List<android.content.Intent> launched=new java.util.ArrayList<>();
  public void startActivity(android.content.Intent i){launched.add(i);}
@@ -824,7 +875,7 @@ stubs = {
  public static android.os.IBinder observer;
  public static Runnable during; public static String forcedKey;
  public android.content.Intent prepareDualTask(int user,android.os.IBinder o) {
-  assert user==7;
+  assert user==7 || (user==8 && Boolean.getBoolean("profiles"));
   prepares++;observer=o;
   if(during!=null)during.run();
   return new android.content.Intent(getContext(),top.niunaijun.blackbox.proxy.ProxyActivity.P0.class)
@@ -1490,8 +1541,10 @@ class Rewrite {
     # Separate guest class loader in DirectChecks shares the real file lock with
     # the manager JVM. Grant package access across loaders in the test copy only.
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
-        "    static synchronized String hold()", "    public static synchronized String hold()"))
-    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+        "    static synchronized String hold()", "    public static synchronized String hold()").replace(
+        "    static synchronized String current()", "    public static synchronized String current()"))
+    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+                    core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
                     root/"tests/SourceChecks.java",root/"tests/GapChecks.java",root/"tests/StartupChecks.java",root/"tests/WindowChecks.java",root/"tests/PaceChecks.java",root/"tests/PermitChecks.java",root/"tests/RestartChecks.java",root/"tests/DirectChecks.java",root/"tests/TabChecks.java",root/"tests/ColdChecks.java",root/"tests/MarkChecks.java",app/"DualState.java",app/"DualBinding.java",app/"DualLedger.java",*t.glob("*.java")],check=True)
@@ -1578,8 +1631,49 @@ class Rewrite {
         assert not baseline
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
-               "-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
-        for first in ("firstNormal","firstKept","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
+               "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        for case in ("Recover","Repeat","Reject","Destroy","Replace","Starting","Dead","Root","Stack",
+                     "Key","Revoke","Race","Life","Reset"):
+            folder=t/("idle"+case);folder.mkdir()
+            run_source(folder,"singleIdle"+case,"SourceChecks")
+        for case in ("Local","Relay","Single","Other","Revoke","Input"):
+            folder=t/("tracked"+case);folder.mkdir()
+            run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
+        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
+            folder=t/mode;folder.mkdir()
+            run_source(folder,mode,"SourceChecks")
+            if mode=="singleSeed":
+                run_source(folder,"singleBoot","SourceChecks")
+        for case in ("rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",
+                     "rejoinRevoke","rejoinLate","rejoinMismatch","rejoinOther",
+                     "rejoinDecline","rejoinStale","rejoinChanged","rejoinChangedAgain","rejoinReorder",
+                     "rejoinFlipParked","rejoinCardFinishReappear","rejoinFlipLocal",
+                     "rejoinFlipSingle",
+                     "rejoinFlipRelay",
+                     "rejoinFlipInput",
+                     "rejoinFlipOther",
+                     "rejoinFlipRevoke",
+                     "rejoinFlipAgain",
+                     "rejoinFlipChanged",
+                     "rejoinCardBriefLocal",
+                     "rejoinCardBriefStack",
+                     "rejoinCardFinish",
+                     "rejoinCardFinishRevoke",
+                     "rejoinCardFinishReuse",
+                     "rejoinCardLost",
+                     "rejoinCardMissing",
+                     "rejoinCardStack"):
+            folder=t/case; folder.mkdir()
+            run_source(folder,case,"SourceChecks")
+            if case in ("rejoinFirst","rejoinSelected","rejoinSaved"):
+                # Read the newly persisted record in another JVM after a simulated boot.
+                run_source(folder,"singleBoot","SourceChecks")
+        for case in ("growthClean","growthSeed"):
+            folder=t/case; folder.mkdir()
+            run_source(folder,case,"SourceChecks")
+            if case=="growthSeed":
+                run_source(folder,"growthBoot","SourceChecks")
+        for first in ("firstNormal","firstKept","firstTakeover","firstRevoke","firstMissing","firstRetry","firstRetryInput","captureLimits","firstSeed"):
             dest=t/first;dest.mkdir()
             run_source(dest,first,"SourceChecks")
             if first=="firstSeed":
@@ -1589,7 +1683,12 @@ class Rewrite {
         extra_seed=t/"extra";extra_seed.mkdir()
         run_source(extra_seed,"extraSeed","SourceChecks")
         import shutil
-        for case in ("Same","BootReverse","BootSlow","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+        for case in ("WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
+                     "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",
+                     "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
+                     "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",
+                     "CheckWrap","CheckFour","CheckFive","CheckUnrelated","CheckSubclass","CheckInput","CheckFocus","CheckBack","CheckToken","CheckRoot","CheckId","CheckIdKnown","CheckIdAfter","CheckIdSwap","CheckIdPartial","CheckIdToken","CheckIdFullLate","CheckIdFullKept","CheckIdFullRole","CheckIdFullGrowth","CheckIdFullOrder","CheckIdFullMixed","CheckIdFullToken","CheckIdFullTouch","CheckIdFullFocus","CheckIdFullRepeat","CheckIdLost","CheckIdPartialSlow","CheckIdPartialRemoved","CheckDenied","CheckEndpoint","CheckLost","CheckDetach","CheckRefresh","CheckTimeout","CheckQuery",
+                     "DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extra"+case,"SourceChecks")

@@ -219,20 +219,79 @@ public final class NotificationIconHelper {
             if (rvPkg == null || rvPkg.isEmpty() || hostPkg.equals(rvPkg) || "android".equals(rvPkg)) {
                 return false;
             }
-            // If the exact package is installed on host with matching APK sourceDir (FLAG_SYSTEM clone),
-            // SystemUI can still inflate it; otherwise storage-installed virtual APKs will crash inflation.
-            ApplicationInfo hostTarget = BlackBoxCore.getPackageManager().getApplicationInfo(rvPkg, 0);
             Object appObj = getObjectField(views, "mApplication");
-            if (appObj instanceof ApplicationInfo) {
-                ApplicationInfo rvApp = (ApplicationInfo) appObj;
-                if (hostTarget.sourceDir != null && hostTarget.sourceDir.equals(rvApp.sourceDir)) {
-                    return false;
+            if (!(appObj instanceof ApplicationInfo)) {
+                return true;
+            }
+            ApplicationInfo rvApp = (ApplicationInfo) appObj;
+            String rvSourceDir = rvApp.sourceDir;
+            if (rvSourceDir == null || rvSourceDir.isEmpty()) {
+                return true;
+            }
+            // Any APK stored inside virtual storage or host dataDir cannot be resolved by SystemUI.
+            try {
+                String virtualRoot = top.niunaijun.blackbox.core.env.BEnvironment.getVirtualRoot().getAbsolutePath();
+                if (rvSourceDir.startsWith(virtualRoot)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+            Context hostCtx = BlackBoxCore.getContext();
+            if (hostCtx != null && hostCtx.getApplicationInfo() != null) {
+                String hostDataDir = hostCtx.getApplicationInfo().dataDir;
+                if (hostDataDir != null && !hostDataDir.isEmpty() && rvSourceDir.startsWith(hostDataDir)) {
+                    return true;
                 }
             }
-            return true;
+            if (rvSourceDir.contains("/" + hostPkg + "/")) {
+                return true;
+            }
+            // Query the unwrapped real system IPackageManager (never IPackageManagerProxy) to verify
+            // whether the exact same APK is installed on the host OS.
+            ApplicationInfo realHostTarget = getUnwrappedHostApplicationInfo(rvPkg);
+            return realHostTarget == null
+                    || realHostTarget.sourceDir == null
+                    || !realHostTarget.sourceDir.equals(rvSourceDir);
         } catch (Throwable ignored) {
             return true;
         }
+    }
+
+    private static ApplicationInfo getUnwrappedHostApplicationInfo(String packageName) {
+        try {
+            Object rawPm = null;
+            android.os.IInterface hookedPm = black.android.app.BRActivityThread.get().sPackageManager();
+            if (hookedPm != null) {
+                if (java.lang.reflect.Proxy.isProxyClass(hookedPm.getClass())) {
+                    java.lang.reflect.InvocationHandler handler =
+                            java.lang.reflect.Proxy.getInvocationHandler(hookedPm);
+                    rawPm = getObjectField(handler, "mBase");
+                } else {
+                    rawPm = hookedPm;
+                }
+            }
+            if (rawPm == null) {
+                return null;
+            }
+            int hostUserId = BlackBoxCore.getHostUserId();
+            Class<?> ipmInterface = Class.forName("android.content.pm.IPackageManager");
+            for (java.lang.reflect.Method m : ipmInterface.getMethods()) {
+                if (!"getApplicationInfo".equals(m.getName())) {
+                    continue;
+                }
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length == 3 && params[0] == String.class && params[2] == int.class) {
+                    m.setAccessible(true);
+                    if (params[1] == long.class) {
+                        return (ApplicationInfo) m.invoke(rawPm, packageName, 0L, hostUserId);
+                    } else if (params[1] == int.class) {
+                        return (ApplicationInfo) m.invoke(rawPm, packageName, 0, hostUserId);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static void sanitizeExtraIcon(Context ctx, String hostPkg, Bundle extras, String key) {

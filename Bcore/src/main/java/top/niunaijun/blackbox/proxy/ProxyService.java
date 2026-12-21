@@ -112,7 +112,7 @@ public class ProxyService extends Service {
             if (!BActivityThread.currentActivityThread().isInit()) {
                 return null;
             }
-            if (top.niunaijun.blackbox.SpaceTrace.enabled()) {
+            if (top.niunaijun.blackbox.SpaceTrace.enabled() || intent.hasExtra("keep_user")) {
                 top.niunaijun.blackbox.entity.AppConfig config = BActivityThread.getAppConfig();
                 if (config == null || !"com.facebook.aura".equals(config.packageName)
                         || !config.packageName.equals(config.processName)
@@ -799,10 +799,9 @@ public class ProxyService extends Service {
                 if (oCtx._check_mGroupKey() != null) {
                     String origGroupKey = oCtx.mGroupKey();
                     if (origGroupKey != null && !origGroupKey.isEmpty()
-                            && !origGroupKey.contains(BNotificationManagerService.GROUP_BLACK)
-                            && appPkg != null && !appPkg.isEmpty()) {
+                            && !origGroupKey.contains(BNotificationManagerService.GROUP_BLACK)) {
                         oCtx._set_mGroupKey(origGroupKey + BNotificationManagerService.GROUP_BLACK
-                                + appPkg + "-" + BActivityThread.getUserId());
+                                + BActivityThread.getUserId());
                     }
                 }
             } catch (Throwable ignored) {

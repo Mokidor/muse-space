@@ -349,7 +349,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
         spaceIntents.destroy(activity);
         mBaseInstrumentation.callActivityOnDestroy(activity);
         DualAudit.phase(activity, DualAudit.Phase.DESTROY);
-        DualWatch.event(activity, DualWatch.LOST);
+        DualWatch.destroyed(activity);
         SpaceTrace.activity(activity, "destroy", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityDestroyed(activity);
@@ -392,6 +392,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
 
     @Override
     public void callActivityOnStart(Activity activity) {
+        DualWatch.starting(activity);
         mBaseInstrumentation.callActivityOnStart(activity);
         SpaceTrace.activity(activity, "start", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {

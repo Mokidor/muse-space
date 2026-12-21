@@ -37,7 +37,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         try {
             IBNotificationManagerService service = getService();
             if (service != null) {
-                return service.getNotificationChannel(resolvePkg(null), channelId, BActivityThread.getUserId());
+                return service.getNotificationChannel(channelId, BActivityThread.getUserId());
             }
         } catch (RemoteException e) {
             e.printStackTrace();
@@ -61,7 +61,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         try {
             IBNotificationManagerService service = getService();
             if (service != null) {
-                service.createNotificationChannel(resolvePkg(null), notificationChannel, BActivityThread.getUserId());
+                service.createNotificationChannel(notificationChannel, BActivityThread.getUserId());
             }
         } catch (RemoteException e) {
             e.printStackTrace();
@@ -72,7 +72,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         try {
             IBNotificationManagerService service = getService();
             if (service != null) {
-                service.deleteNotificationChannel(resolvePkg(null), channelId, BActivityThread.getUserId());
+                service.deleteNotificationChannel(channelId, BActivityThread.getUserId());
             }
         } catch (RemoteException e) {
             e.printStackTrace();
@@ -83,7 +83,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         try {
             IBNotificationManagerService service = getService();
             if (service != null) {
-                service.createNotificationChannelGroup(resolvePkg(null), notificationChannelGroup, BActivityThread.getUserId());
+                service.createNotificationChannelGroup(notificationChannelGroup, BActivityThread.getUserId());
             }
         } catch (RemoteException e) {
             e.printStackTrace();
@@ -94,7 +94,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         try {
             IBNotificationManagerService service = getService();
             if (service != null) {
-                service.deleteNotificationChannelGroup(resolvePkg(null), groupId, BActivityThread.getUserId());
+                service.deleteNotificationChannelGroup(groupId, BActivityThread.getUserId());
             }
         } catch (RemoteException e) {
             e.printStackTrace();
@@ -103,15 +103,27 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void enqueueNotificationWithTag(int id, String tag, Notification notification) {
         try {
-            // Convert foreign virtual-app resource/URI icons to portable Bitmaps in the client
-            // process while full split-APK Resources are available, prior to Binder IPC.
+            // Convert foreign virtual-app resource/URI icons (SmallIcon, LargeIcon, Actions,
+            // CallStyle, Person, MessagingStyle, BigPictureStyle, BubbleMetadata) to portable
+            // Bitmaps in the client process while full split-APK Resources are available.
             NotificationIconHelper.sanitizeInClient(BActivityThread.getApplication(), notification);
             IBNotificationManagerService service = getService();
             if (service != null) {
-                service.enqueueNotificationWithTag(resolvePkg(null), id, tag, notification, BActivityThread.getUserId());
+                service.enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
             }
         } catch (RemoteException e) {
             e.printStackTrace();
+        }
+    }
+
+    public void cancelAllForCaller() {
+        try {
+            IBNotificationManagerService service = getService();
+            if (service != null) {
+                service.cancelAllForCaller(BActivityThread.getUserId());
+            }
+        } catch (RemoteException ignored) {
+            android.util.Log.w("MuseNotifications", "event=cancel_ipc_failed");
         }
     }
 
@@ -119,18 +131,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         try {
             IBNotificationManagerService service = getService();
             if (service != null) {
-                service.cancelNotificationWithTag(resolvePkg(null), id, tag, BActivityThread.getUserId());
-            }
-        } catch (RemoteException e) {
-            e.printStackTrace();
-        }
-    }
-
-    public void cancelAllNotifications() {
-        try {
-            IBNotificationManagerService service = getService();
-            if (service != null) {
-                service.cancelAllNotifications(resolvePkg(null), BActivityThread.getUserId());
+                service.cancelNotificationWithTag(id, tag, BActivityThread.getUserId());
             }
         } catch (RemoteException e) {
             e.printStackTrace();
@@ -153,11 +154,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         try {
             IBNotificationManagerService service = getService();
             if (service != null) {
-                return service.ensureForegroundChannel(
-                        BActivityThread.getAppPackageName(),
-                        channelId,
-                        BActivityThread.getUserId()
-                );
+                return service.ensureForegroundChannel(channelId, BActivityThread.getUserId());
             }
         } catch (Throwable e) {
             e.printStackTrace();

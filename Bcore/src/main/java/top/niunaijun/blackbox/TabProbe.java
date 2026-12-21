@@ -29,7 +29,7 @@ final class TabProbe {
     }
 
     private static final class Item {
-        final byte[] id, name;
+        final byte[] id, name, local;
         final int flags, shape;
         Item(String tag, AccessibilityNodeInfo node) throws Exception { this(tag,node,null); }
         Item(String tag, AccessibilityNodeInfo node, javax.crypto.SecretKey cross) throws Exception {
@@ -44,6 +44,9 @@ final class TabProbe {
             }
             id = cross == null ? digest("id/" + tag) :
                     MarkKey.mac(cross,"marker",tag.getBytes(StandardCharsets.UTF_8));
+            // Process-local comparison for the optional Back callback. Do not
+            // keep a scoped comparison key, raw tab name or node after a run.
+            local = cross == null ? null : digest("entrance/" + tag);
             // Only after an exact Space marker. This vetoes collisions, never identifies a tab.
             CharSequence description = node.getContentDescription();
             String display = description == null ? "" : Normalizer.normalize(description,
@@ -91,10 +94,10 @@ final class TabProbe {
     }
 
     private int checkMarks(Bundle out, int frame) {
-        return checkMarks(out, frame, false);
+        return checkMarks(out, frame, false, false);
     }
 
-    private int checkMarks(Bundle out, int frame, boolean multi) {
+    private int checkMarks(Bundle out, int frame, boolean multi, boolean single) {
         int tabs = items.size(), raw = tabs + pages;
         int selected = 0, clickable = 0, actions = 0, disabled = 0;
         for (Item item : items) {
@@ -121,12 +124,12 @@ final class TabProbe {
         if (duplicateTag) return 10;
         if (duplicateName) return 11;
         if (conflict) return 2;
-        if (tabs < 2) return pages == 1 ? 12 : 13;
+        if (tabs < (multi && single ? 1 : 2)) return pages == 1 ? 12 : 13;
         if (tabs > (multi ? 10 : 2)) return 14;
         if (disabled != 0) return 15;
         if (selected > 1) return 16;
-        // Only the exact passive page constant plus two proven complementary tab
-        // roles can form the three-node case. Neither role may be the reserved key.
+        // A passive page is never a tab. It requires one selected tab and
+        // every other tag must be an enabled idle control.
         if (pages == 1) {
             if (selected != 1) return 17;
             for (Item item : items) {
@@ -846,6 +849,69 @@ final class TabProbe {
     // case-sensitive tag. Never keep a String in the snapshot or return one via IPC.
     // Cold-only protocol. One process-local transaction, no retained nodes or retries.
     // A passive two-frame comparison cannot itself authorize an action.
+    // A single read-only check on a committed Back, on the same root and
+    // window. Never inspect the contents of the Space or perform a UI action.
+    static final class Landing {
+        final IBinder token;
+        final int window, position;
+        final byte[][] order;
+        final boolean hadPage;
+
+        Landing(TabProbe p, int selected, IBinder token) {
+            this.token = token;
+            window = p.window;
+            position = selected;
+            hadPage = p.pages == 1;
+            order = new byte[p.items.size()][];
+            for (int i=0; i<order.length; i++) order[i] = p.items.get(i).local;
+        }
+
+        // Call only after checkMarks succeeded on this scan. A parked
+        // snapshot can enable Back, never a selection or a new grant.
+        boolean sameRoot(TabProbe p, IBinder currentToken, int selected) {
+            if (token == null || token != currentToken || p.window != window || selected != position ||
+                    p.items.size() != order.length || (hadPage && p.pages != 1)) return false;
+            for (int i=0; i<order.length; i++) {
+                Item item = p.items.get(i);
+                if (!MessageDigest.isEqual(order[i],item.local) ||
+                        (item.flags & 29) != (i == position ? 17 : 28)) return false;
+            }
+            return true;
+        }
+
+        boolean matches(Activity a, View decor, BooleanSupplier current) throws Exception {
+            BooleanSupplier valid = () -> current.getAsBoolean() && token != null &&
+                    token == decor.getWindowToken() && a.getWindow().getDecorView() == decor &&
+                    decor.isAttachedToWindow() && decor.hasWindowFocus() && a.hasWindowFocus() &&
+                    !a.isChangingConfigurations() && !a.isInPictureInPictureMode() &&
+                    !a.isInMultiWindowMode() && a.isTaskRoot();
+            if (!valid.getAsBoolean()) return false;
+            long end = SystemClock.elapsedRealtime() + 100;
+            AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
+            if (root.getWindowId() != window) return false;
+            TabProbe p = new TabProbe(valid,end,window);
+            p.chat = p.strict = true;
+            // This scan compares only process-local fingerprints, never grants.
+            p.crossKey = new SecretKeySpec(secret,"HmacSHA256");
+            root.setQueryFromAppProcessEnabled(decor,true);
+            try { p.walk(root,0); }
+            finally { root.setQueryFromAppProcessEnabled(decor,false); }
+            return p.checkMarks(new Bundle(),2,true,order.length == 1) == 1 && sameRoot(p,token,position) &&
+                    valid.getAsBoolean() && SystemClock.elapsedRealtime() < end;
+        }
+    }
+
+    static int linkDetail(String event) {
+        switch (event) {
+            case "link_refused": return 24;
+            case "link_error": return 25;
+            case "link_invalid": case "link_null": return 26;
+            case "link_timeout": return 27;
+            case "link_owner_lost": case "link_disconnected": case "link_died": return 28;
+            default: return 0;
+        }
+    }
+
     static final class ColdRun implements Runnable, android.view.ViewTreeObserver.OnWindowFocusChangeListener,
             View.OnAttachStateChangeListener {
         final Activity a;
@@ -854,6 +920,33 @@ final class TabProbe {
         final IBinder challenge = new Binder();
         final BooleanSupplier pending, live;
         private String reason = "probe_error";
+        java.util.function.IntSupplier invalidReason;
+        private int checkDetail;
+
+        private int stopDetail(String event) {
+            int link = linkDetail(event);
+            if (link != 0) return link;
+            switch (event) {
+                case "link_or_guard":
+                    int status = invalidReason == null ? 0 : invalidReason.getAsInt();
+                    return status == 0 ? 29 : status;
+                case "window_changed": return a.isTaskRoot() ? 30 : 31;
+                case "detached": return 32;
+                case "probe_error": return checkDetail == 0 ? 33 : checkDetail;
+                case "refresh_failed": return 38;
+                case "commit_invalid": return 39;
+                case "commit_timeout": return 40;
+                case "begin_invalid": return 41;
+                case "after_scan": return 42;
+                case "queue_failed": return 43;
+                case "query_close": return 44;
+                case "send_failed": return 45;
+                case "sample_state": return 46;
+                case "deadline": return 47;
+                case "guard_timeout": return 6;
+                default: return 48;
+            }
+        }
         // Diagnostic only. No UI access or continuation from this thread.
         // A process-wide freeze can delay this watchdog too.
         private java.util.Timer watchdog;
@@ -909,10 +1002,20 @@ final class TabProbe {
         long flags, postFlags;
         private byte[][] order;
         private final boolean multi;
+        // Pinned at enrollment and authenticated with the target. Never
+        // convert an incomplete pair into a single-Space authorization.
+        private boolean single;
+        SpaceEntrance entrance;
+        Landing parkedResume;
+        boolean newRoot;
+        private boolean waitingForLink;
         // Probe only the specifically guarded resume. Wait through a blank tree,
-        // never through conflicting evidence or a change after the first match.
+        // never through conflicting identities or an unguarded change.
         private static final int[] PROBES = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500};
         private static final int[] STARTUP = {180,400,700,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
+        // Race the first frame with a shorter fallback on independent documents.
+        // Fill early gaps only. Preserve the long-load backoff and hard deadline.
+        private static final int[] DOCUMENT_STARTUP = {32,80,180,280,400,540,700,850,1000,1250,1600,2000,2500,3100,3800,4500,5250,6100,7000,7900,8800,9800,10800,11800,12800,13800,14800,15800,16800,17600};
         private final long started = SystemClock.elapsedRealtime();
         private final long origin;
         private long commitBy, decision;
@@ -921,18 +1024,28 @@ final class TabProbe {
         private int checks, early;
         private long candidateAt, gapAvailable;
         private int gapSlot;
-        private boolean latePair;
+        private boolean latePair, warmRecheck;
         private java.util.concurrent.FutureTask<Credentials> pendingKey;
         private boolean keyWait;
         // Absolute offsets from the action return. Only gaps enable the three
         // extra reads. The final entry is the original mandatory first check.
         private static final int[] POST = {220,400,750,1100,1450,1800};
         private static final int FIRST_CHECK = POST.length - 1;
-        private boolean acted, gap, awaitingRead;
+        private boolean acted, gap, awaitingRead, idleRecheck;
         private int gapReads, partialSelection, minPage, maxPage = 2;
 
         private void nextAfterAction() {
             long elapsed = SystemClock.elapsedRealtime() - decision;
+            // When the full unchanged idle row outlasts the 96 ms check,
+            // do one read between it and 400 ms. Never retry the action,
+            // displace the 400 ms check or advance an incomplete row.
+            if (multi && acted && early == 0 && !positive && !gap && !idleRecheck &&
+                    elapsed <= 160 && entrance != null && entrance.covered()) {
+                idleRecheck = true;
+                mark("idle_recheck");
+                schedule(192 - elapsed);
+                return;
+            }
             early++;
             // Skip overdue frames before checking whether extra reads are
             // warranted. A late first callback must not create a new probe.
@@ -989,13 +1102,16 @@ final class TabProbe {
                 throw new IllegalStateException();
             int hint = 0;
             if (!empty) {
-                if (order.length != 2) throw new IllegalStateException();
                 Item item = p.items.get(0);
                 boolean wanted = MessageDigest.isEqual(item.id,target);
                 reason = "mark_identity";
                 if (!wanted && !MessageDigest.isEqual(item.id,peer)) throw new IllegalStateException();
-                int index = wanted ? at : 1-at;
-                int original = (int)(flags >> ((1-index)*5)) & 31;
+                // A four-tab document may transiently expose only the chosen
+                // tab. Resolve against the frozen full order, never by position.
+                int index = -1;
+                for (int i=0;i<order.length;i++) if (MessageDigest.isEqual(item.id,order[i])) index=i;
+                if (index < 0 || wanted != (index == at)) throw new IllegalStateException();
+                int original = (int)(flags >>> ((order.length-1-index)*5)) & 31;
                 reason = "mark_role";
                 if (wanted && (item.flags & 29) == 17) hint = item.flags;
                 else if (item.flags != original || (item.flags & 29) != 28) throw new IllegalStateException();
@@ -1122,10 +1238,33 @@ final class TabProbe {
             requestFrame();
         }
 
+        // If the first frame beat the authenticated connection, resume the
+        // read on a later UI turn. Do not displace a nearer timer. run() still
+        // checks the exact endpoint, lifecycle, deadline, focus and task.
+        void linkReady() {
+            if (!multi || closed || !waitingForLink || stage != 0 || initStart < 0) return;
+            waitingForLink = false;
+            long now = SystemClock.elapsedRealtime();
+            if (due <= now + 16 || now + 16 >= firstBy || !a.hasWindowFocus() ||
+                    !decor.hasWindowFocus()) return;
+            observations.removeCallbacks(this);
+            if (probe > 0) probe--;
+            mark("link_ready_probe");
+            schedule(16);
+        }
+
         private void nextProbe() {
             long now = SystemClock.elapsedRealtime();
             // Bound work on a busy UI thread. Never replay a burst of missed probes.
-            int[] times = initStart < 0 ? PROBES : STARTUP;
+            int[] times = initStart < 0 ? PROBES : (multi ? DOCUMENT_STARTUP : STARTUP);
+            // One earlier fallback for a previously parked document. An
+            // expired timer cannot shorten any of the four stability reads.
+            if (probe == 0 && times == DOCUMENT_STARTUP && parkedResume != null &&
+                    now <= started + 16 && started + 16 < firstBy) {
+                probe++;
+                schedule(started + 16 - now);
+                return;
+            }
             while (probe < times.length && started + times[probe] < now) probe++;
             if (now >= firstBy) { fail(pending.getAsBoolean() ? "link_timeout" : "probe_timeout"); return; }
             if (probe == times.length || started + times[probe] >= firstBy) {
@@ -1175,12 +1314,33 @@ final class TabProbe {
 
         void fail(String event) {
             if (closed) return;
+            if (entrance != null && !"input".equals(event)) entrance.close();
             mark(stage < 3 ? "before_commit" : stage == 3 ? "at_commit" :
                     stage == 4 && early < FIRST_CHECK ? "early_stop" : stage == 7 ? "finish_stop" : "check_stop");
             mark(event);
             try {
                 Message failed = Message.obtain(reply);
                 failed.what = DualWatch.COLD_FAIL;
+                // Fixed categories only. A stop is never a successful commit.
+                if (multi) {
+                    int why = "input".equals(event) ? 1 :
+                            "focus_lost".equals(event) || "lifecycle".equals(event) ? 2 :
+                            "probe_timeout".equals(event) ? 3 :
+                            "walk_failed".equals(event) ? 4 :
+                            event.startsWith("mark_") || "pair_changed".equals(event) ? 5 :
+                            stage >= 4 ? 6 : 7;
+                    failed.getData().putInt("stopKind",why);
+                    int detail = "mark_source".equals(event) || ("probe_timeout".equals(event) && partialTags) ? 1 :
+                            "mark_identity".equals(event) ? 2 : "pair_changed".equals(event) ? 3 :
+                            "not_selected".equals(event) || "rollback".equals(event) ? 4 :
+                            "mark_role".equals(event) ? 5 : 0;
+                    if (detail == 0 && why == 7) {
+                        try { detail = stopDetail(event); }
+                        catch (Exception | LinkageError unavailable) { detail = 48; }
+                    }
+                    failed.getData().putInt("stopDetail",detail);
+                    failed.getData().putInt("targetSeen",positive ? 1 : 0);
+                }
                 failed.getData().putInt("slot",request.getData().getInt("slot",-1));
                 request.replyTo.send(failed);
             } catch (Exception ignored) { mark("send_failed"); }
@@ -1240,28 +1400,53 @@ final class TabProbe {
         // monotonic growth, unchanged roles and order. Never act on a subset.
         private byte[][] loading;
         private int[] loadingFlags;
+        private boolean partialTags, rowGrew, blankUnassigned;
         private boolean stillLoading(TabProbe p) {
-            int status = p.checkMarks(new Bundle(),2,multi);
+            int status = p.checkMarks(new Bundle(),2,multi,single);
             if (!multi || initStart < 0)
                 return p.items.isEmpty() && status == 13;
-            if (status != 1 && status != 13) return false;
+            // During initial layout the real, dual-source tab IDs may
+            // precede their controls. Read only. No selection or inference
+            // from an unready node. Require the same identities in order
+            // when controls arrive and repeat every complete check.
+            // Compose may publish a tag before its matching resource ID.
+            // Such a frame can only delay or veto a launch. It can never
+            // qualify a candidate or contribute a stability read.
+            boolean incompleteTags = status == 7 && !p.conflict && !p.duplicateTag &&
+                    !p.duplicateName && p.pages == 0 && !p.items.isEmpty();
+            if (status != 1 && status != 13 && status != 15 && !incompleteTags) return false;
+            if (incompleteTags && !partialTags) mark("tags_pending");
+            partialTags = incompleteTags;
             if (loading == null && p.items.isEmpty() && status == 13) return true;
+            boolean waitingForControls = false;
             int seen = 0;
             boolean hasTarget = false, hasPeer = false;
             for (Item item : p.items) {
+                boolean wanted = MessageDigest.isEqual(item.id,target);
+                int role = item.flags & 29;
                 if (loading != null && seen < loading.length && MessageDigest.isEqual(loading[seen],item.id)) {
-                    if (loadingFlags[seen] != item.flags) throw new IllegalStateException();
+                    int priorRole = loadingFlags[seen] & 29;
+                    if (loadingFlags[seen] != item.flags) {
+                        // A fresh root can initialize straight into the target.
+                        // Only a placeholder may make this transition. Once
+                        // selected it cannot become idle and authorize a click.
+                        boolean initialized = role == 28 || (priorRole == 0 && role == 16) ||
+                                (newRoot && status == 1 && wanted && role == 17);
+                        if ((priorRole != 0 && priorRole != 16) || !initialized)
+                            throw new IllegalStateException();
+                    }
                     seen++;
                 }
-                boolean wanted = MessageDigest.isEqual(item.id,target);
                 hasTarget |= wanted;
                 hasPeer |= MessageDigest.isEqual(item.id,peer);
-                int role = item.flags & 29;
-                if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
+                if (role == 0 || role == 16) waitingForControls = true;
+                else if (role != 28 && !(wanted && role == 17)) throw new IllegalStateException();
             }
             if (loading != null && seen != loading.length) throw new IllegalStateException();
-            if (hasTarget && hasPeer) return false;
-            if (p.pages != 0 || (!hasTarget && !hasPeer)) throw new IllegalStateException();
+            if (!incompleteTags && hasTarget && (single || hasPeer) && !waitingForControls) return false;
+            // A leading idle tab may arrive before both enrolled IDs. It
+            // must remain in the same relative order when the rest arrive.
+            if (p.pages != 0) throw new IllegalStateException();
             loading = new byte[p.items.size()][];
             loadingFlags = new int[loading.length];
             for (int i=0;i<loading.length;i++) {
@@ -1274,7 +1459,7 @@ final class TabProbe {
         private void sample(TabProbe p) throws Exception {
             reason = "sample_state";
             if (!ready()) throw new IllegalStateException();
-            int status = p.checkMarks(new Bundle(),2,multi);
+            int status = p.checkMarks(new Bundle(),2,multi,single);
             if (status != 1) {
                 if (status == 12 || status == 13) {
                     missing(p);
@@ -1285,8 +1470,8 @@ final class TabProbe {
                 throw new IllegalStateException();
             }
             reason = "mark_identity";
-            // Extra documents may have more idle tabs. The enrolled witness must
-            // still be present. Freeze every identity and position for this run.
+            // Require the exact target and any enrolled peer. A Space added
+            // later may only be idle. Freeze the whole row for this run.
             int pos = -1;
             boolean witness = false;
             long bits = 0;
@@ -1295,6 +1480,30 @@ final class TabProbe {
                 if (stage != 0) throw new IllegalStateException();
                 order = new byte[count][];
                 maxPage = count;
+            }
+            // Before the first commit a partial idle row may finish laying
+            // out. Allow one insertion-only growth, with all original IDs
+            // and flags intact. Restart all four reads without extending end.
+            if (multi && stage == 1 && selected == -1 && !acted && !rowGrew &&
+                    count > order.length && p.window == windowId && page == -1 && p.pages == 0) {
+                int seen = 0;
+                for (Item item : p.items) {
+                    if ((item.flags & 29) != 28) throw new IllegalStateException();
+                    if (seen < order.length && MessageDigest.isEqual(order[seen],item.id)) {
+                        int old = (int)((flags >>> (5 * (order.length - 1 - seen))) & 31L);
+                        if (old != item.flags) throw new IllegalStateException();
+                        seen++;
+                    }
+                }
+                if (seen != order.length || SystemClock.elapsedRealtime() >= firstBy)
+                    throw new IllegalStateException();
+                rowGrew = true;
+                checks = 0;
+                latePair = false;
+                stage = 0;
+                order = new byte[count][];
+                maxPage = count;
+                mark("row_grew");
             }
             if (order.length != count) throw new IllegalStateException();
             for (int i=0; i<count; i++) {
@@ -1310,7 +1519,7 @@ final class TabProbe {
                     if (MessageDigest.isEqual(item.id,peer)) witness = true;
                 }
             }
-            if (pos < 0 || !witness) throw new IllegalStateException();
+            if (pos < 0 || (!single && !witness)) throw new IllegalStateException();
             reason = "mark_role";
             int role = p.items.get(pos).flags & 29;
             if (role != 17 && role != 28) throw new IllegalStateException();
@@ -1328,7 +1537,45 @@ final class TabProbe {
                 at = pos; selected = chosen; flags = bits; page = p.pageAt; windowId = p.window;
             }
             reason = "pair_changed";
+            // A complete row observed before registration can veto a
+            // changed row. Require exact equality even for an otherwise
+            // allowed insertion or role transition. Restart the full interval
+            // on this read, before sending any authorization request.
+            if (stage == 1 && p.window != windowId) {
+                if (!multi || !newRoot || windowId != -1 || p.window < 0 ||
+                        p.window != initialWindow || acted || pos != at || chosen != selected ||
+                        bits != flags || p.pageAt != page || !ready()) throw new IllegalStateException();
+                long now = SystemClock.elapsedRealtime();
+                if (now >= firstBy) { reason = "probe_timeout"; throw new IllegalStateException(); }
+                windowId = p.window;
+                checks = 0;
+                latePair = false;
+                candidateAt = now;
+                return;
+            }
             if (pos != at || p.window != windowId) throw new IllegalStateException();
+            // On resume Muse can briefly expose the parked selection before
+            // resetting to its idle row. Only before authorization, allow that
+            // one transition. The same ordered IDs, window and all other
+            // roles have to survive. Keep the input guard and original deadline.
+            if (stage == 1 && multi && !newRoot && entrance != null && !warmRecheck &&
+                    !acted && selected == at && chosen == -1 && p.pages == 0 &&
+                    ((bits ^ flags) & ~(31L << (5 * (count - 1 - pos)))) == 0 &&
+                    SystemClock.elapsedRealtime() - candidateAt <= 750L) {
+                warmRecheck = true;
+                entrance.clearLanding();
+                positive = false;
+                postFlags = 0;
+                postPage = -1;
+                latePair = false;
+                checks = 0;
+                selected = -1;
+                flags = bits;
+                page = -1;
+                candidateAt = SystemClock.elapsedRealtime();
+                mark("warm_recheck");
+                return; // stage 1 schedules three further reads, then a fresh commit
+            }
             if (stage <= 3) {
                 if (chosen != selected || bits != flags || p.pageAt != page) throw new IllegalStateException();
             } else {
@@ -1354,6 +1601,23 @@ final class TabProbe {
                         postFlags == bits) { postPage = p.pageAt; mark("page_attached"); }
                 reason = "post_changed";
                 if (postFlags != bits || postPage != p.pageAt) throw new IllegalStateException();
+            }
+            if (multi && entrance != null && chosen == at) {
+                // An untouched parked root already passed Back verification.
+                // Arm on the first complete matching read, before the user can
+                // start a gesture. All selection and persistence checks continue.
+                boolean restored = stage == 0 && parkedResume != null &&
+                        parkedResume.sameRoot(p,window,at);
+                // A fresh task can arrive with its target already selected.
+                // Only arm after the authenticated host commit and fresh scan.
+                // An arbitrary resumed detail may have the same selected tab.
+                boolean initial = newRoot && stage == 3 && selected == at && !acted;
+                if (stage == 0) mark(restored ? "entry_parked" :
+                        newRoot ? "entry_preselected" : "entry_existing");
+                if (initial) mark("back_preselected");
+                if (restored || initial || (stage >= 4 && acted && !entrance.armed()))
+                    entrance.selected(new Landing(p,at,window),restored);
+                else entrance.reveal();
             }
             if (!positive && chosen == at) {
                 positive = true;
@@ -1407,6 +1671,7 @@ final class TabProbe {
             try {
                 if (closed) return;
                 reason = "probe_error";
+                checkDetail = 0;
                 if (due > 0 && (stage == 1 || stage == 4 && early < FIRST_CHECK)) {
                     long now = SystemClock.elapsedRealtime();
                     long elapsed = now - enqueued;
@@ -1434,7 +1699,12 @@ final class TabProbe {
                     fail(pending.getAsBoolean() ? "link_timeout" : "probe_timeout");
                     return;
                 }
-                if (stage == 0 && pending.getAsBoolean()) { mark("link_wait"); nextProbe(); return; }
+                if (stage == 0 && pending.getAsBoolean()) {
+                    waitingForLink = true;
+                    mark("link_wait");
+                    nextProbe();
+                    return;
+                }
                 // A cold Activity may not have a window token until resume returns.
                 if (stage == 0 && window == null) window = decor.getWindowToken();
                 if (stage == 0 && !focused && !closed && live.getAsBoolean() &&
@@ -1470,22 +1740,26 @@ final class TabProbe {
                         schedule(16);
                         return;
                     }
+                    checkDetail = 34;
                     Credentials result = pendingKey == null ?
                             new Credentials(request.getData().getString("markScope")) : pendingKey.get();
                     pendingKey = null;
                     life = result.life;
                     key = result.key;
+                    single = multi && MessageDigest.isEqual(peer,MarkKey.singleProof(key,target));
                     if (!ready()) { fail("after_scan"); return; }
                     mark("key_ready");
                 }
                 final long walkStart = SystemClock.elapsedRealtime();
                 final long cpuStart = SystemClock.currentThreadTimeMillis();
+                checkDetail = 35;
                 AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
                 TabProbe p = new TabProbe(this::ready,end,root.getWindowId());
                 p.edgeGuard = this::edgeReady;
                 p.crossKey = key;
                 p.chat = p.strict = true;
                 if (stage == 3) p.capture = target;
+                checkDetail = 36;
                 root.setQueryFromAppProcessEnabled(decor,true);
                 int before = stage;
                 try {
@@ -1494,7 +1768,27 @@ final class TabProbe {
                         initialWindow = p.window;
                         mark("focused");
                     }
-                    if (p.window != initialWindow) throw new IllegalStateException();
+                    // Enabling a direct query can post the registration of this
+                    // very ViewRoot after our first read. The accessibility ID
+                    // is distinct from the real window binder held by ready().
+                    if (p.window != initialWindow) {
+                        checkDetail = 37;
+                        if (!multi || !newRoot) checkDetail = 49;
+                        else if (stage > 1 || acted) checkDetail = 50;
+                        else if (initialWindow != -1) checkDetail = p.window < 0 ? 51 : 52;
+                        else if (p.window < 0) checkDetail = 53;
+                        else if (stage == 0 && (order != null || checks != 0 ||
+                                (!blankUnassigned && loading == null))) checkDetail = 54;
+                        else if (stage == 1 && (windowId != -1 || order == null)) checkDetail = 54;
+                        else if (ready()) {
+                            // Only -1 -> assigned, once. Keep all partial IDs,
+                            // roles and order as constraints, never as credit.
+                            initialWindow = p.window;
+                            blankUnassigned = false;
+                            mark(stage == 1 ? "assigned_row" : "assigned_loading");
+                        }
+                        if (initialWindow != p.window) throw new IllegalStateException();
+                    }
                     reason = "walk_failed";
                     p.walk(root,0);
                     DualWatch.walkTime(stage == 0 ? "initial" : stage == 1 ?
@@ -1502,6 +1796,8 @@ final class TabProbe {
                             stage == 3 ? "commit" : "post",SystemClock.elapsedRealtime()-walkStart,
                             SystemClock.currentThreadTimeMillis()-cpuStart);
                     if (stage == 0 && stillLoading(p)) {
+                        blankUnassigned = p.window == -1 && p.items.isEmpty() && p.pages == 0 &&
+                                loading == null && !p.malformed && !p.conflict && !p.sourceMismatch;
                         nextProbe();
                         return;
                     }
@@ -1513,11 +1809,11 @@ final class TabProbe {
                 if (!ready()) { fail("after_scan"); return; }
                 reason = "send_failed";
                 if (stage == 1) {
-                    // Keep the full second and midpoint. Also veto a transient
-                    // change at +750 ms before requesting a one-use commit.
-                    // Don't bill traversal time again as idle time. Late scans
-                    // cannot collapse into a burst or shorten the full window.
-                    long next = candidateAt + 500L + checks * 250L;
+                    // Same four complete reads plus a fresh commit scan.
+                    // Independent documents use 0/128/256/384 ms. Existing
+                    // two-slot timings and all postconditions are unchanged.
+                    long next = candidateAt + (multi ? DualWatch.Budget.DOCUMENT_STABLE -
+                            (2-checks)*DualWatch.Budget.DOCUMENT_STEP : 500L + checks * 250L);
                     // The first scan may have missed even the second
                     // deadline. Only a full unchanged idle pair qualifies.
                     // Keep all four reads, +750/+1000 floors and final
@@ -1528,7 +1824,7 @@ final class TabProbe {
                         mark(scanStarted - candidateAt >= 1000L ? "late_pair" : "busy_pair");
                     }
                     if (checks > 0) {
-                        long ordinary = Math.max(next,scanStarted+250L);
+                        long ordinary = Math.max(next,scanStarted+(multi ? DualWatch.Budget.DOCUMENT_STEP : 250L));
                         long paced = Math.max(Math.max(next,scanStarted+96L),SystemClock.elapsedRealtime()+16L);
                         next = latePair ? Math.min(ordinary,paced) : ordinary;
                     }
@@ -1541,7 +1837,7 @@ final class TabProbe {
                     report(DualWatch.COLD_READY);
                 } else if (before == 3) {
                     if (!acted) decision = SystemClock.elapsedRealtime();
-                    schedule(Math.max(0,decision + POST[0] - SystemClock.elapsedRealtime()));
+                    schedule(Math.max(0,decision + (multi ? 96 : POST[0]) - SystemClock.elapsedRealtime()));
                     mark("early_queued");
                 } else if (stage == 4) {
                     if (awaitingRead) report(DualWatch.COLD_GAP);
@@ -1582,7 +1878,7 @@ final class TabProbe {
             try { p.walk(root,0); }
             finally { root.setQueryFromAppProcessEnabled(decor,false); }
             if (!live.getAsBoolean() || SystemClock.elapsedRealtime()>=until ||
-                    p.checkMarks(new Bundle(),pass,true)!=1) return null;
+                    p.checkMarks(new Bundle(),pass,true,true)!=1) return null;
             if (prior==null) { prior=p; continue; }
             if (p.window!=prior.window || p.pageAt!=prior.pageAt || p.items.size()!=prior.items.size()) return null;
             int selected=-1;
@@ -1595,8 +1891,11 @@ final class TabProbe {
             }
             if (selected<0) return null;
             byte[] result=new byte[64];
-            System.arraycopy(p.items.get(selected).id,0,result,0,32);
-            System.arraycopy(p.items.get(selected==0?1:0).id,0,result,32,32);
+            byte[] target=p.items.get(selected).id;
+            byte[] guard=p.items.size()==1 ? MarkKey.singleProof(key,target)
+                    : p.items.get(selected==0?1:0).id;
+            System.arraycopy(target,0,result,0,32);
+            System.arraycopy(guard,0,result,32,32);
             return result;
         }
         return null;
@@ -1652,8 +1951,9 @@ final class TabProbe {
                     if (!ready() || SystemClock.elapsedRealtime() >= until) { done.run(); return; }
                     int count = p.items.size();
                     String document = input.getString("key");
+                    boolean independent = document != null && document.startsWith("ms-space-");
                     int status = p.checkMarks(reply.getData(),first == null ? 1 : 2,
-                            document != null && document.startsWith("ms-space-"));
+                            independent,independent);
                     if (status != 1) { finish(status); return; }
                     byte[][] ids = new byte[count][];
                     int selected = -1, shape = 0;

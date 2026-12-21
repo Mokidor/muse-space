@@ -52,10 +52,7 @@
     <string name="battery_keep_alive_summary">前往系統應用程式設定，將電池設為「不受限制」以提升通知穩定性</string>
     <string name="help_title">說明</string>
     <string name="help_version">版本 %1$s（建置編號 %2$d）</string>
-    <string name="help_source">GitHub 原始碼</string>
     <string name="help_no_browser">無法開啟連結，請長按網址複製。</string>
-    <string name="help_shortcuts">如何設定 Space 捷徑</string>
-    <string name="help_steps">在目標 Space 選擇 Add shortcut，加入桌面後點選圖示。若開啟錯誤頁面，在 Muse Space 切到對應分身，從右上角選單選擇「一键修复快捷方式」。換帳號前請在結果中點「清除记录」。</string>
     <string name="device_spoof">裝置屬性偽裝 (Pixel 6)</string>
     <string name="device_spoof_summary">在虛擬應用程式進程中偽裝 Native 系統屬性為 Pixel 6（預設關閉，無損透傳本機真實裝置資訊）</string>
     <string name="runtime_permissions_title">語音與通知權限</string>
