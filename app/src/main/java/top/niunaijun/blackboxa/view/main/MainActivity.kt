@@ -1,5 +1,8 @@
 package top.niunaijun.blackboxa.view.main
 
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import top.niunaijun.blackbox.SpaceTrace
 import android.content.Context
 import android.content.Intent
@@ -236,6 +239,10 @@ class MainActivity : LoadingActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val ctx = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) { DiagnosticSync.maintain(ctx) }
+        }
         if (android.os.Build.VERSION.SDK_INT >= 34 && SpaceTrace.shortcuts()) TabLab.cancelTap()
     }
 

@@ -13,6 +13,7 @@ public final class NotificationChecks {
     public enum Event {
         resume_bind, resume_bound, daemon_started, foreground_failed, daemon_stopped, no_profiles, process_unavailable,
         init_failed, bind_declined, bind_timeout, bind_invalid, bound, disconnected,
+        container_kill_attach, container_kill_profile, container_kill_package, container_kill_cleanup,
         space_claim, main_ended, exit_unknown, exit_crash, exit_native, exit_anr,
         exit_memory, exit_signal, exit_user, exit_self, exit_dependency, exit_other,
         binding_lost, retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
@@ -80,6 +81,34 @@ public final class NotificationChecks {
         record(event,user,number > 0 && number <= 999999 ? "P"+number : "");
     }
 
+    public static void signal(int user, int number, int signal) {
+        if (signal < 1 || signal > 64 || number < 1 || number > 999999) {
+            process(Event.exit_signal,user,number);
+            return;
+        }
+        record(Event.exit_signal,user,"P"+number+" S"+signal);
+    }
+
+    private static String signalDetail(String detail) {
+        int at = detail.indexOf(" S");
+        if (at < 0) return detail;
+        int n = Integer.parseInt(detail.substring(at+2));
+        String name;
+        switch (n) {
+            case 4: name = "SIGILL"; break;
+            case 5: name = "SIGTRAP"; break;
+            case 6: name = "SIGABRT"; break;
+            case 7: name = "SIGBUS"; break;
+            case 9: name = "SIGKILL"; break;
+            case 11: name = "SIGSEGV"; break;
+            case 13: name = "SIGPIPE"; break;
+            case 15: name = "SIGTERM"; break;
+            case 31: name = "SIGSYS"; break;
+            default: name = "signal";
+        }
+        return detail.substring(0,at)+" "+name+"("+n+")";
+    }
+
     public static void record(Event event) { record(event,-1); }
 
     public static void record(Event event, int user) { record(event,user,""); }
@@ -136,7 +165,9 @@ public final class NotificationChecks {
                 String[] parts = in.readUTF().split("/",-1);
                 if (parts.length > 3 || (parts.length >= 2 && !parts[1].matches("[a-f0-9]{6}"))) continue;
                 String detail = parts.length == 3 ? parts[2] : "";
-                if (!detail.isEmpty() && !detail.matches("P[1-9][0-9]{0,5}") && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
+                boolean signal = parts[0].equals("exit_signal") &&
+                        detail.matches("P[1-9][0-9]{0,5} S([1-9]|[1-5][0-9]|6[0-4])");
+                if (!signal && !detail.isEmpty() && !detail.matches("P[1-9][0-9]{0,5}") && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
                 Event event = Event.valueOf(parts[0]);
                 if (time >= now - 86400000L && time <= now)
                     append(entries,new Entry(time,event,parts.length == 1 ? "" : parts[1],detail));
@@ -204,7 +235,7 @@ public final class NotificationChecks {
                     e.event == Event.cancelled ? "cancel_requested" :
                     e.event == Event.cleared ? "clear_requested" : e.event.name());
             if (!e.alias.isEmpty()) text.append(" · ").append(e.alias);
-            if (precise && !e.detail.isEmpty()) text.append(" ").append(e.detail);
+            if (precise && !e.detail.isEmpty()) text.append(" ").append(e.event == Event.exit_signal ? signalDetail(e.detail) : e.detail);
         }
         long setup = setupFile(context).lastModified();
         if (setup > 0 && setup <= now && setup >= now-86400000L)

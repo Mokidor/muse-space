@@ -222,6 +222,18 @@ public final class NotificationTests {
         assert block.lines().filter(l->l.contains("  active · ")).count()==1 :snapshot;
         assert block.lines().filter(l->l.contains("  not_active · ")).count()==1 :snapshot;
         assert block.contains("  snapshot_unavailable · ") && !block.contains(key) :snapshot;
+        NotificationChecks.process(NotificationChecks.Event.container_kill_profile,1,9);
+        NotificationChecks.signal(1,9,9);
+        NotificationChecks.signal(1,10,6);
+        NotificationChecks.signal(1,11,255);
+        for(int i=0;i<200;i++){
+            Thread.sleep(10);
+            snapshot=NotificationChecks.diagnostics(ctx);
+            if(snapshot.contains("P11"))break;
+        }
+        assert snapshot.contains("container_kill_profile") && snapshot.contains("P9 SIGKILL(9)") &&
+            snapshot.contains("P10 SIGABRT(6)") && snapshot.contains("P11") && !snapshot.contains("signal(255)"):snapshot;
+        pass("host request and bounded signal names with distinct process labels");
         pass("Android active check matches tag and id, coalesces updates, skips cancels and distinguishes unavailable");
 
     }

@@ -22,7 +22,9 @@ fixtures = {
 "android.content.ComponentName": "public record ComponentName(Context ctx, Class<?> type){}",
 "android.content.ContentResolver": """public class ContentResolver {
  public List<UriPermission> grants=new ArrayList<>();
- public int writes;
+ public int writes, opens;
+ public boolean missing, denied, shortWrite, failOnce, unsupported;
+
  public boolean offline, refuse;
  public ByteArrayOutputStream output;
  public List<UriPermission> getPersistedUriPermissions(){return grants;}
@@ -36,7 +38,15 @@ fixtures = {
  }
  public OutputStream openOutputStream(Uri uri,String mode) throws IOException {
    assert grants.contains(new UriPermission(uri)) && mode.equals("wt");
-   if(offline)throw new IOException();
+   opens++;
+   if(denied)throw new SecurityException("SECRET");
+   if(missing)throw new FileNotFoundException("SECRET");
+   if(unsupported)throw new UnsupportedOperationException("SECRET");
+   if(failOnce){failOnce=false;return null;}
+   if(offline)throw new IOException("SECRET");
+   if(shortWrite)return new OutputStream(){
+     public void write(int b)throws IOException{throw new IOException("SECRET");}
+   };
    writes++;
    return output=new ByteArrayOutputStream();
  }
@@ -91,6 +101,9 @@ host+"SpaceSessions":"""public class SpaceSessions {
 "top.niunaijun.blackbox.core.system.notification.NotificationChecks":"""public class NotificationChecks {
  public static String diagnostics(Context c){return "resume_bound";}
 }""",
+"top.niunaijun.blackbox.ShareLaunch":"""public class ShareLaunch {
+ public static String diagnostics(Context c){return "chooser_request";}
+}""",
 host+"TestSync":"""public class TestSync {
  static DiagnosticSync sync=DiagnosticSync.INSTANCE;
  static Context ctx=new Context();
@@ -119,8 +132,10 @@ host+"TestSync":"""public class TestSync {
    SpaceSessions.INSTANCE.events="verified";
    sync.update(ctx,()->true);
    assert cr.writes==1;
+   assert sync.update(ctx,()->false) && cr.writes==1;
+   assert new File("diagnostics-last-write").setLastModified(System.currentTimeMillis()-61000);
    cr.offline=true;sync.update(ctx,()->false);
-   assert sync.status(ctx).equals("Last export failed") && cr.writes==1;
+   assert sync.status(ctx).contains("provider is unavailable") && cr.writes==1;
    cr.offline=false;sync.update(ctx,()->false);
    assert cr.writes==2 && cr.output.toString().contains("verified") && !cr.output.toString().contains("task_missing");
    assert sync.status(ctx).startsWith("Auto export on");
@@ -128,9 +143,10 @@ host+"TestSync":"""public class TestSync {
    assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
    SpaceSessions.INSTANCE.events="x".repeat(17000);
-   assert !sync.updateNow(ctx) && cr.writes==2;
+   assert !sync.updateNow(ctx) && cr.writes==2 && sync.report(ctx).contains("too_large");
    SpaceSessions.INSTANCE.events="page_check";
    assert sync.updateNow(ctx) && cr.output.toString().contains("UTC · manual");
+   assert cr.output.toString().contains("chooser_request");
    assert cr.output.toString().contains("page_check") && !cr.output.toString().contains("SECRET");
    assert sync.report(ctx).contains("UTC · preview") && cr.writes==3;
    System.out.println("PASS manual update, generated time, previous write marker and size bound");
@@ -140,8 +156,50 @@ host+"TestSync":"""public class TestSync {
    sync.enable(ctx,uri);cr.grants.clear();sync.update(ctx,()->false);
    assert !sync.updateNow(ctx);
    assert cr.writes==4 && sync.status(ctx).equals("Auto export needs setup");
-   sync.disable(ctx);
+   assert sync.manual(ctx)==DiagnosticSync.Issue.permission;
+   assert sync.report(ctx).contains("Last export error permission") && !sync.report(ctx).contains("SECRET");
    System.out.println("PASS revoked access prevents writes");
+   assert sync.reconnect(ctx,Uri.parse("content://private/document/OTHER"))==DiagnosticSync.Issue.wrong_file;
+   assert cr.grants.isEmpty() && cr.writes==4;
+   ctx.scheduler.pending=null;
+   assert sync.reconnect(ctx,uri)==null && cr.writes==5 && cr.grants.size()==1;
+   assert ctx.scheduler.pending!=null && !sync.report(ctx).contains("Last export error");
+   System.out.println("PASS only original file reconnects, restoring write access and missing job");
+   int n=cr.opens;
+   cr.denied=true;assert sync.manual(ctx)==DiagnosticSync.Issue.permission && cr.opens==n+1;
+   cr.denied=false;cr.missing=true;assert sync.manual(ctx)==DiagnosticSync.Issue.missing && cr.opens==n+2;
+   cr.missing=false;cr.unsupported=true;assert sync.manual(ctx)==DiagnosticSync.Issue.unsupported && cr.opens==n+3;
+   assert !sync.report(ctx).contains("SECRET");
+   System.out.println("PASS missing, revoked and unsupported kept distinct with no retry or raw error");
+   cr.unsupported=false;cr.shortWrite=true;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.incomplete && cr.opens==n+4;
+   System.out.println("PASS no retry after writing starts");
+   cr.shortWrite=false;cr.failOnce=true;
+   assert sync.manual(ctx)==null && cr.opens==n+6 && cr.writes==6;
+   assert !sync.report(ctx).contains("Last export error") && !cr.output.toString().contains("SECRET");
+   System.out.println("PASS transient open failure recovered with exactly one retry");
+   sync.disable(ctx);
+   assert sync.reconnect(ctx,uri)==DiagnosticSync.Issue.destination && cr.grants.isEmpty();
+   int before=cr.writes;
+   sync.maintain(ctx);assert cr.writes==before && ctx.scheduler.pending==null;
+   sync.enable(ctx,uri);
+   ctx.scheduler.pending=null;sync.maintain(ctx);
+   assert ctx.scheduler.pending!=null && cr.writes==before+1;
+   var job=ctx.scheduler.pending;
+   var marker=new File("diagnostics-last-write");
+   assert marker.setLastModified(System.currentTimeMillis()-901000);
+   sync.maintain(ctx);sync.maintain(ctx);
+   assert sync.update(ctx,()->false);
+   System.out.println("PASS first scheduled tick coalesced after setup or catch-up, manual write remains available");
+   assert cr.writes==before+2 && cr.output.toString().contains("UTC · catch-up") && ctx.scheduler.pending==job;
+   assert marker.setLastModified(System.currentTimeMillis()-901000);
+   cr.offline=true;int prior=cr.opens;sync.maintain(ctx);sync.maintain(ctx);
+   assert cr.opens==prior+2;
+   cr.offline=false;assert sync.manual(ctx)==null;
+   ctx.scheduler.pending=null;cr.grants.clear();sync.maintain(ctx);
+   assert ctx.scheduler.pending==null && cr.writes==before+3 && cr.grants.isEmpty();
+   sync.disable(ctx);
+   System.out.println("PASS lost job repair, catch-up once, retry throttle, revoked grant and disabled state");
    ctx.scheduler.reject=true;refused(uri);
    assert cr.grants.isEmpty() && !sync.enabled(ctx) && ctx.scheduler.pending==null;
    System.out.println("PASS scheduler refusal rolls back local destination and grant");

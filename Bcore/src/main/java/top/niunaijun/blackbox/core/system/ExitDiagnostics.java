@@ -14,7 +14,7 @@ import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event;
 import top.niunaijun.blackbox.proxy.ProxyManifest;
 
 /** Runs in the host service after an exact main-process removal. Never retain
- * descriptions, traces, process names, exit status, PID or UID in the report. */
+ * descriptions, traces, process names, non-signal status, PID or UID in the report. */
 final class ExitDiagnostics {
     private static final ScheduledExecutorService worker =
             Executors.newSingleThreadScheduledExecutor(r -> new Thread(r,"MuseExitCheck"));
@@ -30,31 +30,42 @@ final class ExitDiagnostics {
         }
         try {
             worker.schedule(() -> {
-                Event result = Event.exit_unknown;
                 try {
-                    Context ctx = BlackBoxCore.getContext();
-                    int reason = lookup(ctx, pid, ProxyManifest.getProcessName(slot), start, end);
-                    result = classify(reason);
-                } catch (RuntimeException | LinkageError ignored) {}
-                NotificationChecks.process(result,user,label);
+                    publish(BlackBoxCore.getContext(),pid,ProxyManifest.getProcessName(slot),start,end,user,label);
+                } catch (RuntimeException | LinkageError unavailable) {
+                    NotificationChecks.process(Event.exit_unknown,user,label);
+                }
             }, 1600, TimeUnit.MILLISECONDS);
         } catch (RuntimeException ignored) {}
     }
 
     @android.annotation.TargetApi(30)
-    static int lookup(Context ctx,int pid,String name,long start,long end) {
-        if (end < start || pid <= 0 || name == null) return -1;
-        int reason = -1;
+    static void publish(Context ctx,int pid,String name,long start,long end,int user,int label) {
+        ApplicationExitInfo row = unique(ctx,pid,name,start,end);
+        Event event = row == null ? Event.exit_unknown : classify(row.getReason());
+        if (event == Event.exit_signal) {
+            // getStatus is a signal number only for REASON_SIGNALED. Never
+            // interpret an app-defined exit code as a signal.
+            int signal = 0;
+            try { signal = row.getStatus(); } catch (RuntimeException | LinkageError ignored) {}
+            NotificationChecks.signal(user,label,signal);
+        } else NotificationChecks.process(event,user,label);
+    }
+
+    @android.annotation.TargetApi(30)
+    static ApplicationExitInfo unique(Context ctx,int pid,String name,long start,long end) {
+        if (end < start || pid <= 0 || name == null) return null;
+        ApplicationExitInfo found = null;
         for (ApplicationExitInfo row : ctx.getSystemService(ActivityManager.class)
                 .getHistoricalProcessExitReasons(ctx.getPackageName(),pid,8)) {
             long when = row.getTimestamp();
             if (row.getPid()!=pid || row.getRealUid()!=Process.myUid() ||
                     !name.equals(row.getProcessName()) || when < start ||
                     when < end-12000L || when > end+1000L) continue;
-            if (reason != -1) return -1;
-            reason = row.getReason();
+            if (found != null) return null;
+            found = row;
         }
-        return reason;
+        return found;
     }
 
     @android.annotation.TargetApi(30)

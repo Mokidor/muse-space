@@ -156,6 +156,7 @@ public class BProcessManagerService implements ISystemService {
         AppConfig appConfig = record.getClientConfig();
         Bundle bundle = new Bundle();
         bundle.putParcelable(AppConfig.KEY, appConfig);
+        bundle.putInt("_ms_process_number", record.diagnosticNumber);
         Bundle init = ProviderCall.callSafely(record.getProviderAuthority(), "_Black_|_init_process_", null, bundle);
         IBinder appThread = BundleCompat.getBinder(init, "_Black_|_client_");
         if (appThread == null || !appThread.isBinderAlive()) {
@@ -170,7 +171,7 @@ public class BProcessManagerService implements ISystemService {
     private void attachClientL(final ProcessRecord app, final IBinder appThread) {
         IBActivityThread activityThread = IBActivityThread.Stub.asInterface(appThread);
         if (activityThread == null) {
-            app.kill();
+            app.kill(NotificationChecks.Event.container_kill_attach);
             return;
         }
         try {
@@ -221,7 +222,7 @@ public class BProcessManagerService implements ISystemService {
                 try { ExitDiagnostics.ended(record); } catch (RuntimeException | LinkageError ignored) {}
                 return;
             }
-            record.kill();
+            record.kill(NotificationChecks.Event.container_kill_cleanup);
             Map<String, ProcessRecord> process = mProcessMap.get(record.buid);
             if (process != null) {
                 process.remove(record.processName);
@@ -257,7 +258,7 @@ public class BProcessManagerService implements ISystemService {
                     if (appId == appId1) {
                         mProcessMap.remove(processRecord.buid);
                         tmp.remove(processRecord);
-                        processRecord.kill();
+                        processRecord.kill(NotificationChecks.Event.container_kill_package);
                     }
                 }
                 mPidsSelfLocked.clear();
@@ -273,7 +274,7 @@ public class BProcessManagerService implements ISystemService {
             if (process == null)
                 return;
             for (ProcessRecord value : process.values()) {
-                value.kill();
+                value.kill(NotificationChecks.Event.container_kill_profile);
                 mPidsSelfLocked.remove(value);
             }
             mProcessMap.remove(buid);

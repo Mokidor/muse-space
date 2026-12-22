@@ -22,6 +22,7 @@ import top.niunaijun.blackboxa.view.base.BaseActivity
 class HelpActivity : BaseActivity() {
     private var busy = false
     private val exportRequest = 1848
+    private val reconnectRequest = 1849
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +37,14 @@ class HelpActivity : BaseActivity() {
             val address = Uri.parse(getString(R.string.help_repo_url))
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, address).addCategory(Intent.CATEGORY_BROWSABLE)) }
                 .onFailure { Toast.makeText(this,R.string.help_no_browser,Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            val ctx = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) { DiagnosticSync.maintain(ctx) }
         }
     }
 
@@ -62,16 +71,51 @@ class HelpActivity : BaseActivity() {
     }
 
     @RequiresApi(34)
-    private fun updateFile() {
+    private fun updateFile(chosen: Uri? = null) {
         if (busy) return
         busy = true
         lifecycleScope.launch {
             val ctx = applicationContext
-            val ok = withContext(Dispatchers.IO) { runCatching { DiagnosticSync.updateNow(ctx) }.getOrDefault(false) }
+            val issue = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (chosen == null) DiagnosticSync.manual(ctx) else DiagnosticSync.reconnect(ctx,chosen)
+                }.getOrElse { DiagnosticSync.Issue.unexpected }
+            }
             busy = false
-            if (!isFinishing && !isDestroyed) toast(if (ok) "File updated. Cloud sync may take time."
-                else "Update failed. Check file access or try Copy.")
+            if (isFinishing || isDestroyed) return@launch
+            if (issue == null) {
+                toast("File updated. Cloud sync may take time.")
+                return@launch
+            }
+            val dialog = AlertDialog.Builder(this@HelpActivity)
+                .setTitle("Export diagnostics")
+                .setMessage(issue.message)
+                .setNegativeButton(android.R.string.cancel,null)
+                .setNeutralButton("Copy") { _,_ ->
+                    lifecycleScope.launch {
+                        val text = withContext(Dispatchers.IO) { runCatching { DiagnosticSync.report(ctx) }.getOrNull() }
+                        if (text != null) copyReport(text) else toast("Report unavailable")
+                    }
+                }
+            if (issue.reconnect) dialog.setPositiveButton("Reconnect file") { _,_ ->
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
+                        reconnectRequest)
+                }.onFailure { toast("No document provider available") }
+            }
+            dialog.show()
         }
+    }
+
+    @RequiresApi(34)
+    private fun copyReport(text: String) {
+        runCatching {
+            requireNotNull(getSystemService(ClipboardManager::class.java))
+                .setPrimaryClip(ClipData.newPlainText(DiagnosticSync.TITLE,text))
+            toast("Report copied")
+        }.onFailure { toast("Copy unavailable") }
     }
 
     @RequiresApi(34)
@@ -87,11 +131,7 @@ class HelpActivity : BaseActivity() {
                             startActivity(Intent(Intent.ACTION_SENDTO,uri)
                                 .putExtra(Intent.EXTRA_SUBJECT,subject).putExtra(Intent.EXTRA_TEXT,text))
                         }
-                        1 -> {
-                            requireNotNull(getSystemService(ClipboardManager::class.java))
-                                .setPrimaryClip(ClipData.newPlainText(subject,text))
-                            toast("Report copied")
-                        }
+                        1 -> copyReport(text)
                         else -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
                             .setType("text/plain").putExtra(Intent.EXTRA_SUBJECT,subject)
                             .putExtra(Intent.EXTRA_TEXT,text),"Share diagnostics"))
@@ -105,7 +145,7 @@ class HelpActivity : BaseActivity() {
         AlertDialog.Builder(this)
             .setTitle(if (enabled) "Stop auto export?" else "Auto export")
             .setMessage(if (enabled) "Stop updating this file and release access. Existing copies stay where you saved them."
-                else "Choose a private folder in Drive or on your device. Muse Space will write recent shortcut and notification checks with UTC timestamps and timings to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
+                else "Choose a private folder in Drive or on your device. Muse Space will write recent shortcut, share and notification checks with UTC timestamps and timings to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(if (enabled) "Stop" else "Choose file") { _,_ ->
                 if (enabled) change(null)
@@ -121,9 +161,12 @@ class HelpActivity : BaseActivity() {
     @Deprecated("Handled only for the system document picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if (Build.VERSION.SDK_INT >= 34 && requestCode == exportRequest && resultCode == Activity.RESULT_OK) {
+        if (Build.VERSION.SDK_INT >= 34 && resultCode == Activity.RESULT_OK) {
             val uri = data?.data ?: return
-            change(uri)
+            when (requestCode) {
+                exportRequest -> change(uri)
+                reconnectRequest -> updateFile(uri)
+            }
         }
     }
 

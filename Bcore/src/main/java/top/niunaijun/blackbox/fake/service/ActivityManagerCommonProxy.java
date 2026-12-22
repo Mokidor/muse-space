@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.fake.service;
 
 import top.niunaijun.blackbox.SpaceTrace;
+import top.niunaijun.blackbox.ShareLaunch;
 import top.niunaijun.blackbox.fake.delegate.SpaceIntentProbe;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -38,10 +39,15 @@ public class ActivityManagerCommonProxy {
             Intent intent = getIntent(args);
             SpaceTrace.event(BActivityThread.getAppPackageName(), BActivityThread.getUserId(), "start.request", intent);
             assert intent != null;
+            // A system text chooser is not a virtual Activity. Keep the exact
+            // Android call, including its token, request code and chooser extras.
+            if (ShareLaunch.systemChooser(intent)) {
+                return ShareLaunch.dispatch(intent,method,who,args);
+            }
             
             
             if (intent.getParcelableExtra("_B_|_target_") != null) {
-                return method.invoke(who, args);
+                return ShareLaunch.dispatch(intent,method,who,args);
             }
             if (ComponentUtils.isRequestInstall(intent)) {
                 File file = FileProviderHandler.convertFile(BActivityThread.getApplication(), intent.getData());
@@ -68,7 +74,7 @@ public class ActivityManagerCommonProxy {
                     return 0;
                 }
                 intent.setData(FileProviderHandler.convertFileUri(BActivityThread.getApplication(), intent.getData()));
-                return method.invoke(who, args);
+                return ShareLaunch.dispatch(intent,method,who,args);
             }
             String dataString = intent.getDataString();
             if (dataString != null && dataString.equals("package:" + BActivityThread.getAppPackageName())) {
@@ -94,7 +100,7 @@ public class ActivityManagerCommonProxy {
                         BActivityThread.getUserId());
                 if (resolveInfo == null) {
                     intent.setPackage(origPackage);
-                    return method.invoke(who, args);
+                    return ShareLaunch.dispatch(intent,method,who,args);
                 }
             }
 
@@ -102,6 +108,7 @@ public class ActivityManagerCommonProxy {
             intent.setExtrasClassLoader(who.getClass().getClassLoader());
             intent.setComponent(new ComponentName(resolveInfo.activityInfo.packageName, resolveInfo.activityInfo.name));
             SpaceTrace.event(BActivityThread.getAppPackageName(), BActivityThread.getUserId(), "start.resolved", intent);
+            ShareLaunch.virtualRoute(intent);
             SpaceIntentProbe.sending(intent);
             BlackBoxCore.getBActivityManager().startActivityAms(BActivityThread.getUserId(),
                     StartActivityCompat.getIntent(args),
