@@ -17,27 +17,43 @@ fixtures = {
 }""",
 "android.content.UriPermission": """public record UriPermission(Uri uri){
  public Uri getUri(){return uri;}
+ public static boolean read;
+ public boolean isReadPermission(){return read;}
  public boolean isWritePermission(){return true;}
 }""",
 "android.content.ComponentName": "public record ComponentName(Context ctx, Class<?> type){}",
 "android.content.ContentResolver": """public class ContentResolver {
  public List<UriPermission> grants=new ArrayList<>();
- public int writes, opens;
+ public int writes, opens, reads;
+ public boolean noRead, stale, trailing, readFailure, fallback;
+ public String lastMode;
+ public int slow;
+ public InputStream openInputStream(Uri uri) throws IOException {
+   assert UriPermission.read && grants.contains(new UriPermission(uri));reads++;
+   if(readFailure)throw new IOException("SECRET");
+   if(stale || slow-->0)return new ByteArrayInputStream("OLD".getBytes());
+   byte[] data=output.toByteArray();
+   return new ByteArrayInputStream(trailing?Arrays.copyOf(data,data.length+3):data);
+ }
  public boolean missing, denied, shortWrite, failOnce, unsupported;
 
  public boolean offline, refuse;
  public ByteArrayOutputStream output;
  public List<UriPermission> getPersistedUriPermissions(){return grants;}
  public void takePersistableUriPermission(Uri uri,int mode){
+   if(mode==1){if(noRead)throw new SecurityException();UriPermission.read=true;return;}
    assert mode==2;
-   if(!refuse)grants.add(new UriPermission(uri));
+   if(!refuse && grants.isEmpty())grants.add(new UriPermission(uri));
  }
  public void releasePersistableUriPermission(Uri uri,int mode){
-   assert mode==2;
+   assert mode==2||mode==3;
+   if(mode==3)UriPermission.read=false;
    grants.remove(new UriPermission(uri));
  }
  public OutputStream openOutputStream(Uri uri,String mode) throws IOException {
-   assert grants.contains(new UriPermission(uri)) && mode.equals("wt");
+   assert grants.contains(new UriPermission(uri)) && (mode.equals("wt")||mode.equals("rwt"));
+   lastMode=mode;
+   if(fallback && mode.equals("rwt"))throw new IllegalArgumentException();
    opens++;
    if(denied)throw new SecurityException("SECRET");
    if(missing)throw new FileNotFoundException("SECRET");
@@ -166,16 +182,17 @@ host+"TestSync":"""public class TestSync {
    assert ctx.scheduler.pending!=null && !sync.report(ctx).contains("Last export error");
    System.out.println("PASS only original file reconnects, restoring write access and missing job");
    int n=cr.opens;
+   assert sync.confirmation(ctx)==null && cr.lastMode.equals("rwt");
    cr.denied=true;assert sync.manual(ctx)==DiagnosticSync.Issue.permission && cr.opens==n+1;
-   cr.denied=false;cr.missing=true;assert sync.manual(ctx)==DiagnosticSync.Issue.missing && cr.opens==n+2;
-   cr.missing=false;cr.unsupported=true;assert sync.manual(ctx)==DiagnosticSync.Issue.unsupported && cr.opens==n+3;
+   cr.denied=false;cr.missing=true;assert sync.manual(ctx)==DiagnosticSync.Issue.missing && cr.opens==n+3;
+   cr.missing=false;cr.unsupported=true;assert sync.manual(ctx)==DiagnosticSync.Issue.unsupported && cr.opens==n+5;
    assert !sync.report(ctx).contains("SECRET");
-   System.out.println("PASS missing, revoked and unsupported kept distinct with no retry or raw error");
+   System.out.println("PASS missing, revoked and unsupported kept distinct without retrying denied access or leaking errors");
    cr.unsupported=false;cr.shortWrite=true;
-   assert sync.manual(ctx)==DiagnosticSync.Issue.incomplete && cr.opens==n+4;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.incomplete && cr.opens==n+6;
    System.out.println("PASS no retry after writing starts");
    cr.shortWrite=false;cr.failOnce=true;
-   assert sync.manual(ctx)==null && cr.opens==n+6 && cr.writes==6;
+   assert sync.manual(ctx)==null && cr.opens==n+8 && cr.writes==6;
    assert !sync.report(ctx).contains("Last export error") && !cr.output.toString().contains("SECRET");
    System.out.println("PASS transient open failure recovered with exactly one retry");
    sync.disable(ctx);
@@ -200,6 +217,26 @@ host+"TestSync":"""public class TestSync {
    assert ctx.scheduler.pending==null && cr.writes==before+3 && cr.grants.isEmpty();
    sync.disable(ctx);
    System.out.println("PASS lost job repair, catch-up once, retry throttle, revoked grant and disabled state");
+   UriPermission.read=false;
+   cr.noRead=true;sync.enable(ctx,uri);int r=cr.reads;
+   assert sync.confirmation(ctx)==DiagnosticSync.Issue.unverified && cr.lastMode.equals("wt") && cr.reads==r;
+   cr.noRead=false;
+   assert sync.reconnect(ctx,uri)==null && sync.confirmation(ctx)==null && cr.reads==r+1;
+   System.out.println("PASS upgrade from write-only, same-file consent, verified readback");
+   cr.fallback=true;assert sync.manual(ctx)==null && cr.lastMode.equals("wt");cr.fallback=false;
+   cr.slow=1;int attempts=cr.writes;
+   assert sync.manual(ctx)==null && cr.writes==attempts+1;
+   long previous=marker.lastModified();
+   cr.stale=true;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.stale && cr.writes==attempts+2;
+   cr.stale=false;cr.trailing=true;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.stale && cr.writes==attempts+3;
+   cr.trailing=false;cr.readFailure=true;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.unreadable && cr.writes==attempts+4;
+   assert marker.lastModified()==previous && !sync.report(ctx).contains("SECRET");
+   cr.readFailure=false;assert sync.manual(ctx)==null;
+   sync.disable(ctx);assert !UriPermission.read;
+   System.out.println("PASS mode fallback, delayed reads, stale file, trailing data, no duplicate overwrite");
    ctx.scheduler.reject=true;refused(uri);
    assert cr.grants.isEmpty() && !sync.enabled(ctx) && ctx.scheduler.pending==null;
    System.out.println("PASS scheduler refusal rolls back local destination and grant");

@@ -1008,6 +1008,22 @@ final class TabProbe {
         SpaceEntrance entrance;
         Landing parkedResume;
         boolean newRoot;
+        private static final ColdStartGate firstDocument = new ColdStartGate();
+        private long settlingSince = -1;
+
+        // Best-effort progress for the original observer. No label, link,
+        // target or action result is included. This cannot advance a session.
+        private void status(int phase) {
+            if (!multi) return;
+            try {
+                Message msg = Message.obtain(reply);
+                msg.what = DualWatch.COLD_STARTED;
+                msg.getData().putInt("slot",request.getData().getInt("slot",-1));
+                msg.getData().putBinder("challenge",challenge);
+                msg.getData().putInt("commitPhase",phase);
+                request.replyTo.send(msg);
+            } catch (Exception | LinkageError ignored) {}
+        }
         private boolean waitingForLink;
         // Probe only the specifically guarded resume. Wait through a blank tree,
         // never through conflicting identities or an unguarded change.
@@ -1377,6 +1393,13 @@ final class TabProbe {
             stage = 3;
             due = 0;
             handler.removeCallbacks(this);
+            if (firstDocument.take(multi,newRoot,selected == -1)) {
+                settlingSince = SystemClock.elapsedRealtime();
+                status(1);
+                // Leave the incoming Binder turn before the final fresh read.
+                schedule(0);
+                return;
+            }
             run();
         }
 
@@ -1649,6 +1672,7 @@ final class TabProbe {
                 try {
                     reason = "action_threw";
                     mark("action_call");
+                    status(3);
                     watchEarly();
                     if (!ready() || SystemClock.elapsedRealtime() >= commitBy ||
                             SystemClock.elapsedRealtime()+DualWatch.Budget.POST >= end) {
@@ -1663,6 +1687,7 @@ final class TabProbe {
                     decision = SystemClock.elapsedRealtime();
                     progress = 1;
                     mark("action_return");
+                    status(4);
                 } finally { if (reason.startsWith("action_")) DualWatch.coldTime("action",sent - origin); }
             } else stage++;
         }
@@ -1720,6 +1745,14 @@ final class TabProbe {
                             !live.getAsBoolean() ? "link_or_guard" :
                             !a.hasWindowFocus() || !decor.hasWindowFocus() ? "focus_lost" : "window_changed");
                     return;
+                }
+                if (stage == 3 && settlingSince >= 0) {
+                    long delay = ColdStartGate.waitMillis(SystemClock.elapsedRealtime(),settlingSince,
+                            commitBy,end-DualWatch.Budget.POST,decor.isLayoutRequested() || !decor.isLaidOut());
+                    if (delay < 0) { fail("commit_timeout"); return; }
+                    if (delay > 0) { schedule(delay); return; }
+                    settlingSince = -1;
+                    status(2);
                 }
                 if (stage == 4 && gap) {
                     long elapsed = SystemClock.elapsedRealtime() - decision;

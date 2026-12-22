@@ -35,13 +35,18 @@ public class ActivityManagerCommonProxy {
     public static class StartActivity extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
-            MethodParameterUtils.replaceFirstAppPkg(args);
             Intent intent = getIntent(args);
+            // Attribute only a recognised Muse text chooser to this APK's real
+            // context. Other calls keep the existing package resolution path.
+            boolean chooser = ShareLaunch.systemChooser(intent);
+            if (!chooser || !ShareLaunch.attribute(intent,method,args)) {
+                MethodParameterUtils.replaceFirstAppPkg(args);
+            }
             SpaceTrace.event(BActivityThread.getAppPackageName(), BActivityThread.getUserId(), "start.request", intent);
             assert intent != null;
             // A system text chooser is not a virtual Activity. Keep the exact
             // Android call, including its token, request code and chooser extras.
-            if (ShareLaunch.systemChooser(intent)) {
+            if (chooser) {
                 return ShareLaunch.dispatch(intent,method,who,args);
             }
             

@@ -2,12 +2,12 @@ from pathlib import Path
 import subprocess,tempfile
 base=Path(__file__).resolve().parents[1]/Path("Bcore/src/main/java/top/niunaijun/blackbox/core/system")
 s=(base/"ExitDiagnostics.java").read_text()
-assert all(token not in s for token in ('getTraceInputStream','getDescription','getProcessStateSummary'))
+assert all(token not in s for token in ('getDescription','getProcessStateSummary'))
 cases=['EXIT_SELF','SIGNALED','LOW_MEMORY','CRASH','CRASH_NATIVE','ANR','USER_REQUESTED','USER_STOPPED','DEPENDENCY_DIED']
 events=['self','signal','memory','crash','native','anr','user','user','dependency']
 classes={
 'android.app.ApplicationExitInfo':'''class ApplicationExitInfo {
- public int reads=0;public int getStatus(){reads++;return 9;} public int pid=3,uid=4,reason=4; public String name="host:peer"; public long time=19999;
+ public int traces=0; public java.io.InputStream getTraceInputStream() throws java.io.IOException{traces++;return null;} public int reads=0;public int getStatus(){reads++;return 9;} public int pid=3,uid=4,reason=4; public String name="host:peer"; public long time=19999;
  public int getRealUid(){return uid;} public int getPid(){return pid;} public int getReason(){return reason;}
  public String getProcessName(){return name;} public long getTimestamp(){return time;}
 ''' + "".join(f"public static final int REASON_{v}={i};" for i,v in enumerate(cases,1))+'}',
@@ -23,7 +23,7 @@ classes={
 'top.niunaijun.blackbox.BlackBoxCore':'class BlackBoxCore { public static android.content.Context getContext(){return null;} }',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProcessName(int i){return null;}}',
 'top.niunaijun.blackbox.core.system.ProcessRecord':'class ProcessRecord { public int pid,userId,diagnosticNumber,bpid;public long recordCreated;}',
-'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){} public enum Event {exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
+'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){} public enum Event {native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
 'top.niunaijun.blackbox.core.system.ExitCases':'''class ExitCases {
  public static void main(String[] ignored){
     var c=new android.content.Context();
@@ -31,7 +31,10 @@ classes={
     c.am.rows.add(row);
     assert ExitDiagnostics.unique(c,3,"host:peer",19000,20000)==row;
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
-    assert row.reads==0;
+    assert row.reads==0 && row.traces==0;
+    row.reason=5;
+    ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
+    assert row.traces==1 && row.reads==0;
     row.reason=2;
     ExitDiagnostics.publish(c,3,"host:peer",19000,20000,8,7);
     assert row.reads==1 && top.niunaijun.blackbox.core.system.notification.NotificationChecks.sig==9;
@@ -56,7 +59,7 @@ with tempfile.TemporaryDirectory() as t:
  for name,body in classes.items():
     pkg,short=name.rsplit('.',1)
     (d/(short+'.java')).write_text('package '+pkg+';public '+body)
- subprocess.run(['javac','-d',d,base/'ExitDiagnostics.java',*d.glob('*.java')],check=True)
+ subprocess.run(['javac','-d',d,base/'ExitDiagnostics.java',base/'NativeSummary.java',*d.glob('*.java')],check=True)
  subprocess.run(['java','-ea','-cp',d,'top.niunaijun.blackbox.core.system.ExitCases'],check=True)
 
 # Exercise the production request site against a recording process API.

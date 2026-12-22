@@ -235,6 +235,28 @@ public final class NotificationTests {
             snapshot.contains("P10 SIGABRT(6)") && snapshot.contains("P11") && !snapshot.contains("signal(255)"):snapshot;
         pass("host request and bounded signal names with distinct process labels");
         pass("Android active check matches tag and id, coalesces updates, skips cancels and distinguishes unavailable");
+        NotificationChecks.identify("other",51);
+        NotificationChecks.client(NotificationChecks.Client.app_check_off);
+        NotificationChecks.identify("com.facebook.aura",52);
+        NotificationChecks.delivery("secret action",true);
+        NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
+        NotificationChecks.delivery("com.google.firebase.MESSAGING_EVENT",true);
+        NotificationChecks.client(NotificationChecks.Client.activity_stopped);
+        NotificationChecks.client(NotificationChecks.Client.app_check_on);
+        NotificationChecks.attempted();
+        NotificationChecks.ipcFailed();
+        for(int i=0;i<200;i++){
+            Thread.sleep(10);
+            snapshot=NotificationChecks.diagnostics(ctx);
+            if(snapshot.contains("P52 notify_ipc_error"))break;
+        }
+        assert snapshot.contains("P52 push_receiver") && snapshot.contains("P52 push_service") &&
+                snapshot.contains("P52 activity_stopped") && snapshot.contains("P52 app_check_on") &&
+                snapshot.contains("P52 notify_called") && snapshot.contains("P52 notify_ipc_error") &&
+                !snapshot.contains("P51 ") && !snapshot.contains("secret action") &&
+                !snapshot.contains("com.google.") && !NotificationChecks.recent(ctx).contains("Guest checks"):snapshot;
+        pass("guest markers limited to Muse, fixed stage names and service-local process label");
+
 
     }
 

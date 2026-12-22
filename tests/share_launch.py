@@ -8,10 +8,11 @@ b=root/'Bcore/src/main/java/top/niunaijun/blackbox'
 delegate=(b/'fake/delegate/BaseInstrumentationDelegate.java').read_text()
 assert delegate.count('ShareLaunch.invoke(invokeExecStartActivity(')==6
 proxy=(b/'fake/service/ActivityManagerCommonProxy.java').read_text()
-assert proxy.index('replaceFirstAppPkg(args)') < proxy.index('ShareLaunch.systemChooser(intent)') < proxy.index('resolveActivity(')
+assert proxy.index('ShareLaunch.systemChooser(intent)') < proxy.index('ShareLaunch.attribute(intent,method,args)') < proxy.index('replaceFirstAppPkg(args)') < proxy.index('resolveActivity(')
 stubs={
+'android.os.Build':'class Build{public static class VERSION {public static int SDK_INT=37;}}',
 'android.os.SystemClock':'class SystemClock {public static long now;public static long elapsedRealtime(){return now;}}',
-'android.content.Context':'class Context {public java.io.File getNoBackupFilesDir(){return new java.io.File(".");}}',
+'android.content.Context':'class Context {public String getAttributionTag(){return null;} public java.io.File getNoBackupFilesDir(){return new java.io.File(".");}}',
 'android.app.Activity':'class Activity {public static int RESULT_CANCELED=0;}',
 'android.app.Instrumentation':'''class Instrumentation { public static record ActivityResult(int code,Object data){} }''',
 'android.content.ActivityNotFoundException':'class ActivityNotFoundException extends RuntimeException {}',
@@ -22,12 +23,15 @@ stubs={
  public static Toast makeText(android.content.Context c,String s,int d){assert !s.contains("SECRET");return new Toast();}
  public void show(){count++;}
 }''',
-'top.niunaijun.blackbox.BlackBoxCore':'''class BlackBoxCore {public static android.content.Context getContext(){return new android.content.Context();}}''',
+'top.niunaijun.blackbox.BlackBoxCore':'''class BlackBoxCore {public static String getHostPkg(){return "real.host";} public static android.content.Context getContext(){return new android.content.Context();}}''',
 'top.niunaijun.blackbox.app.BActivityThread':'''class BActivityThread {
  public static String pkg="com.facebook.aura"; public static String getAppPackageName(){return pkg;}
 }''',
 'android.content.Intent':'''class Intent {
  public static final String ACTION_CHOOSER="chooser",ACTION_SEND="send",EXTRA_TEXT="text",EXTRA_INTENT="intent",EXTRA_STREAM="stream";
+ public static final int FLAG_GRANT_READ_URI_PERMISSION=1, FLAG_GRANT_WRITE_URI_PERMISSION=2,
+    FLAG_GRANT_PERSISTABLE_URI_PERMISSION=64, FLAG_GRANT_PREFIX_URI_PERMISSION=128;
+ public int flags; public int getFlags(){return flags;}
  public String action,type,pkg,component,data; public Intent selector; public boolean malformed;
  public java.util.Map<String,Object> extras=new java.util.HashMap<>();
  public Intent(String a){action=a;} public String getAction(){return action;} public String getType(){return type;}
@@ -55,12 +59,18 @@ public class ShareTest extends Instrumentation {
   static int code;
   static boolean dispatch;
   public static int forward(){if(code==-99)throw new SecurityException("SECRET");return code;}
+  public static int startActivity(Object a,String pkg,String tag,Intent i){return 0;}
   static Throwable error;
   static ActivityResult success=new ActivityResult(5,token);
   public ActivityResult launch(Object c,Object b,Object t,Object a,Intent i,int code,Object opt) throws Throwable {
     ++calls;
     assert i==expected && token==t && code==87 && options==opt;
     if(dispatch){
+      var method=ShareTest.class.getMethod("startActivity",Object.class,String.class,String.class,Intent.class);
+      Object[] args={token,"com.facebook.aura","SECRET",i};
+      assert ShareLaunch.attribute(i,method,args);
+      assert args[1].equals("real.host") && args[2]==null && args[0]==token && args[3]==i;
+      args[1]="another";assert !ShareLaunch.attribute(i,method,args) && args[1].equals("another");
       var api=ShareTest.class.getMethod("forward");
       if(ShareTest.code==99)ShareLaunch.virtualRoute(i);
       else assert (int)ShareLaunch.dispatch(i,api,null,new Object[]{})==ShareTest.code;
@@ -120,13 +130,21 @@ public class ShareTest extends Instrumentation {
     Files.writeString(Path.of("share-arbitrary"),"SECRET");
     assert !d.contains("SECRET") && !d.contains("example") && !ShareLaunch.diagnostics(ctx).contains("arbitrary");
     c.extras.remove("_B_|_target_");assert ShareLaunch.systemChooser(c);
-    dispatch=true;ShareLaunch.setProcessNumber(4);
+    ShareLaunch.setProcessNumber(4);
+    c.flags=1;s.flags=2;
+    run(c,new SecurityException("Granting URI permission content://SECRET"));
+    run(c,new SecurityException("Calling package SECRET does not belong to uid"));
+    String deniedReport=ShareLaunch.diagnostics(ctx);
+    assert deniedReport.contains("grants_both") && deniedReport.contains("denied_uri") &&
+      deniedReport.contains("denied_caller") && !deniedReport.contains("SECRET") && c.flags==1 && s.flags==2;
+    c.flags=s.flags=0;
+    dispatch=true;
     for(int n:new int[]{-1,2,3,99,-99,0}){code=n;run(c,null);}
     ShareLaunch.lifecycle(new Activity(),false);
     assert !ShareLaunch.diagnostics(ctx).contains("sender_paused");
     ShareLaunch.lifecycle(sender,false);ShareLaunch.lifecycle(sender,true);
     String trace=ShareLaunch.diagnostics(ctx);
-    for(String event:new String[]{"P4 A","system_call","system_reused","system_accepted","system_threw",
+    for(String event:new String[]{"P4 A","caller_guest_fixed","host_tag_changed","caller_unknown","system_call","system_reused","system_accepted","system_threw",
         "system_rejected","virtual_route","sender_paused","sender_resumed"}) assert trace.contains(event):trace;
     assert !trace.contains("SECRET") && trace.lines().count()<=48;
     System.out.println("PASS nested dispatch, start results, sender identity, bounded redacted history");

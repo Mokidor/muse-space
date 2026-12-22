@@ -688,6 +688,7 @@ stubs = {
  public void setOnClickListener(OnClickListener listener){android.app.AlertDialog.presses.add(listener);}
 }""",
 "android.view.View":"""class View {
+ public boolean isLayoutRequested(){return false;} public boolean isLaidOut(){return true;}
  public interface OnLayoutChangeListener {void onLayoutChange(View v,int a,int b,int c,int d,int e,int f,int g,int h);}
  public ViewOverlay overlay=new ViewOverlay(); public ViewOverlay getOverlay(){return overlay;}
  public OnLayoutChangeListener layout;
@@ -1545,7 +1546,7 @@ class Rewrite {
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
         "    static synchronized String hold()", "    public static synchronized String hold()").replace(
         "    static synchronized String current()", "    public static synchronized String current()"))
-    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"GuestWatch.java",current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"GuestWatch.java",current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",current_core/"ColdStartGate.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
                     core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
@@ -1572,7 +1573,7 @@ class Rewrite {
         updated=t/"updated";updated.mkdir()
         cp=os.pathsep.join([str(updated),cp.replace(str(compiled),str(current_compiled))])
         subprocess.run(["javac","-proc:none","-d",updated,"-classpath",cp,
-                        current_core/"DualWatch.java",current_core/"TabProbe.java"],check=True)
+                        current_core/"DualWatch.java",current_core/"ColdStartGate.java",current_core/"TabProbe.java"],check=True)
         cases=("Exact","ReviewAttached","ReviewEmpty","ReviewOther","ReviewCancel","ReviewAllow","OldBelow",
             "OldEqual","OldAbove","Below","Equal","Above","Slower","SlowScan","WalkExpiry","LateTags",
             "Kept","Switch","Blank","Permanent","NoFocus","Touch","Focus","Lock","Revoke","Service","Death",
@@ -1780,7 +1781,7 @@ class Rewrite {
                 updated.mkdir()
                 cp=os.pathsep.join([str(updated),cp.replace(str(compiled),str(current_compiled))])
                 subprocess.run(["javac","-proc:none","-d",updated,"-classpath",cp,
-                                current_core/"DualWatch.java",current_core/"TabProbe.java"],check=True)
+                                current_core/"DualWatch.java",current_core/"ColdStartGate.java",current_core/"TabProbe.java"],check=True)
             dest=t/("fold-"+str(prior))
             shutil.copytree(t/"permit-r26Direct",dest)
             subprocess.run(["java","-ea","-Dtest.dir="+str(dest),"-Dmt37="+str(prior).lower(),
@@ -1810,7 +1811,7 @@ class Rewrite {
             updated.mkdir()
             cp=os.pathsep.join([str(updated),cp.replace(str(compiled),str(current_compiled))])
             subprocess.run(["javac","-proc:none","-d",updated,"-classpath",cp,
-                            current_core/"DualWatch.java",current_core/"TabProbe.java"],check=True)
+                            current_core/"DualWatch.java",current_core/"ColdStartGate.java",current_core/"TabProbe.java"],check=True)
             hot_only("rc120")
             delayed_provider("rc120")
             for order in ("AB","BA"):

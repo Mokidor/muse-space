@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.fake.service;
 
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
@@ -48,7 +50,17 @@ public class INotificationManagerProxy extends BinderInvocationStub {
         String name = method.getName();
         if (!"enqueueNotificationWithTag".equals(name) && !"cancelNotificationWithTag".equals(name))
             MethodParameterUtils.replaceAllAppPkg(args);
-        return super.invoke(proxy, method, args);
+        if (!"areNotificationsEnabled".equals(name)) return super.invoke(proxy, method, args);
+        Object result;
+        try {
+            result = super.invoke(proxy, method, args);
+        } catch (Throwable error) {
+            NotificationChecks.client(NotificationChecks.Client.app_check_error);
+            throw error;
+        }
+        if (result instanceof Boolean) NotificationChecks.client((Boolean) result ?
+                NotificationChecks.Client.app_check_on : NotificationChecks.Client.app_check_off);
+        return result;
     }
 
     @Override

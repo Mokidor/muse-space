@@ -98,6 +98,16 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                 // or authorize a response from this acknowledgment.
                                 if (grant.extra != null && challenge == null && outcome == "begin_pending")
                                     outcome = "scan_pending"
+                                if (grant.extra != null && challenge != null &&
+                                    r.getBinder("challenge") === challenge) {
+                                    outcome = when (r.getInt("commitPhase",0)) {
+                                        1 -> "cold_settling"
+                                        2 -> "cold_recheck"
+                                        3 -> "selection_pending"
+                                        4 -> "selection_returned"
+                                        else -> outcome
+                                    }
+                                }
                                 return@Handler true
                             }
                             val stopKind = r.getInt("stopKind",0).takeIf { it in 1..7 } ?: 0

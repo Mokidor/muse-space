@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.proxy;
 
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.database.Cursor;
@@ -30,6 +32,7 @@ public class ProxyContentProvider extends ContentProvider {
             AppConfig appConfig = extras.getParcelable(AppConfig.KEY);
             BlackBoxCore.currentActivityThread().initProcess(appConfig);
             top.niunaijun.blackbox.ShareLaunch.setProcessNumber(extras.getInt("_ms_process_number",0));
+            NotificationChecks.identify(appConfig.packageName,extras.getInt("_ms_process_number",0));
 
             Bundle bundle = new Bundle();
             BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());

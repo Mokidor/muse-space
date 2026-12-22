@@ -801,6 +801,7 @@ private object ShortcutHistory {
     private val current = java.util.ArrayDeque<Pair<Long,String>>()
     // Never pass arbitrary values from a guest to disk, Help or logcat.
     private val vocabulary = setOf(
+        "cold_settling", "cold_recheck", "selection_pending", "selection_returned",
         "guest_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
         "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
         "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",

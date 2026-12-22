@@ -368,7 +368,7 @@ public final class SourceChecks {
                         android.os.Handler.advance(383);
                         assert android.view.accessibility.AccessibilityNodeInfo.total==0:v.queries;
                         assert v.root.queries-beforeAssignment>=2:v.queries;
-                        android.os.Handler.advance(320);
+                        android.os.Handler.advance(320+224);
                         assert nodes[i].clicks==1 && v.root.queries-beforeAssignment>=5:v.queries;
                         assert v.queries.get(beforeAssignment+3)-v.queries.get(beforeAssignment)>=384:v.queries;
                     }
@@ -785,7 +785,7 @@ public final class SourceChecks {
                     }
                     assert Activity.launched.size()==1 && android.view.accessibility.AccessibilityNodeInfo.total==0;
                 }else{
-                    android.os.Handler.advance(455);
+                    android.os.Handler.advance(455+224);
                     assert nodes[i].clicks==1 && g.backs.pending==null && v.overlay.cover!=null;
                     tabs(g,i,5);
                     android.os.Handler.advance(140);
@@ -913,16 +913,16 @@ public final class SourceChecks {
                 long ms=android.os.SystemClock.now-tick;
                 int first=mode.endsWith("Link")?346:mode.endsWith("Partial")?280:mode.endsWith("Frame")?16:32;
                 System.out.println("SIMULATED "+mode+" to action ms="+ms);
-                assert nodes[i].clicks==1 && ms>=first+384 && ms<first+394:android.util.Log.timeline;
+                assert nodes[i].clicks==1 && ms>=first+384+224 && ms<first+394+224:android.util.Log.timeline;
                 var reads=g.window.decor.queries;
                 int offset=mode.endsWith("Partial")?3:0;
                 assert reads.size()==5+offset:reads;
                 for(int j=0;j<4;j++)assert reads.get(offset+j)-tick==first+128*j:reads;
-                assert reads.get(offset+4)-tick>=first+384;
+                assert reads.get(offset+4)-tick>=first+384+224;
                 System.out.println("PASS ready document verified four times plus fresh commit scan");return;
             }
             if(mode.startsWith("extraBootIdle")){
-                android.os.Handler.advance(535);
+                android.os.Handler.advance(535+224);
                 assert nodes[i].clicks==1 && g.window.decor.overlay.cover!=null;
                 if(mode.endsWith("Lost"))g.window.callback.onWindowFocusChanged(false);
                 if(!mode.endsWith("Late"))tabs(g,i,5);

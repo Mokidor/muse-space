@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.app.dispatcher;
 
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
@@ -82,6 +84,7 @@ public class AppServiceDispatcher {
         ServiceRecord record = findRecord(stubRecord.mServiceIntent);
         record.setStartId(stubRecord.mStartId);
         try {
+            NotificationChecks.delivery(stubRecord.mServiceIntent.getAction(),true);
             int i = service.onStartCommand(stubRecord.mServiceIntent, flags, stubRecord.mStartId);
             BlackBoxCore.getBActivityManager().onStartCommand(proxyIntent, stubRecord.mUserId);
             return i;

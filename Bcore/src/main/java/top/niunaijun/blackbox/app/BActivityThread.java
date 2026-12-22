@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.app;
 
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+
 import top.niunaijun.blackbox.SpaceTrace;
 import android.app.Activity;
 import android.app.Application;
@@ -1198,6 +1200,7 @@ public class BActivityThread extends IBActivityThread.Stub {
 
                 mReceiver = (BroadcastReceiver) classLoader.loadClass(activityInfo.name).newInstance();
                 BRBroadcastReceiver.get(mReceiver).setPendingResult(pendingResult);
+                NotificationChecks.delivery(intent.getAction(),false);
                 mReceiver.onReceive(baseContext, intent);
                 BroadcastReceiver.PendingResult finish = BRBroadcastReceiver.get(mReceiver).getPendingResult();
                 if (finish != null) {

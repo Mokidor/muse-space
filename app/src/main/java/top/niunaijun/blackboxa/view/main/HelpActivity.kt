@@ -78,13 +78,14 @@ class HelpActivity : BaseActivity() {
             val ctx = applicationContext
             val issue = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (chosen == null) DiagnosticSync.manual(ctx) else DiagnosticSync.reconnect(ctx,chosen)
+                    val result = if (chosen == null) DiagnosticSync.manual(ctx) else DiagnosticSync.reconnect(ctx,chosen)
+                    result ?: DiagnosticSync.confirmation(ctx)
                 }.getOrElse { DiagnosticSync.Issue.unexpected }
             }
             busy = false
             if (isFinishing || isDestroyed) return@launch
             if (issue == null) {
-                toast("File updated. Cloud sync may take time.")
+                toast("File contents verified on this device. Cloud delivery unknown.")
                 return@launch
             }
             val dialog = AlertDialog.Builder(this@HelpActivity)
@@ -101,7 +102,7 @@ class HelpActivity : BaseActivity() {
                 runCatching {
                     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
-                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
                         reconnectRequest)
                 }.onFailure { toast("No document provider available") }
             }
@@ -145,14 +146,14 @@ class HelpActivity : BaseActivity() {
         AlertDialog.Builder(this)
             .setTitle(if (enabled) "Stop auto export?" else "Auto export")
             .setMessage(if (enabled) "Stop updating this file and release access. Existing copies stay where you saved them."
-                else "Choose a private folder in Drive or on your device. Muse Space will write recent shortcut, share and notification checks with UTC timestamps and timings to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
+                else "Choose a private file in Drive or on your device. Allow reading this file to check each write. Muse Space will write recent shortcut, share and notification checks with UTC timestamps and timings to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(if (enabled) "Stop" else "Choose file") { _,_ ->
                 if (enabled) change(null)
                 else runCatching {
                     startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                         .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
-                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                         .putExtra(Intent.EXTRA_TITLE, DiagnosticSync.FILE), exportRequest)
                 }.onFailure { toast("No document provider available") }
             }.show()
@@ -186,7 +187,7 @@ class HelpActivity : BaseActivity() {
                 !ok && uri != null -> "Auto export could not start. Check the file or try Copy."
                 !ok -> "Check export status and file permissions"
                 uri == null -> "Auto export off"
-                else -> "Report saved. Auto export on."
+                else -> "Auto export on. See Diagnostics for file verification."
             })
         }
     }

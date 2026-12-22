@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.fake.delegate;
 
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+
 
 import top.niunaijun.blackbox.SpaceTrace;
 import top.niunaijun.blackbox.ShareLaunch;
@@ -428,6 +430,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
     @Override
     public void callActivityOnStop(Activity activity) {
         mBaseInstrumentation.callActivityOnStop(activity);
+        NotificationChecks.client(NotificationChecks.Client.activity_stopped);
         SpaceLookupWindow.end(activity);
         spaceIntents.stop(activity);
         DualWatch.event(activity, DualWatch.STOPPED);

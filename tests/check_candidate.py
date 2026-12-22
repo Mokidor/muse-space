@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.21-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.22-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='451' versionName='1.3.21'" in info
+assert "package: name='com.local.musespace' versionCode='452' versionName='1.3.22'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -49,7 +49,7 @@ with zipfile.ZipFile(apk) as z:
 print('PASS ZIP integrity, native library, alignment and no signature')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','451'),('VERSION_NAME','"1.3.21"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','452'),('VERSION_NAME','"1.3.22"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -90,3 +90,10 @@ for word in ("SIGKILL","SIGABRT","share-checks-v1","system_call","system_accepte
              "container_kill_cleanup","_ms_process_number","catch-up","diagnostics-write-failed"):
     assert word.encode() in dex,word
 print("PASS exit, host stop, share stage and export recovery markers in release DEX")
+
+for word in ("notification-guest-v1","app_check_off","push_receiver","notify_called","caller_guest_fixed","caller_host","host_tag_changed","denied_caller",
+             "denied_uri","denied_attribution","grants_outer","native_unavailable",
+             "native_container","cold_settling","cold_recheck","selection_pending",
+             "selection_returned","diagnostics-verified","Reconnect file","rwt"):
+    assert word.encode() in dex,word
+print("PASS share, gate, native summary and document verification in release DEX")
