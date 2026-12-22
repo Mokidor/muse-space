@@ -89,7 +89,7 @@ host+"SpaceSessions":"""public class SpaceSessions {
  public String reportForHelp(){return events;}
 }""",
 "top.niunaijun.blackbox.core.system.notification.NotificationChecks":"""public class NotificationChecks {
- public static String recent(Context c){return "resume_bound";}
+ public static String diagnostics(Context c){return "resume_bound";}
 }""",
 host+"TestSync":"""public class TestSync {
  static DiagnosticSync sync=DiagnosticSync.INSTANCE;
@@ -101,6 +101,7 @@ host+"TestSync":"""public class TestSync {
  public static void main(String[] args){
    var cr=ctx.resolver;
    sync.update(ctx,()->false);
+   assert !sync.updateNow(ctx);
    assert !sync.enabled(ctx) && cr.writes==0 && ctx.scheduler.pending==null;
    refused(Uri.parse("file:///document/SECRET"));
    refused(Uri.parse("content://private/tree/SECRET"));
@@ -109,6 +110,7 @@ host+"TestSync":"""public class TestSync {
    System.out.println("PASS default off, document scope and grant required");
    sync.enable(ctx,uri);
    var first=cr.output.toString();
+   assert first.contains("UTC · setup") && first.contains("Previous file write unknown"):first;
    assert first.contains("task_missing") && first.contains("resume_bound") && first.contains("System on") && first.contains("Daemon setting off") && !first.contains("SECRET"):first;
    assert sync.status(ctx).startsWith("Auto export on") && cr.writes==1;
    refused(Uri.parse("content://private/document/OTHER"));
@@ -122,12 +124,22 @@ host+"TestSync":"""public class TestSync {
    cr.offline=false;sync.update(ctx,()->false);
    assert cr.writes==2 && cr.output.toString().contains("verified") && !cr.output.toString().contains("task_missing");
    assert sync.status(ctx).startsWith("Auto export on");
+   assert cr.output.toString().contains("UTC · scheduled");
+   assert !cr.output.toString().contains("Previous file write unknown");
    System.out.println("PASS cancelled tick, provider error then successful overwrite");
+   SpaceSessions.INSTANCE.events="x".repeat(17000);
+   assert !sync.updateNow(ctx) && cr.writes==2;
+   SpaceSessions.INSTANCE.events="page_check";
+   assert sync.updateNow(ctx) && cr.output.toString().contains("UTC · manual");
+   assert cr.output.toString().contains("page_check") && !cr.output.toString().contains("SECRET");
+   assert sync.report(ctx).contains("UTC · preview") && cr.writes==3;
+   System.out.println("PASS manual update, generated time, previous write marker and size bound");
    sync.disable(ctx);sync.update(ctx,()->false);
-   assert cr.grants.isEmpty() && !sync.enabled(ctx) && cr.writes==2 && ctx.scheduler.pending==null;
+   assert cr.grants.isEmpty() && !sync.enabled(ctx) && cr.writes==3 && ctx.scheduler.pending==null;
    System.out.println("PASS stop releases write grant, cancels job and prevents stale tick");
    sync.enable(ctx,uri);cr.grants.clear();sync.update(ctx,()->false);
-   assert cr.writes==3 && sync.status(ctx).equals("Auto export needs setup");
+   assert !sync.updateNow(ctx);
+   assert cr.writes==4 && sync.status(ctx).equals("Auto export needs setup");
    sync.disable(ctx);
    System.out.println("PASS revoked access prevents writes");
    ctx.scheduler.reject=true;refused(uri);

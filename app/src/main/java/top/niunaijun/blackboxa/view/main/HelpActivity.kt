@@ -55,19 +55,33 @@ class HelpActivity : BaseActivity() {
             AlertDialog.Builder(this@HelpActivity)
                 .setTitle("Diagnostics")
                 .setMessage("$status\n\n$text")
-                .setPositiveButton("Export") { _,_ -> export(text) }
+                .setPositiveButton("Export") { _,_ -> export(text,enabled) }
                 .setNeutralButton(if (enabled) "Stop sync" else "Auto export") { _,_ -> configure(enabled) }
                 .setNegativeButton(android.R.string.cancel,null).show()
         }
     }
 
     @RequiresApi(34)
-    private fun export(text: String) {
+    private fun updateFile() {
+        if (busy) return
+        busy = true
+        lifecycleScope.launch {
+            val ctx = applicationContext
+            val ok = withContext(Dispatchers.IO) { runCatching { DiagnosticSync.updateNow(ctx) }.getOrDefault(false) }
+            busy = false
+            if (!isFinishing && !isDestroyed) toast(if (ok) "File updated. Cloud sync may take time."
+                else "Update failed. Check file access or try Copy.")
+        }
+    }
+
+    @RequiresApi(34)
+    private fun export(text: String, enabled: Boolean) {
         val subject = "${DiagnosticSync.TITLE} ${BuildConfig.VERSION_NAME}"
         AlertDialog.Builder(this).setTitle("Export diagnostics")
-            .setItems(arrayOf("Email","Copy","Share")) { _,which ->
+            .setItems(if (enabled) arrayOf("Email","Copy","Share","Update file now") else arrayOf("Email","Copy","Share")) { _,which ->
                 runCatching {
                     when (which) {
+                        3 -> updateFile()
                         0 -> {
                             val uri = Uri.parse("mailto:?subject=${Uri.encode(subject)}&body=${Uri.encode(text)}")
                             startActivity(Intent(Intent.ACTION_SENDTO,uri)
@@ -91,7 +105,7 @@ class HelpActivity : BaseActivity() {
         AlertDialog.Builder(this)
             .setTitle(if (enabled) "Stop auto export?" else "Auto export")
             .setMessage(if (enabled) "Stop updating this file and release access. Existing copies stay where you saved them."
-                else "Choose a private folder in Drive or on your device. Muse Space will write recent shortcut and notification checks to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
+                else "Choose a private folder in Drive or on your device. Muse Space will write recent shortcut and notification checks with UTC timestamps and timings to one new text file, then replace its contents about every 15 minutes. Android or your provider may delay updates. Anyone with access to the file can read it. This does not send a message to Codex. Return here to stop.")
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(if (enabled) "Stop" else "Choose file") { _,_ ->
                 if (enabled) change(null)

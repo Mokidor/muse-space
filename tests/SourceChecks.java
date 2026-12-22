@@ -2080,7 +2080,27 @@ public final class SourceChecks {
     static void historyCase(String mode)throws Exception{
         var path=host.getNoBackupFilesDir().toPath().resolve("space-checks-v1");
         var show=SpaceSessions.class.getDeclaredMethod("checksForHelp");
-        if(mode.equals("historyAliases")){
+        if(mode.equals("historyTimings")){
+            var clock=Class.forName("top.niunaijun.blackboxa.view.main.ShortcutTrace");
+            var ctor=clock.getDeclaredConstructor();ctor.setAccessible(true);
+            var note=SpaceSessions.class.getDeclaredMethod("note",String.class,String.class,int.class,clock);
+            note.setAccessible(true);
+            Object t=ctor.newInstance();
+            note.invoke(extra,"prepare_task","hidden",7,t);
+            android.os.SystemClock.now+=1234;
+            note.invoke(extra,"verified","hidden",7,t);
+            note.invoke(extra,"local_session","hidden",7,ctor.newInstance());
+            note.invoke(extra,"private","hidden",7,t);
+            String view=extra.reportForHelp();
+            assert view.contains("S1 prepare_task T1 +0ms") && view.contains("S1 verified T1 +1234ms"):view;
+            assert view.contains("S1 local_session T2 +0ms") && !view.contains("hidden") && !view.contains("private"):view;
+            Class<?> h=Class.forName("top.niunaijun.blackboxa.view.main.ShortcutHistory");
+            Field worker=h.getDeclaredField("writer");worker.setAccessible(true);
+            ((java.util.concurrent.ExecutorService)worker.get(null)).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+        }else if(mode.equals("historyTimingsRead")){
+            String report=extra.reportForHelp();
+            assert report.contains("Earlier process") && report.contains("S1 verified T1 +1234ms"):report;
+        }else if(mode.equals("historyAliases")){
             var note=SpaceSessions.class.getDeclaredMethod("note",String.class,String.class,int.class);
             note.setAccessible(true);
             String secret="https://example.invalid/Private?token=Sensitive";
@@ -2106,7 +2126,7 @@ public final class SourceChecks {
             var note=SpaceSessions.class.getDeclaredMethod("note",String.class);
             note.setAccessible(true);
             note.invoke(extra,"already_opening");
-            for(int k=0;k<31;k++)note.invoke(extra,"resume");
+            for(int k=0;k<63;k++)note.invoke(extra,"resume");
             note.invoke(extra,"verified");
             note.invoke(extra,"https://unrecorded.invalid/?x=Secret");
             note.invoke(extra,"unknown_string");
@@ -2127,7 +2147,7 @@ public final class SourceChecks {
             assert extra.recentChecks().equals("No checks in this process.");
             if(mode.equals("historyRead")){
                 assert view.startsWith("Earlier process") && view.contains("verified") && view.contains("Current process");
-                assert view.lines().filter("resume"::equals).count()==31;
+                assert view.lines().filter("resume"::equals).count()==63;
             }else assert view.equals(extra.recentChecks()):view;
             assert Activity.launched.isEmpty() && am.moved.isEmpty();
         }

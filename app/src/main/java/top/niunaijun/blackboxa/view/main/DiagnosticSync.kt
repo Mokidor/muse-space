@@ -26,16 +26,21 @@ internal object DiagnosticSync {
     private const val PERIOD = 15L * 60 * 1000
     private val lock = Any()
 
-    fun report(ctx: Context): String {
+    private fun marker(ctx: Context) = File(ctx.noBackupFilesDir,"diagnostics-last-write")
+    private fun stamp(time: Long) = if (time > 0L) java.time.Instant.ofEpochMilli(time).toString() else "unknown"
+    fun report(ctx: Context): String = report(ctx,"preview")
+    private fun report(ctx: Context, reason: String): String {
         fun flag(check: () -> Boolean) = runCatching { if (check()) "on" else "off" }.getOrDefault("unknown")
         val enabled = flag { NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
         val daemon = flag { AppManager.mBlackBoxLoader.daemonEnable() }
         val shortcuts = runCatching { SpaceSessions.reportForHelp() }.getOrDefault("Unavailable")
-        val notifications = runCatching { NotificationChecks.recent(ctx) }.getOrDefault("Unavailable")
+        val notifications = runCatching { NotificationChecks.diagnostics(ctx) }.getOrDefault("Unavailable")
         return "$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
-            "Android API ${android.os.Build.VERSION.SDK_INT} · ages in minutes\n\n" +
-            "Shortcuts · oldest first\nS numbers reset per process\n$shortcuts\n\n" +
-            "Notifications · newest first\nSystem $enabled · Daemon setting $daemon\n$notifications"
+            "Android API ${android.os.Build.VERSION.SDK_INT} · UTC · $reason\n" +
+            "Generated ${stamp(System.currentTimeMillis())}\n" +
+            "Previous file write ${stamp(marker(ctx).lastModified())}\n\n" +
+            "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
+            "Notifications · newest first\nN request · submit and cancel delays from previous stage\nSystem $enabled · Daemon setting $daemon\n$notifications"
     }
 
     // The selected URI stays in no-backup storage. Neither URI nor credentials
@@ -61,11 +66,13 @@ internal object DiagnosticSync {
         else "Auto export on · provider sync may take time"
     }.getOrDefault("Export status unavailable")
 
-    private fun write(ctx: Context, uri: Uri) {
+    private fun write(ctx: Context, uri: Uri, reason: String) {
         check(granted(ctx,uri))
-        val bytes = report(ctx).toByteArray(Charsets.UTF_8)
-        check(bytes.size in 1..8192)
+        val bytes = report(ctx,reason).toByteArray(Charsets.UTF_8)
+        check(bytes.size in 1..16384)
         requireNotNull(ctx.contentResolver.openOutputStream(uri,"wt")).use { it.write(bytes) }
+        // A completed file write does not establish cloud delivery.
+        runCatching { marker(ctx).outputStream().use { it.write(1) } }
     }
 
     fun enable(ctx: Context, uri: Uri) = synchronized(lock) {
@@ -73,7 +80,8 @@ internal object DiagnosticSync {
         require(target(ctx) == null && !granted(ctx,uri))
         ctx.contentResolver.takePersistableUriPermission(uri,WRITE)
         try {
-            write(ctx,uri)
+            marker(ctx).delete()
+            write(ctx,uri,"setup")
             val file = pointer(ctx)
             val stream = file.startWrite()
             try {
@@ -86,6 +94,7 @@ internal object DiagnosticSync {
             File(ctx.noBackupFilesDir,"diagnostics-write-failed").delete()
             Unit
         } catch (e: Exception) {
+            marker(ctx).delete()
             pointer(ctx).delete()
             runCatching { ctx.contentResolver.releasePersistableUriPermission(uri,WRITE) }
             throw e
@@ -96,19 +105,25 @@ internal object DiagnosticSync {
         val uri = target(ctx)
         pointer(ctx).delete()
         check(target(ctx) == null)
+        marker(ctx).delete()
         scheduler(ctx).cancel(1)
         if (uri != null && granted(ctx,uri)) ctx.contentResolver.releasePersistableUriPermission(uri,WRITE)
     }
 
-    fun update(ctx: Context, cancelled: () -> Boolean) = synchronized(lock) {
-        if (cancelled()) return@synchronized
-        val uri = target(ctx) ?: return@synchronized
+    fun update(ctx: Context, cancelled: () -> Boolean) = refresh(ctx,"scheduled",cancelled)
+    fun updateNow(ctx: Context) = refresh(ctx,"manual") { false }
+    private fun refresh(ctx: Context, reason: String, cancelled: () -> Boolean): Boolean = synchronized(lock) {
+        if (cancelled()) return@synchronized false
+        val uri = target(ctx) ?: return@synchronized false
         val failure = File(ctx.noBackupFilesDir,"diagnostics-write-failed")
         try {
-            write(ctx,uri)
+            write(ctx,uri,reason)
             failure.delete()
-        } catch (_: Exception) { runCatching { failure.createNewFile() } }
-        Unit
+            true
+        } catch (_: Exception) {
+            runCatching { failure.createNewFile() }
+            false
+        }
     }
 }
 

@@ -214,14 +214,14 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     public synchronized void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId) {
         ProcessRecord process = caller(userId);
         if (process == null) return;
-        record(Event.received,userId);
+        NotificationChecks.Submission observation = NotificationChecks.received(userId);
         String pkg = process.getPackageName();
         try {
             if (Build.VERSION.SDK_INT >= 24 && !mRealNotificationManager.areNotificationsEnabled()) {
                 record(Event.app_blocked,userId);
                 return;
             }
-            if (Build.VERSION.SDK_INT >= 26 && !prepareChannel(notification, userId)) return;
+            if (Build.VERSION.SDK_INT >= 26 && !prepareChannel(notification, userId, observation)) return;
         } catch (RuntimeException | LinkageError failure) {
             record(Event.channel_failed,userId);
             return;
@@ -237,14 +237,17 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             if (Build.VERSION.SDK_INT >= 23 && state.recent.size() > 256)
                 state.recent.remove(state.recent.iterator().next());
             // Android accepting a notification is not proof of display.
-            record(Event.submitted,userId);
+            state.timing.remove(row);
+            state.timing.put(row,observation);
+            if (state.timing.size() > 256) state.timing.remove(state.timing.keySet().iterator().next());
+            observation.submitted(userId);
         } catch (RuntimeException | LinkageError failure) {
             record(Event.submit_failed,userId);
         }
     }
 
     @TargetApi(26)
-    private boolean prepareChannel(Notification notification, int userId) {
+    private boolean prepareChannel(Notification notification, int userId, NotificationChecks.Submission observation) {
         NotificationOContext fields = BRNotificationO.get(notification);
         String raw = notification.getChannelId();
         if (raw != null && !raw.isEmpty()) {
@@ -260,7 +263,8 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
                 channel = mRealNotificationManager.getNotificationChannel(id);
             }
             if (channel == null) { record(Event.channel_failed,userId); return false; }
-            if (channel.getImportance() == NotificationManager.IMPORTANCE_NONE ||
+            observation.importance = channel.getImportance();
+            if (observation.importance == NotificationManager.IMPORTANCE_NONE ||
                     groupBlocked(channel)) { record(Event.channel_blocked,userId); return false; }
             if (fields._check_mChannelId() == null) { record(Event.channel_failed,userId); return false; }
             fields._set_mChannelId(id);
@@ -310,8 +314,12 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         try {
             String key = NotificationRoute.tag(pkg,userId,tag);
             mRealNotificationManager.cancel(key,id);
-            boolean submittedHere = getNotificationRecord(pkg,userId).recent.remove(Pair.create(key,id));
-            record(submittedHere ? Event.cancel_after_submit : Event.cancelled,userId);
+            NotificationRecord state = getNotificationRecord(pkg,userId);
+            Pair<String,Integer> row = Pair.create(key,id);
+            boolean submittedHere = state.recent.remove(row);
+            NotificationChecks.Submission observation = state.timing.remove(row);
+            if (submittedHere && observation != null) observation.cancelled(userId);
+            else record(submittedHere ? Event.cancel_after_submit : Event.cancelled,userId);
         } catch (RuntimeException failure) { record(Event.cancel_failed,userId); }
     }
 
@@ -339,6 +347,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             Pair<String,Integer> row = it.next();
             try {
                 mRealNotificationManager.cancel(row.first,row.second);
+                state.timing.remove(row);
                 it.remove();
             } catch (RuntimeException failure) { failed = true; }
         }

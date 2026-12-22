@@ -30,6 +30,17 @@ public final class NotificationTests {
         String old=NotificationChecks.recent(ctx);
         assert old.lines().count()==2 && old.contains("cancel_requested") && old.endsWith("bound"):old;
         pass("compact 1.3.13 cancellation history on read");
+        byte[] oldLog=java.nio.file.Files.readAllBytes(file.toPath());
+        try(var out=new java.io.DataOutputStream(new java.io.FileOutputStream(file))){
+            out.writeInt(2);
+            for(String row:new String[]{"submitted/abcdef/N91 +2300ms level4","submitted/abcdef/N92 private"}){
+                out.writeLong(-System.currentTimeMillis());out.writeUTF(row);
+            }
+        }
+        String safe=NotificationChecks.diagnostics(ctx);
+        assert safe.contains("N91 +2300ms level4") && !safe.contains("private") && !safe.contains("N92"):safe;
+        java.nio.file.Files.write(file.toPath(),oldLog);
+        pass("unrecognized notification details rejected");
         NotificationChecks.record(NotificationChecks.Event.disconnected);
         NotificationChecks.record(NotificationChecks.Event.cancel_failed);
         for(int i=0;i<100;i++){
@@ -50,6 +61,7 @@ public final class NotificationTests {
         server.enqueueNotificationWithTag(23,"B",new Notification(),1);
         server.enqueueNotificationWithTag(23,"A",new Notification(),1);
         assert nm.rows.size()==2;
+        SystemClock.now+=1832;
         server.cancelNotificationWithTag(23,"A",1);
         assert nm.rows.size()==1;
         for (int i=0;i<150;i++) {
@@ -60,6 +72,12 @@ public final class NotificationTests {
         assert history.contains("received") && history.contains("submitted") &&
             history.contains("cancel_after_submit") && history.contains("cancel_requested"):history;
         pass("separate absent cancel, known submit and caller receipt");
+        String details=NotificationChecks.diagnostics(ctx);
+        assert details.contains("N3 +1832ms") && details.contains("N3 +0ms level3"):details;
+        assert details.contains("N2 +0ms level3") && !details.contains("N2 +1832ms"):details;
+        assert !details.contains("messages") && !details.contains("absent"):details;
+        assert details.contains("Z  received") && details.contains("Z  submitted"):details;
+        pass("timestamped per-request timings match latest submission, with channel level");
         pass("tag update and exact cancellation");
         for (String tag : new String[]{null,"","secret","SECRET"}) server.enqueueNotificationWithTag(23,tag,new Notification(),1);
         assert nm.rows.size()==5;

@@ -1637,6 +1637,9 @@ class Rewrite {
         aliases_folder=t/"aliases";aliases_folder.mkdir()
         for case in ("historyAliases","historyReadAliases"):
             run_source(aliases_folder,case,"SourceChecks")
+        times_folder=t/"timings";times_folder.mkdir()
+        for case in ("historyTimings","historyTimingsRead"):
+            run_source(times_folder,case,"SourceChecks")
         log_folder=t/"history";log_folder.mkdir()
         for mode in ("historySeed","historyRead","historyExpired","historyCorrupt"):
             run_source(log_folder,mode,"SourceChecks")

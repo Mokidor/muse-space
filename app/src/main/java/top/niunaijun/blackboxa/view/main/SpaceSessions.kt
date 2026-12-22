@@ -41,11 +41,12 @@ internal object SpaceSessions {
     // account details or wall-clock timestamps. Help has a separate bounded history.
     private val events = java.util.ArrayDeque<String>()
     private fun note(code: String) = note(code,null,-1)
-    private fun note(code: String, source: String?, user: Int) {
+    private fun note(code: String, source: String?, user: Int) = note(code,source,user,null)
+    private fun note(code: String, source: String?, user: Int, trace: ShortcutTrace?) {
         if (!ShortcutHistory.accepts(code)) return
         if (events.size == 12) events.removeFirst()
         events.addLast(code)
-        runCatching { ShortcutHistory.record(code,source,user) }
+        runCatching { ShortcutHistory.record(code,source,user,trace) }
         android.util.Log.i("MuseDual","event=space_" + code)
     }
     fun recentChecks(): String = events.joinToString("\n").ifEmpty { "No checks in this process." }
@@ -103,8 +104,9 @@ internal object SpaceSessions {
     }
 
     private class Session(val source: String, val user: Int) {
-        private fun note(code: String) = SpaceSessions.note(code,source,user)
-        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user) } }
+        var trace: ShortcutTrace? = null
+        private fun note(code: String) = SpaceSessions.note(code,source,user,trace)
+        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
         var predecessor: SessionRecovery.InProcess? = null
         var failedFirst = false
         // Suppresses only a redundant setup prompt for the exact live page.
@@ -148,6 +150,7 @@ internal object SpaceSessions {
             val prior = runner
             runner = null
             prior?.close()
+            if (prior?.seenBeforeInput == true) detail("target_seen_before_input")
             if (success) note("verified")
             else if (prior != null) note(prior.outcome)
             grant = null
@@ -163,6 +166,7 @@ internal object SpaceSessions {
         fun observe(resume: IBinder?) {
             if (observing || resume == null || (ticket != null && ticket !== resume)) return finish(false)
             observing = true
+            detail("observe_begin")
             val app = BlackBoxCore.getContext()
             val b = DualBinding.forObservation(CHANNEL,state,key,proxy,null,null)
             val current = attempt
@@ -182,6 +186,7 @@ internal object SpaceSessions {
             // Index 0 is the target. Index 1 is the peer or single-Space proof. No slot is read or assigned.
             val run = ColdDirect.Run(ColdDirect(prior),0,null,ColdDirect.Timeline())
             runner = run
+            detail("page_check")
             run.begin(app,b,observer.binder,resume,null,::live,{ end ->
                 main.postDelayed({ if (runner === run) {
                     note("reply_timeout")
@@ -401,7 +406,9 @@ internal object SpaceSessions {
     // The service only hands off a session after its former observer died.
     // The guest must acknowledge the replacement and original document key.
     suspend fun resume(host: DualEntryActivity, source: String, user: Int, ready: () -> Boolean): Boolean {
-        fun note(code: String) = SpaceSessions.note(code,source,user)
+        val trace = ShortcutTrace()
+        fun note(code: String) = SpaceSessions.note(code,source,user,trace)
+        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
         var current = sessions[source]
         if (current != null && !current.live() && !current.state.pending()) {
             current.discard()
@@ -413,9 +420,11 @@ internal object SpaceSessions {
             if (old == null) {
                 if (Build.VERSION.SDK_INT < 34) return false
                 val saved = try { SessionRecovery.load(host,user,source) } catch (_: Exception) {
+                    detail("record_unreadable")
                     hint(host,"Shortcut record unavailable. Choose Reset shortcut in Muse Space.")
                     return true
                 } ?: FirstPage.find(host,user,source) ?: return false
+                detail(if (saved is SessionRecovery) "stored_record" else "first_pin")
                 var next: PageGrant = saved
                 var verified = saved.valid(host)
                 if (!verified && saved is SessionRecovery) {
@@ -449,7 +458,7 @@ internal object SpaceSessions {
                     }
                     note("reopen_ended")
                 }
-                create(host,source,user,ready,next)
+                createTraced(host,source,user,ready,next,trace)
                 return true
             }
             check(ready() && old.getString("icon") == source && old.getInt("user",-1) == user)
@@ -463,6 +472,8 @@ internal object SpaceSessions {
                 check(it.state.recover(old.getInt("task",-1),old.getBinder("process"),old.getBinder("instance"),null))
             }
         }
+        s.trace = trace
+        s.detail(if (rejoin) "relay_session" else "local_session")
         if (s.state.phase == Phase.VISIBLE || s.state.phase == Phase.RESTORING) {
             // A lost STOP report can leave a real stopped task marked
             // visible. Never infer STOP from a tap, timeout or task list.
@@ -483,6 +494,7 @@ internal object SpaceSessions {
                     note("stop_confirmed")
                 }
             }
+            s.detail("wait_stop")
             for (pass in 0..30) {
                 if (s.state.phase == Phase.BACKGROUND || s.state.phase == Phase.INVALID) break
                 delay(32)
@@ -507,7 +519,7 @@ internal object SpaceSessions {
                 DualRelay.publish(CHANNEL,user,source,null)) {
                 exits[source] = exit
                 note("exit_rechecked")
-                create(host,source,user,ready,exit)
+                createTraced(host,source,user,ready,exit,trace)
             } else if (ready()) {
                 note("exit_unverified")
                 hint(host,"Could not verify the previous task. Check your recent apps.")
@@ -544,7 +556,7 @@ internal object SpaceSessions {
                     exits[source] = exit
                     note("exit_confirmed")
                     android.util.Log.i("MuseDual","event=task_finished")
-                    create(host,source,user,ready,exit)
+                    createTraced(host,source,user,ready,exit,trace)
                     return true
                 }
                 if (exit != null) s.detail("rebuild_blocked")
@@ -665,9 +677,11 @@ internal object SpaceSessions {
                     note("tracking_rechecked")
                     s.interrupted = false
                 }
+                s.detail("bring_front")
                 task.moveToFront()
                 s.timeout(8000)
             } catch (e: Exception) {
+                s.detail("restore_failed")
                 s.discard()
                 throw e
             }
@@ -676,8 +690,15 @@ internal object SpaceSessions {
     }
 
     suspend fun create(host: DualEntryActivity, source: String, user: Int, ready: () -> Boolean, saved: PageGrant? = null) {
+        createTraced(host,source,user,ready,saved,ShortcutTrace())
+    }
+
+    private suspend fun createTraced(host: DualEntryActivity, source: String, user: Int,
+        ready: () -> Boolean, saved: PageGrant?, trace: ShortcutTrace) {
         check(ready() && sessions[source] == null)
         val s = Session(source,user)
+        s.trace = trace
+        s.detail("prepare_task")
         val intent = withContext(Dispatchers.IO) {
             BlackBoxCore.getBActivityManager().service?.prepareDualTask(user,s.observer.binder)
         }
@@ -685,6 +706,7 @@ internal object SpaceSessions {
             intent.identifier?.startsWith("ms-dual-") != true || intent.flags != 0x18082000 ||
             intent.action != null || intent.data != null || intent.selector != null ||
             intent.clipData != null || intent.type != null || !intent.categories.isNullOrEmpty() || intent.`package` != null || !ready()) {
+            s.detail("prepare_rejected")
             hint(host,"Could not open this Space. Check that Muse works in this profile.")
             return
         }
@@ -712,9 +734,11 @@ internal object SpaceSessions {
                     hint(host,"Open the target Space, press Home, then tap this shortcut and choose Remember and open.")
                 } else hint(host,"Press Home in the target Space, then tap this shortcut to return.")
             }
+            s.detail("start_activity")
             host.startActivity(intent)
             s.timeout(30000)
         } catch (e: Exception) {
+            s.detail("start_failed")
             s.discard()
             if (exit != null) exits[source] = exit
             throw e
@@ -723,9 +747,20 @@ internal object SpaceSessions {
 }
 
 // Best-effort local diagnostics, not consulted by any routing decision.
-// File access happens on the writer, except for an explicit Help request.
+// A timing context never participates in a routing decision or leaves the host.
+private class ShortcutTrace {
+    private val number = sequence.updateAndGet { if (it >= 999999) 1 else it + 1 }
+    private val start = SystemClock.elapsedRealtime()
+    fun suffix(): String {
+        val elapsed = SystemClock.elapsedRealtime() - start
+        return if (elapsed in 0L..120000L) " T$number +${elapsed}ms" else ""
+    }
+    companion object { private val sequence = java.util.concurrent.atomic.AtomicInteger() }
+}
+
+// File access happens on the writer or the report's worker thread.
 private object ShortcutHistory {
-    private const val KEEP = 32
+    private const val KEEP = 64
     private const val DAY = 86400000L
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { job ->
         Thread(job,"SpaceCheckLog").apply { isDaemon = true }
@@ -737,6 +772,9 @@ private object ShortcutHistory {
     private val current = java.util.ArrayDeque<Pair<Long,String>>()
     // Never pass arbitrary values from a guest to disk, Help or logcat.
     private val vocabulary = setOf(
+        "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
+        "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
+        "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",
         "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",
         "owner_resumed", "owner_starting", "owner_interrupted", "owner_stopped", "owner_not_stopped",
         "record_missing", "record_mismatch", "exit_rejected", "exit_timeout", "exit_proved",
@@ -770,20 +808,22 @@ private object ShortcutHistory {
     // Short labels are local to this host process. Never serialize the map.
     private val aliases = mutableMapOf<Pair<Int,String>,Int>()
     private val liveRows = java.util.ArrayDeque<Pair<Long,String>>()
-    private fun allowedRow(row: String): Boolean {
+    private val timed = Regex(""" T[1-9][0-9]{0,5} [+][0-9]{1,6}ms$""")
+    private fun allowedRow(raw: String): Boolean {
+        val row = raw.replace(timed,"")
         if (accepts(row)) return true // 447 and non-icon events
         val label = row.substringBefore(' ')
         return label.matches(Regex("S([1-9]|[1-5][0-9]|6[0-4])")) &&
             row.contains(' ') && accepts(row.substringAfter(' '))
     }
-    @Synchronized fun record(code: String, source: String?, user: Int) {
+    @Synchronized fun record(code: String, source: String?, user: Int, trace: ShortcutTrace?) {
         if (!accepts(code)) return
         if (pending.size >= KEEP) pending.removeFirst()
         val tag = if (source == null) null else {
             val key = user to source
             aliases[key] ?: if (aliases.size >= 64) null else (aliases.size+1).also { aliases[key] = it }
         }
-        val row = System.currentTimeMillis() to (if (tag == null) code else "S$tag $code")
+        val row = System.currentTimeMillis() to ((if (tag == null) code else "S$tag $code") + trace?.suffix().orEmpty())
         if (liveRows.size >= KEEP) liveRows.removeFirst()
         liveRows.addLast(row)
         pending.addLast(row)
@@ -797,7 +837,7 @@ private object ShortcutHistory {
         prior?.let { return it }
         val rows = runCatching {
             val f = file()
-            require(f.baseFile.length() <= 4096)
+            require(f.baseFile.length() <= 8192)
             java.io.DataInputStream(f.openRead()).use { stream ->
                 val size = stream.readInt()
                 require(size in 0..KEEP)
@@ -826,7 +866,7 @@ private object ShortcutHistory {
         val now = System.currentTimeMillis()
         fun lines(rows: List<Pair<Long,String>>) = rows.filter {
             now-it.first in 0L..DAY && allowedRow(it.second)
-        }.joinToString("\n") { "${(now-it.first)/60000}m  ${it.second}" }
+        }.joinToString("\n") { "${java.time.Instant.ofEpochMilli(it.first)}  ${it.second}" }
         val old = lines(before)
         val latest = lines(live).ifEmpty { "No recent checks" }
         return (if (old.isEmpty()) "" else "Earlier process\n$old\n\n") + "Current process\n$latest"

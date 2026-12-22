@@ -16,17 +16,44 @@ public final class NotificationChecks {
         retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
         channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed
     }
-    private static final int MAX = 16;
+    private static final int MAX = 32;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static final ArrayDeque<Entry> queued = new ArrayDeque<>();
     private static boolean writing;
     // Short random labels correlate events only within a server lifetime.
     private static final java.util.Map<Integer,String> aliases = new java.util.HashMap<>();
+    // Short, service-local sequence independent of caller notification IDs.
+    private static int sequence;
+    static synchronized Submission received(int user) {
+        if (sequence >= 999999) sequence = 0;
+        Submission s = new Submission(++sequence);
+        record(Event.received,user,s.number);
+        return s;
+    }
+    static final class Submission {
+        final String number;
+        int importance = -1;
+        long last = android.os.SystemClock.elapsedRealtime();
+        Submission(int id) { number = "N"+id; }
+        private String elapsed() {
+            long now = android.os.SystemClock.elapsedRealtime();
+            long delta = now-last;
+            last = now;
+            return delta >= 0 && delta <= 86400000L ? " +" + delta + "ms" : " delay_unknown";
+        }
+        void submitted(int user) {
+            String level = importance >= 0 && importance <= 5 ? " level" + importance : "";
+            record(Event.submitted,user,number + elapsed() + level);
+        }
+        void cancelled(int user) { record(Event.cancel_after_submit,user,number + elapsed()); }
+    }
+
     private static final class Entry {
         final String alias;
-        final long minute;
+        final long time;
+        final String detail;
         final Event event;
-        Entry(long minute, Event event, String alias) { this.alias = alias; this.minute = minute; this.event = event; }
+        Entry(long time, Event event, String alias, String detail) { this.alias = alias; this.time = time; this.detail = detail; this.event = event; }
     }
     private static File file(Context context) {
         return new File(context.getNoBackupFilesDir(), "notification-checks-v1");
@@ -37,7 +64,7 @@ public final class NotificationChecks {
     // Failures and delivery events retain their individual chronology.
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
         if (entry.event == Event.cancelled || entry.event == Event.cleared || entry.event == Event.resume_bound ||
-                entry.event == Event.cancel_after_submit)
+                (entry.event == Event.cancel_after_submit && entry.detail.isEmpty()))
             entries.removeIf(old -> old.event == entry.event && (old.alias.isEmpty() || old.alias.equals(entry.alias)));
         if (entries.size() == MAX) entries.removeFirst();
         entries.addLast(entry);
@@ -45,10 +72,12 @@ public final class NotificationChecks {
 
     public static void record(Event event) { record(event,-1); }
 
-    public static synchronized void record(Event event, int user) {
+    public static void record(Event event, int user) { record(event,user,""); }
+
+    private static synchronized void record(Event event, int user, String detail) {
         String alias = user < 0 ? "" : aliases.computeIfAbsent(user,
                 id -> java.util.UUID.randomUUID().toString().substring(0,6));
-        append(queued,new Entry(System.currentTimeMillis()/60000L, event,alias));
+        append(queued,new Entry(System.currentTimeMillis(), event,alias,detail));
         if (writing) return;
         writing = true;
         try { WRITER.execute(NotificationChecks::flush); }
@@ -73,8 +102,8 @@ public final class NotificationChecks {
                     DataOutputStream out = new DataOutputStream(stream);
                     out.writeInt(history.size());
                     for (Entry row : history) {
-                        out.writeLong(row.minute);
-                        out.writeUTF(row.event.name() + (row.alias.isEmpty() ? "" : "/" + row.alias));
+                        out.writeLong(-row.time); // Negative millis distinguish new records from legacy minutes
+                        out.writeUTF(row.event.name() + (row.alias.isEmpty() ? "" : "/" + row.alias) + (row.detail.isEmpty() ? "" : "/" + row.detail));
                     }
                     out.flush();
                     store.finishWrite(stream);
@@ -85,17 +114,22 @@ public final class NotificationChecks {
 
     private static ArrayDeque<Entry> read(File path) {
         ArrayDeque<Entry> entries = new ArrayDeque<>();
-        if (path.length() > 2048) return entries;
-        long now = System.currentTimeMillis()/60000L;
+        if (path.length() > 4096) return entries;
+        long now = System.currentTimeMillis();
         try (DataInputStream in = new DataInputStream(new FileInputStream(path))) {
             int count = in.readInt();
             if (count < 0 || count > MAX) return entries;
             for (int i = 0; i < count; i++) {
-                long time = in.readLong();
+                long raw = in.readLong();
+                if (raw == Long.MIN_VALUE || raw > now / 60000L) continue;
+                long time = raw < 0 ? -raw : raw*60000L;
                 String[] parts = in.readUTF().split("/",-1);
-                if (parts.length > 2 || (parts.length == 2 && !parts[1].matches("[a-f0-9]{6}"))) continue;
+                if (parts.length > 3 || (parts.length >= 2 && !parts[1].matches("[a-f0-9]{6}"))) continue;
+                String detail = parts.length == 3 ? parts[2] : "";
+                if (!detail.isEmpty() && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
                 Event event = Event.valueOf(parts[0]);
-                if (time >= now - 1440 && time <= now) append(entries,new Entry(time, event,parts.length == 1 ? "" : parts[1]));
+                if (time >= now - 86400000L && time <= now)
+                    append(entries,new Entry(time,event,parts.length == 1 ? "" : parts[1],detail));
             }
         } catch (Exception ignored) { entries.clear(); }
         return entries;
@@ -124,29 +158,39 @@ public final class NotificationChecks {
         } catch (Exception ignored) { }
     }
 
-    public static String recent(Context context) {
+    public static String recent(Context context) { return render(context,false); }
+    public static String diagnostics(Context context) { return render(context,true); }
+    private static String stamp(long now,long time,boolean precise) {
+        if (!precise) return Math.max(0L,now/60000L-time/60000L)+"m";
+        java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US);
+        date.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        return date.format(new java.util.Date(time));
+    }
+    private static String render(Context context, boolean precise) {
         ArrayDeque<Entry> entries = read(file(context));
+        if (!precise) while (entries.size() > 16) entries.removeFirst();
         StringBuilder text = new StringBuilder();
-        long now = System.currentTimeMillis()/60000L;
-        long failure = ipcFile(context).lastModified()/60000L;
-        while (!entries.isEmpty() || failure != 0 && failure <= now && failure >= now-1440) {
-
+        long now = System.currentTimeMillis();
+        long failure = ipcFile(context).lastModified();
+        if (failure <= 0 || failure > now || failure < now-86400000L) failure = 0;
+        while (!entries.isEmpty() || failure != 0) {
             if (text.length() != 0) text.append('\n');
-            if (failure > 0 && failure <= now && failure >= now-1440 &&
-                    (entries.isEmpty() || entries.peekLast().minute <= failure)) {
-                text.append(now-failure).append("m  ipc_failed");
+            if (failure != 0 && (entries.isEmpty() || entries.peekLast().time <= failure)) {
+                text.append(stamp(now,failure,precise)).append("  ipc_failed");
                 failure = 0;
                 continue;
             }
             Entry e = entries.removeLast();
-            text.append(Math.max(0L, now-e.minute)).append("m  ").append(
+            text.append(stamp(now,e.time,precise)).append("  ").append(
                     e.event == Event.cancelled ? "cancel_requested" :
                     e.event == Event.cleared ? "clear_requested" : e.event.name());
             if (!e.alias.isEmpty()) text.append(" · ").append(e.alias);
+            if (precise && !e.detail.isEmpty()) text.append(" ").append(e.detail);
         }
-        long attempt = attemptFile(context).lastModified()/60000L;
-        if (attempt > 0 && attempt <= now && attempt >= now-1440)
-            text.insert(0,"Last app request (any profile) " + (now-attempt) + "m ago\n\n");
+        long attempt = attemptFile(context).lastModified();
+        if (attempt > 0 && attempt <= now && attempt >= now-86400000L)
+            text.insert(0,"Last app request (any profile) " + stamp(now,attempt,precise) +
+                    (precise ? "" : " ago") + "\n\n");
         return text.length() == 0 ? "No recent events" : text.toString();
     }
 }
