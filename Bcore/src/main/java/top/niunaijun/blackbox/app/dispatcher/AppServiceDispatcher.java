@@ -45,29 +45,40 @@ public class AppServiceDispatcher {
 
 
 
-        Service service = getOrCreateService(serviceRecord);
-        if (service == null)
-            return null;
-        intent.setExtrasClassLoader(service.getClassLoader());
-
-        ServiceRecord record = findRecord(intent);
-        record.incrementAndGetBindCount(intent);
-        if (record.hasBinder(intent)) {
-            if (record.isRebind()) {
-                service.onRebind(intent);
-                record.setRebind(false);
-            }
-            return record.getBinder(intent);
-        }
-
+        boolean push = NotificationChecks.isPush(intent.getAction());
+        if (push) NotificationChecks.client(NotificationChecks.Client.push_bind);
+        boolean accepted = false;
         try {
-            IBinder iBinder = service.onBind(intent);
-            record.addBinder(intent, iBinder);
-            return iBinder;
-        } catch (Throwable e) {
-            e.printStackTrace();
+            Service service = getOrCreateService(serviceRecord);
+            if (service == null)
+                return null;
+            intent.setExtrasClassLoader(service.getClassLoader());
+
+            ServiceRecord record = findRecord(intent);
+            record.incrementAndGetBindCount(intent);
+            if (record.hasBinder(intent)) {
+                if (record.isRebind()) {
+                    service.onRebind(intent);
+                    record.setRebind(false);
+                }
+                IBinder cached = record.getBinder(intent);
+                accepted = cached != null;
+                return cached;
+            }
+
+            try {
+                IBinder iBinder = service.onBind(intent);
+                record.addBinder(intent, iBinder);
+                accepted = iBinder != null;
+                return iBinder;
+            } catch (Throwable e) {
+                if (!push) e.printStackTrace();
+            }
+            return null;
+        } finally {
+            if (push) NotificationChecks.client(accepted ? NotificationChecks.Client.push_bound :
+                    NotificationChecks.Client.push_bind_failed);
         }
-        return null;
     }
 
     public int onStartCommand(Intent proxyIntent, int flags, int startId) {

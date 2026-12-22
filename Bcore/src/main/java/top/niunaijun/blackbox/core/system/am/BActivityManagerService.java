@@ -19,6 +19,9 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.core.system.BProcessManagerService;
 import top.niunaijun.blackbox.core.system.ISystemService;
 import top.niunaijun.blackbox.core.system.ProcessRecord;
+import top.niunaijun.blackbox.core.system.PushReceiver;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 import top.niunaijun.blackbox.entity.AppConfig;
 import top.niunaijun.blackbox.entity.UnbindRecord;
@@ -156,6 +159,7 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
     public Intent sendBroadcast(Intent intent, String resolvedType, int userId) throws RemoteException {
         List<ResolveInfo> resolves = BPackageManagerService.get().queryBroadcastReceivers(intent, GET_META_DATA, resolvedType, userId);
 
+        PushReceiver.prepare(intent,resolves,userId);
         for (ResolveInfo resolve : resolves) {
             ProcessRecord processRecord = BProcessManagerService.get().findProcessRecord(resolve.activityInfo.packageName, resolve.activityInfo.processName, userId);
             if (processRecord == null) {
@@ -277,12 +281,23 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         mBroadcastManager.sendBroadcast(pendingResultData);
         for (ResolveInfo resolve : resolves) {
             ProcessRecord processRecord = BProcessManagerService.get().findProcessRecord(resolve.activityInfo.packageName, resolve.activityInfo.processName, userId);
-            if (processRecord != null) {
-                ReceiverData data = new ReceiverData();
-                data.intent = intent;
-                data.activityInfo = resolve.activityInfo;
-                data.data = pendingResultData;
+            boolean push = PushReceiver.targetsMuse(intent) &&
+                    "com.facebook.aura".equals(resolve.activityInfo.packageName);
+            if (processRecord == null || processRecord.bActivityThread == null) {
+                if (push) NotificationChecks.record(resolve.activityInfo.packageName.equals(resolve.activityInfo.processName)
+                        ? Event.push_main_missing : Event.push_aux_missing,userId);
+                continue;
+            }
+            ReceiverData data = new ReceiverData();
+            data.intent = intent;
+            data.activityInfo = resolve.activityInfo;
+            data.data = pendingResultData;
+            try {
                 processRecord.bActivityThread.scheduleReceiver(data);
+                if (push) NotificationChecks.process(Event.push_queued,userId,processRecord.diagnosticNumber);
+            } catch (RemoteException failure) {
+                if (push) NotificationChecks.process(Event.push_unavailable,userId,processRecord.diagnosticNumber);
+                throw failure;
             }
         }
     }

@@ -78,7 +78,7 @@ final class NativeSummary {
             }
             return first;
         }
-        Event inspect(int pid,int uid) throws IOException {
+        Event inspect(int pid,int uid,Event[] where) throws IOException {
             int process=-1,owner=-1,tid=-1;
             while(pos<end){
                 int k=number();
@@ -94,7 +94,11 @@ final class NativeSummary {
                         else if(field==18)thread=pair.bytes();
                         else pair.skip(field);
                     }
-                    if(id==tid && thread!=null)return thread.thread();
+                    if(id==tid && thread!=null){
+                        Event result=thread.thread();
+                        if(where!=null)where[0]=tid==pid?Event.native_main_thread:Event.native_worker_thread;
+                        return result;
+                    }
                 }else skip(k);
             }
             return Event.native_unavailable;
@@ -102,6 +106,10 @@ final class NativeSummary {
     }
 
     static Event read(InputStream input,int pid,int uid) {
+        return read(input,pid,uid,null);
+    }
+    static Event read(InputStream input,int pid,int uid,Event[] where) {
+        if(where!=null)where[0]=null;
         if(input==null || pid<=0 || uid<=0)return Event.native_unavailable;
         byte[] prefix=new byte[LIMIT];
         try {
@@ -111,7 +119,7 @@ final class NativeSummary {
                 if(n<=0)break;
                 used+=n;
             }
-            return new Cursor(prefix,0,used).inspect(pid,uid);
+            return new Cursor(prefix,0,used).inspect(pid,uid,where);
         } catch(IOException | RuntimeException malformed) {
             return Event.native_unavailable;
         } finally {Arrays.fill(prefix,(byte)0);}

@@ -688,7 +688,7 @@ stubs = {
  public void setOnClickListener(OnClickListener listener){android.app.AlertDialog.presses.add(listener);}
 }""",
 "android.view.View":"""class View {
- public boolean isLayoutRequested(){return false;} public boolean isLaidOut(){return true;}
+ public boolean inLayout; public boolean isInLayout(){return inLayout;} public boolean isLayoutRequested(){return false;} public boolean isLaidOut(){return true;}
  public interface OnLayoutChangeListener {void onLayoutChange(View v,int a,int b,int c,int d,int e,int f,int g,int h);}
  public ViewOverlay overlay=new ViewOverlay(); public ViewOverlay getOverlay(){return overlay;}
  public OnLayoutChangeListener layout;
@@ -735,11 +735,11 @@ stubs = {
  public boolean longPress,focusable,custom;
  public boolean isFocused(){return false;} public boolean isDismissable(){return false;}
  public boolean isContextClickable(){return false;} public boolean canOpenPopup(){return false;}
- public int clicks,mode;
+ public int clicks,mode,plainReads,tagReads; public boolean refuseTag;
  public static int total;
  public boolean visible=true;
  public Runnable refreshHook,actionHook,selectedHook;
- public boolean refresh(){ if(refreshHook!=null)refreshHook.run();return mode!=3; }
+ public boolean refresh(){ plainReads++; if(refreshHook!=null)refreshHook.run();return mode!=3; }
  public boolean performAction(int actionId, android.os.Bundle args){
   assert actionId==16 && args==null && action && clickable && enabled && !checked && !selected && visible;
   total++; clicks++; if(actionHook!=null)actionHook.run(); if(mode==2)throw new IllegalStateException();return mode==0;
@@ -768,7 +768,7 @@ stubs = {
  public android.os.Bundle data=new android.os.Bundle();
  public android.os.Bundle getExtras(){return data;}
  public java.util.List<String> getAvailableExtraData(){return tag!=null?java.util.List.of(EXTRA):java.util.List.of();}
- public boolean refreshWithExtraData(String k,android.os.Bundle b){assert k.equals(EXTRA); data.putString(k,tag);return true;}
+ public boolean refreshWithExtraData(String k,android.os.Bundle b){assert k.equals(EXTRA); tagReads++; if(refuseTag)return false; data.putString(k,tag);return true;}
  public AccessibilityNodeInfo[] children={};
  public int getChildCount(){assert !scroll;return children.length;}
  public static Runnable beforeChild;
@@ -1517,6 +1517,7 @@ manager=(core/"core/system/BProcessManagerService.java").read_text()
 methods=manager[manager.index("    MuseProcesses.Target prepareMuse"):manager.index("    // Do not authorize a recovery")]
 name="top.niunaijun.blackbox.core.system.BProcessManagerService"
 stubs[name]=stubs[name].replace("// PRODUCTION",methods.replace("SpaceTrace.shortcuts()", "top.niunaijun.blackbox.SpaceTrace.shortcuts()").replace("Log.i(", "android.util.Log.i("))
+stubs["top.niunaijun.blackbox.core.system.PushReceiver"]="class PushReceiver {static void inspect(ProcessRecord p){}}"
 with TemporaryDirectory() as tmp:
     t=Path(tmp)
     for name,src in stubs.items():
@@ -1655,6 +1656,10 @@ class Rewrite {
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
+                for fail in ("Layout","Refused"):
+                    copy=t/("first"+fail)
+                    shutil.copytree(folder,copy)
+                    run_source(copy,"singleBoot"+fail,"SourceChecks")
                 run_source(folder,"singleBootDeath","SourceChecks")
                 run_source(folder,"singleBoot","SourceChecks")
         for case in ("rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",

@@ -126,6 +126,12 @@ final class NotificationKeeper {
         });
     }
 
+    synchronized boolean holds(ProcessRecord owner) {
+        if (owner == null || closed || stopped.contains(owner.userId)) return false;
+        Attempt a = running.get(owner.userId);
+        return a != null && a.bound && a.process == owner && a.live(owner);
+    }
+
     synchronized void stop(int user) {
         stopped.add(user);
         Attempt a = running.remove(user);
@@ -224,6 +230,8 @@ final class NotificationKeeper {
                 since = SystemClock.elapsedRealtime();
                 pending.cancel(false);
                 NotificationChecks.process(Event.bound,info.id,process.diagnosticNumber);
+                try { workers.execute(() -> PushReceiver.inspect(process)); }
+                catch (java.util.concurrent.RejectedExecutionException ignored) {}
             }
         }
         @Override public void onServiceDisconnected(ComponentName name) { fail(Event.disconnected); }

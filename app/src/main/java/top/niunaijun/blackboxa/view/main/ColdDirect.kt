@@ -105,6 +105,13 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                         2 -> "cold_recheck"
                                         3 -> "selection_pending"
                                         4 -> "selection_returned"
+                                        5 -> "cold_root"
+                                        6 -> "cold_query"
+                                        7 -> "cold_walk"
+                                        8 -> "cold_compare"
+                                        9 -> "cold_refresh_tag"
+                                        10 -> "cold_refresh"
+                                        11 -> "cold_validate"
                                         else -> outcome
                                     }
                                 }

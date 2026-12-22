@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.fake.delegate;
 
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+
 import android.content.IIntentReceiver;
 import android.content.Intent;
 import android.os.Bundle;
@@ -90,6 +92,8 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
                 perIntent = intent;
             }
             if (mIntentReceiver != null) {
+                if (perIntent != null && NotificationChecks.isPush(perIntent.getAction()))
+                    NotificationChecks.client(NotificationChecks.Client.push_dynamic);
                 BRIIntentReceiver.get(mIntentReceiver).performReceive(perIntent, resultCode, data, extras, ordered, sticky, sendingUser);
             }
         } catch (Throwable e) {

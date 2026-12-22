@@ -1005,6 +1005,11 @@ final class TabProbe {
         // Pinned at enrollment and authenticated with the target. Never
         // convert an incomplete pair into a single-Space authorization.
         private boolean single;
+        // Only the first changing document with a single verified target.
+        private boolean firstSingle;
+        private boolean unstableLayout() {
+            return decor.isLayoutRequested() || !decor.isLaidOut() || decor.isInLayout();
+        }
         SpaceEntrance entrance;
         Landing parkedResume;
         boolean newRoot;
@@ -1394,6 +1399,7 @@ final class TabProbe {
             due = 0;
             handler.removeCallbacks(this);
             if (firstDocument.take(multi,newRoot,selected == -1)) {
+                firstSingle = single;
                 settlingSince = SystemClock.elapsedRealtime();
                 status(1);
                 // Leave the incoming Binder turn before the final fresh read.
@@ -1654,9 +1660,17 @@ final class TabProbe {
             if (stage == 3 && selected == -1) {
                 reason = "refresh_failed";
                 AccessibilityNodeInfo node = p.targetNode;
-                if (node == null || !node.refresh()) throw new IllegalStateException();
+                if (node == null || (firstSingle && (!ready() || unstableLayout())))
+                    throw new IllegalStateException();
+                // A Compose extra-data refresh already refreshes the whole node.
+                // Do not replace the node once without its tag and query it again.
+                boolean together = firstSingle && node.getAvailableExtraData().contains(EXTRA);
+                if (firstSingle) status(together ? 9 : 10);
+                if (together ? !node.refreshWithExtraData(EXTRA,new Bundle()) : !node.refresh())
+                    throw new IllegalStateException();
+                if (firstSingle) status(11);
                 String tag = node.getExtras().getString(EXTRA);
-                if (tag == null && node.getAvailableExtraData().contains(EXTRA)) {
+                if (!together && tag == null && node.getAvailableExtraData().contains(EXTRA)) {
                     if (!node.refreshWithExtraData(EXTRA,new Bundle())) throw new IllegalStateException();
                     tag = node.getExtras().getString(EXTRA);
                 }
@@ -1667,7 +1681,8 @@ final class TabProbe {
                 if (!MessageDigest.isEqual(fresh.id,target) || fresh.flags != p.items.get(pos).flags ||
                         SystemClock.elapsedRealtime() >= commitBy || !ready()) throw new IllegalStateException();
                 long sent = SystemClock.elapsedRealtime();
-                if (sent + DualWatch.Budget.POST >= end) throw new IllegalStateException();
+                if (sent + DualWatch.Budget.POST >= end || (firstSingle && unstableLayout()))
+                    throw new IllegalStateException();
                 stage = 4; // Burn before calling into Muse, even if the action throws or returns false.
                 try {
                     reason = "action_threw";
@@ -1748,7 +1763,7 @@ final class TabProbe {
                 }
                 if (stage == 3 && settlingSince >= 0) {
                     long delay = ColdStartGate.waitMillis(SystemClock.elapsedRealtime(),settlingSince,
-                            commitBy,end-DualWatch.Budget.POST,decor.isLayoutRequested() || !decor.isLaidOut());
+                            commitBy,end-DualWatch.Budget.POST,unstableLayout());
                     if (delay < 0) { fail("commit_timeout"); return; }
                     if (delay > 0) { schedule(delay); return; }
                     settlingSince = -1;
@@ -1786,6 +1801,8 @@ final class TabProbe {
                 final long walkStart = SystemClock.elapsedRealtime();
                 final long cpuStart = SystemClock.currentThreadTimeMillis();
                 checkDetail = 35;
+                boolean recheck = firstSingle && stage == 3;
+                if (recheck) status(5);
                 AccessibilityNodeInfo root = decor.createAccessibilityNodeInfo();
                 TabProbe p = new TabProbe(this::ready,end,root.getWindowId());
                 p.edgeGuard = this::edgeReady;
@@ -1793,6 +1810,7 @@ final class TabProbe {
                 p.chat = p.strict = true;
                 if (stage == 3) p.capture = target;
                 checkDetail = 36;
+                if (recheck) status(6);
                 root.setQueryFromAppProcessEnabled(decor,true);
                 int before = stage;
                 try {
@@ -1823,7 +1841,9 @@ final class TabProbe {
                         if (initialWindow != p.window) throw new IllegalStateException();
                     }
                     reason = "walk_failed";
+                    if (recheck) status(7);
                     p.walk(root,0);
+                    if (recheck) status(8);
                     DualWatch.walkTime(stage == 0 ? "initial" : stage == 1 ?
                             (checks == 0 ? "mid" : checks == 1 ? "late" : "end") :
                             stage == 3 ? "commit" : "post",SystemClock.elapsedRealtime()-walkStart,

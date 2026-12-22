@@ -42,7 +42,7 @@ public class BProcessManagerService implements ISystemService {
 
     public static BProcessManagerService sBProcessManagerService = new BProcessManagerService();
     private final Map<Integer, Map<String, ProcessRecord>> mProcessMap = new HashMap<>();
-    private final List<ProcessRecord> mPidsSelfLocked = new ArrayList<>();
+    private final List<ProcessRecord> mPidsSelfLocked = java.util.Collections.synchronizedList(new ArrayList<>());
     private final Object mProcessLock = new Object();
 
     public static BProcessManagerService get() {
@@ -68,7 +68,8 @@ public class BProcessManagerService implements ISystemService {
                         app.initLock.block();
                     }
                     if (app.bActivityThread != null) {
-                        return app;
+                        if (app.bActivityThread.asBinder().isBinderAlive()) return app;
+                        onProcessDie(app);
                     }
                 }
                 bpid = getUsingBPidL();
@@ -86,15 +87,18 @@ public class BProcessManagerService implements ISystemService {
             if (SpaceTrace.shortcuts() && MuseProcesses.isMain(app, userId))
                 app.museOwner = DualPause.ownerOf(userId);
 
-            bProcess.put(processName, app);
+
             mPidsSelfLocked.add(app);
 
             synchronized (mProcessMap) {
+                bProcess.put(processName, app);
                 mProcessMap.put(buid, bProcess);
             }
             if (!initAppProcessL(app)) {
                 
-                bProcess.remove(processName);
+                synchronized (mProcessMap) {
+                    MuseProcesses.removeExact(mProcessMap, buid, app);
+                }
                 mPidsSelfLocked.remove(app);
                 app = null;
             } else {
@@ -108,6 +112,7 @@ public class BProcessManagerService implements ISystemService {
         ActivityManager manager = (ActivityManager) BlackBoxCore.getContext().getSystemService(Context.ACTIVITY_SERVICE);
         List<ActivityManager.RunningAppProcessInfo> runningAppProcesses = manager.getRunningAppProcesses();
         Set<Integer> usingPs = new HashSet<>();
+        for (ProcessRecord r : mPidsSelfLocked) usingPs.add(r.bpid);
         for (ActivityManager.RunningAppProcessInfo runningAppProcess : runningAppProcesses) {
             int i = parseBPid(runningAppProcess.processName);
             usingPs.add(i);
@@ -162,29 +167,29 @@ public class BProcessManagerService implements ISystemService {
         if (appThread == null || !appThread.isBinderAlive()) {
             return false;
         }
-        attachClientL(record, appThread);
+        if (!attachClientL(record, appThread)) return false;
 
         createProc(record);
         return true;
     }
 
-    private void attachClientL(final ProcessRecord app, final IBinder appThread) {
+    private boolean attachClientL(final ProcessRecord app, final IBinder appThread) {
         IBActivityThread activityThread = IBActivityThread.Stub.asInterface(appThread);
         if (activityThread == null) {
             app.kill(NotificationChecks.Event.container_kill_attach);
-            return;
+            return false;
         }
         try {
             appThread.linkToDeath(new IBinder.DeathRecipient() {
                 @Override
                 public void binderDied() {
                     Log.d(TAG, "App Died: " + app.processName);
-                    appThread.unlinkToDeath(this, 0);
+                    // Binder has already unlinked this recipient.
                     onProcessDie(app);
                 }
             }, 0);
         } catch (RemoteException e) {
-            e.printStackTrace();
+            return false;
         }
         app.bActivityThread = activityThread;
         try {
@@ -193,6 +198,7 @@ public class BProcessManagerService implements ISystemService {
             e.printStackTrace();
         }
         app.initLock.open();
+        return appThread.isBinderAlive();
     }
 
     private void onNotificationProcessExit(ProcessRecord record) {
@@ -205,35 +211,22 @@ public class BProcessManagerService implements ISystemService {
 
     public void onProcessDie(ProcessRecord record) {
         synchronized (mProcessLock) {
-            // An already-dead diagnostic guest may have a recycled pid. Its map key includes
-            // the virtual user, whereas record.buid holds only the application id.
-            if (SpaceTrace.shortcuts() && MuseProcesses.isMain(record, record.userId)) {
-                synchronized (mProcessMap) {
-                    int key = BUserHandle.getUid(record.userId, record.buid);
-                    if (!MuseProcesses.removeExact(mProcessMap, key, record)) {
-                        mPidsSelfLocked.remove(record);
-                        return;
-                    }
-                }
-                mPidsSelfLocked.remove(record);
-                if (mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid)) removeProc(record);
-                Log.i("MuseAudit", "event=keep_process_died");
-                onNotificationProcessExit(record);
-                try { ExitDiagnostics.ended(record); } catch (RuntimeException | LinkageError ignored) {}
-                return;
+            // Death can arrive after a replacement has claimed a slot. Never
+            // signal the old pid, or remove another profile's mapping.
+            int key = BUserHandle.getUid(record.userId, record.buid);
+            boolean current;
+            synchronized (mProcessMap) {
+                current = MuseProcesses.removeExact(mProcessMap, key, record);
             }
-            record.kill(NotificationChecks.Event.container_kill_cleanup);
-            Map<String, ProcessRecord> process = mProcessMap.get(record.buid);
-            if (process != null) {
-                process.remove(record.processName);
-                if (process.isEmpty()) {
-                    mProcessMap.remove(record.buid);
-                }
-            }
-            mPidsSelfLocked.remove(record);
-
-            removeProc(record);
+            boolean tracked = mPidsSelfLocked.remove(record);
+            if ((current || tracked) && mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid))
+                removeProc(record);
+            if (!current) return;
             onNotificationProcessExit(record);
+            if (SpaceTrace.shortcuts() && MuseProcesses.isMain(record,record.userId)) {
+                Log.i("MuseAudit", "event=keep_process_died");
+                try { ExitDiagnostics.ended(record); } catch (RuntimeException | LinkageError ignored) {}
+            }
         }
     }
 
@@ -255,8 +248,11 @@ public class BProcessManagerService implements ISystemService {
                 int appId = BPackageManagerService.get().getAppId(packageName);
                 for (ProcessRecord processRecord : mPidsSelfLocked) {
                     int appId1 = BUserHandle.getAppId(processRecord.buid);
-                    if (appId == appId1) {
-                        mProcessMap.remove(processRecord.buid);
+                    if (appId == appId1 && packageName.equals(processRecord.getPackageName())) {
+                        synchronized (mProcessMap) {
+                            MuseProcesses.removeExact(mProcessMap,
+                                    BUserHandle.getUid(processRecord.userId, appId1), processRecord);
+                        }
                         tmp.remove(processRecord);
                         processRecord.kill(NotificationChecks.Event.container_kill_package);
                     }
@@ -270,14 +266,15 @@ public class BProcessManagerService implements ISystemService {
     public void killPackageAsUser(String packageName, int userId) {
         synchronized (mProcessLock) {
             int buid = BUserHandle.getUid(userId, BPackageManagerService.get().getAppId(packageName));
-            Map<String, ProcessRecord> process = mProcessMap.get(buid);
-            if (process == null)
-                return;
+            Map<String, ProcessRecord> process;
+            synchronized (mProcessMap) {
+                process = mProcessMap.remove(buid);
+            }
+            if (process == null) return;
             for (ProcessRecord value : process.values()) {
                 value.kill(NotificationChecks.Event.container_kill_profile);
                 mPidsSelfLocked.remove(value);
             }
-            mProcessMap.remove(buid);
         }
     }
 
@@ -305,6 +302,19 @@ public class BProcessManagerService implements ISystemService {
             return 0;
         }
         return callingProcess.userId;
+    }
+
+    boolean preparePushProcess(ProcessRecord sender, ProcessRecord main, String name) {
+        synchronized (mProcessLock) {
+            String pkg = MuseProcesses.PKG;
+            int user = main.userId;
+            if (sender.pid <= 0 || sender.pid != Binder.getCallingPid() || sender.userId != user ||
+                    findProcessRecord(sender.getPackageName(),sender.processName,user) != sender ||
+                    !PushReceiver.alive(sender) || !ownsMuse(main,user) || !DaemonService.holds(main)) return false;
+            ProcessRecord target = startProcessLocked(pkg,name,user,-1,sender.pid);
+            return PushReceiver.alive(target) && target.userId == user &&
+                    pkg.equals(target.getPackageName()) && name.equals(target.processName);
+        }
     }
 
     // Diagnostic daemon only. Never initialize an existing record via provider or app-thread IPC.

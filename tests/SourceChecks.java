@@ -1519,7 +1519,19 @@ public final class SourceChecks {
         else if(wrong)TabChecks.tree(g.window.decor,second);
         else if(kept||manual)TabChecks.tree(g.window.decor,MarkChecks.page(),wanted);
         else TabChecks.tree(g.window.decor,wanted);
+        boolean layout=mode.equals("singleBootLayout"),refused=mode.equals("singleBootRefused");
+        g.window.decor.inLayout=layout;
+        wanted.refuseTag=refused;
         DualWatch.event(g,1);DualWatch.event(g,2);
+        if(layout||refused){
+            android.os.Handler.advance(40000);
+            assert wanted.clicks==0 && second.clicks==0 && Activity.launched.size()==1;
+            assert records.load(host,7,p.target.action).valid(host);
+            if(refused)assert wanted.tagReads>0 && wanted.plainReads==0;
+            assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==0;
+            System.out.println("PASS retain original proof without selection "+mode);
+            return;
+        }
         if(manual){
             DualWatch.event(g,3);
             assert start(p.target).finished && AlertDialog.prompts==1;
@@ -1538,6 +1550,7 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(1300);
         assert wanted.clicks==(kept?0:1) && second.clicks==0:android.util.Log.events;
+        if(boot) assert wanted.plainReads==0 && wanted.tagReads>0:wanted.plainReads+"/"+wanted.tagReads;
         if(mode.equals("singleGuestDeath") || mode.equals("singleBootDeath")){
             Field map=SpaceSessions.class.getDeclaredField("sessions");map.setAccessible(true);
             Object session=((Map<?,?>)map.get(null)).get(p.target.action);

@@ -604,6 +604,18 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         }
     }
 
+    // Use the certificates collected from the installed virtual APK. The
+    // guest-facing PackageInfo may deliberately mirror the host's signatures.
+    public boolean hasInstalledSigner(String packageName, int userId, android.content.pm.Signature signer) {
+        if (signer == null || !sUserManager.exists(userId)) return false;
+        synchronized (mPackages) {
+            BPackageSettings ps = mPackages.get(packageName);
+            if (ps == null || !ps.getInstalled(userId) || ps.pkg == null) return false;
+            android.content.pm.Signature[] actual = ps.pkg.mSignatures;
+            return actual != null && actual.length == 1 && signer.equals(actual[0]);
+        }
+    }
+
     @Override
     public boolean isInstalled(String packageName, int userId) {
         if (!sUserManager.exists(userId)) return false;

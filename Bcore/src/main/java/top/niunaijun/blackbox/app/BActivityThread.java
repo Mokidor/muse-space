@@ -1202,16 +1202,17 @@ public class BActivityThread extends IBActivityThread.Stub {
                 BRBroadcastReceiver.get(mReceiver).setPendingResult(pendingResult);
                 NotificationChecks.delivery(intent.getAction(),false);
                 mReceiver.onReceive(baseContext, intent);
+                if (NotificationChecks.isPush(intent.getAction()))
+                    NotificationChecks.client(NotificationChecks.Client.push_receiver_return);
                 BroadcastReceiver.PendingResult finish = BRBroadcastReceiver.get(mReceiver).getPendingResult();
                 if (finish != null) {
                     finish.finish();
                 }
                 BlackBoxCore.getBActivityManager().finishBroadcast(data.data);
             } catch (Throwable throwable) {
-                throwable.printStackTrace();
-                Slog.e(TAG,
-                        "Error receiving broadcast " + intent
-                                + " in " + mReceiver);
+                if (NotificationChecks.isPush(intent.getAction()))
+                    NotificationChecks.client(NotificationChecks.Client.push_receiver_error);
+                else Slog.e(TAG,"Error receiving broadcast");
             }
         });
     }

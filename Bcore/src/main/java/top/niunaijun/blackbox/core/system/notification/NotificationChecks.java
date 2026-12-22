@@ -18,9 +18,12 @@ public final class NotificationChecks {
         space_claim, main_ended, exit_unknown, exit_crash, exit_native, exit_anr,
         exit_memory, exit_signal, exit_user, exit_self, exit_dependency, exit_other,
         binding_lost, retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
-        active, active_late, not_active, snapshot_unavailable, channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed
+        active, active_late, not_active, snapshot_unavailable, channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed,
+        native_main_thread, native_worker_thread, push_resolved, push_aux_ready, push_aux_failed,
+        push_main_missing, push_aux_missing, push_queued, push_unavailable, push_no_match,
+        route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent
     }
-    private static final int MAX = 32;
+    private static final int MAX = 64;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static final ArrayDeque<Entry> queued = new ArrayDeque<>();
     private static boolean writing;
@@ -192,7 +195,8 @@ public final class NotificationChecks {
     // single-writer. No Binder calls, message bodies, attributes or extras.
     public enum Client {
         activity_stopped, app_check_on, app_check_off, app_check_error,
-        push_receiver, push_service, notify_called, notify_ipc_error
+        push_receiver, push_service, notify_called, notify_ipc_error,
+        push_dynamic, push_bind, push_bound, push_bind_failed, push_receiver_return, push_receiver_error
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;
@@ -200,9 +204,12 @@ public final class NotificationChecks {
     public static void identify(String pkg, int process) {
         clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
     }
+    public static boolean isPush(String action) {
+        return "com.google.android.c2dm.intent.RECEIVE".equals(action) ||
+                "com.google.firebase.MESSAGING_EVENT".equals(action);
+    }
     public static void delivery(String action, boolean service) {
-        if ("com.google.android.c2dm.intent.RECEIVE".equals(action) ||
-                "com.google.firebase.MESSAGING_EVENT".equals(action))
+        if (isPush(action))
             client(service ? Client.push_service : Client.push_receiver);
     }
     public static void client(Client event) {
@@ -245,7 +252,7 @@ public final class NotificationChecks {
             StringBuilder result = new StringBuilder();
             Client[] events = Client.values();
             int count = 0;
-            for (int i=1; i<=CAP && count<16; i++) {
+            for (int i=1; i<=CAP && count<32; i++) {
                 long pos = 4L+16L*((CAP+at-i)%CAP);
                 if (data.length() < pos+16) continue;
                 data.seek(pos);

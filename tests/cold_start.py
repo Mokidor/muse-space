@@ -48,6 +48,13 @@ public class Frames {
     byte[] base=cat(header,blob(114,"SECRET".getBytes()),trace(4,"/system/libart.so"));
     byte[] ok=cat(base,trace(6,"/data/app/SECRET/libblackbox.so"));
     assert read(ok).equals("native_container");
+    var where=new top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event[1];
+    NativeSummary.read(new ByteArrayInputStream(ok),5,7,where);
+    assert where[0].name().equals("native_worker_thread");
+    NativeSummary.read(new ByteArrayInputStream(cat(new byte[]{40,5,48,5,56,7},trace(5,"/system/libart.so"))),5,7,where);
+    assert where[0].name().equals("native_main_thread");
+    NativeSummary.read(new ByteArrayInputStream(ok),5,6,where);
+    assert where[0]==null;
     assert read(cat(base,trace(6,"/system/libhwui.so"))).equals("native_graphics");
     assert read(cat(base,trace(6,"/data/app/SECRET/m.so"))).equals("native_app");
     assert read(base).equals("native_unavailable");

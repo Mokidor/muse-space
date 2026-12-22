@@ -23,7 +23,7 @@ classes={
 'top.niunaijun.blackbox.BlackBoxCore':'class BlackBoxCore { public static android.content.Context getContext(){return null;} }',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProcessName(int i){return null;}}',
 'top.niunaijun.blackbox.core.system.ProcessRecord':'class ProcessRecord { public int pid,userId,diagnosticNumber,bpid;public long recordCreated;}',
-'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){} public enum Event {native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
+'top.niunaijun.blackbox.core.system.notification.NotificationChecks':'class NotificationChecks{ public static int sig; public static void signal(int a,int b,int s){assert a==8 && b==7;sig=s;} public static void process(Event e,int a,int b){} public enum Event {native_app,native_system,native_graphics,native_container,native_runtime,native_unavailable,native_main_thread,native_worker_thread,native_other,exit_other,main_ended,exit_unknown,'+','.join('exit_'+e for e in sorted(set(events)))+'}}',
 'top.niunaijun.blackbox.core.system.ExitCases':'''class ExitCases {
  public static void main(String[] ignored){
     var c=new android.content.Context();
@@ -64,7 +64,8 @@ with tempfile.TemporaryDirectory() as t:
 
 # Exercise the production request site against a recording process API.
 manager=(base/'BProcessManagerService.java').read_text()
-for site in ('profile','package','cleanup','attach'):
+assert 'container_kill_cleanup' not in manager
+for site in ('profile','package','attach'):
  assert manager.count('.kill(NotificationChecks.Event.container_kill_'+site+')')==1
 assert '.kill()' not in manager
 pkg='top.niunaijun.blackbox.'

@@ -243,6 +243,9 @@ public final class NotificationTests {
         NotificationChecks.delivery("com.google.firebase.MESSAGING_EVENT",true);
         NotificationChecks.client(NotificationChecks.Client.activity_stopped);
         NotificationChecks.client(NotificationChecks.Client.app_check_on);
+        NotificationChecks.client(NotificationChecks.Client.push_dynamic);
+        NotificationChecks.client(NotificationChecks.Client.push_bind);
+        NotificationChecks.client(NotificationChecks.Client.push_bound);
         NotificationChecks.attempted();
         NotificationChecks.ipcFailed();
         for(int i=0;i<200;i++){
@@ -250,6 +253,7 @@ public final class NotificationTests {
             snapshot=NotificationChecks.diagnostics(ctx);
             if(snapshot.contains("P52 notify_ipc_error"))break;
         }
+        assert snapshot.contains("P52 push_dynamic") && snapshot.contains("P52 push_bind") && snapshot.contains("P52 push_bound");
         assert snapshot.contains("P52 push_receiver") && snapshot.contains("P52 push_service") &&
                 snapshot.contains("P52 activity_stopped") && snapshot.contains("P52 app_check_on") &&
                 snapshot.contains("P52 notify_called") && snapshot.contains("P52 notify_ipc_error") &&
@@ -353,9 +357,11 @@ public final class NotificationTests {
         f.svc.mode(0);f.keeper.resumed(stale);assert f.svc.count()==4;
         f.keeper.resumed(live);f.keeper.resumed(live);f.time.advance(300);
         assert f.svc.count()==5 && BProcessManagerService.p==live;
+        assert f.keeper.holds(live) && !f.keeper.holds(stale);
         var other=BProcessManagerService.p=new ProcessRecord(1);
         f.keeper.resumed(other);assert f.svc.count()==6;
         f.keeper.stop(1);f.keeper.resumed(other);f.time.advance(300);
+        assert !f.keeper.holds(live) && !f.keeper.holds(other);
         assert f.svc.count()==6;
         f.end();f.keeper.resumed(other);assert f.svc.count()==6;
         pass("real resume restores exhausted or replaced binding once, stop respected");
