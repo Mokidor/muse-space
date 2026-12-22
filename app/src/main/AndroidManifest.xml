@@ -27,6 +27,8 @@
         android:theme="@style/Theme.MuseSpace"
         android:enableOnBackInvokedCallback="true"
         tools:targetApi="n">
+        <service android:name=".view.main.DiagnosticJob" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <activity android:name=".view.main.HelpActivity" android:exported="false" />
         <activity android:name=".view.setting.SettingActivity" />
         <activity android:name=".view.gms.GmsManagerActivity" />

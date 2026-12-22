@@ -2080,11 +2080,33 @@ public final class SourceChecks {
     static void historyCase(String mode)throws Exception{
         var path=host.getNoBackupFilesDir().toPath().resolve("space-checks-v1");
         var show=SpaceSessions.class.getDeclaredMethod("checksForHelp");
-        if(mode.equals("historySeed")){
+        if(mode.equals("historyAliases")){
+            var note=SpaceSessions.class.getDeclaredMethod("note",String.class,String.class,int.class);
+            note.setAccessible(true);
+            String secret="https://example.invalid/Private?token=Sensitive";
+            note.invoke(extra,"launch",secret,28971);
+            note.invoke(extra,"verified",secret,28971);
+            note.invoke(extra,"task_missing",secret,50234);
+            note.invoke(extra,"resume","spaceSecret",28971);
+            note.invoke(extra,"x\nSecret",secret,28971);
+            String report=extra.reportForHelp();
+            assert report.contains("S1 launch") && report.contains("S1 verified") &&
+                report.contains("S2 task_missing") && report.contains("S3 resume"):report;
+            assert !report.contains("28971")&&!report.contains("50234")&&!report.contains("http")&&
+                !report.contains("Sensitive")&&!report.contains("Secret");
+            Class<?> h=Class.forName("top.niunaijun.blackboxa.view.main.ShortcutHistory");
+            Field worker=h.getDeclaredField("writer");worker.setAccessible(true);
+            ((java.util.concurrent.ExecutorService)worker.get(null)).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+            String bytes=new String(java.nio.file.Files.readAllBytes(path),java.nio.charset.StandardCharsets.ISO_8859_1);
+            assert !bytes.contains("Secret")&&!bytes.contains("Sensitive")&&!bytes.contains("http");
+        }else if(mode.equals("historyReadAliases")){
+            String report=extra.reportForHelp();
+            assert report.contains("Earlier process") && report.contains("S2 task_missing") && report.contains("S3 resume"):report;
+        }else if(mode.equals("historySeed")){
             var note=SpaceSessions.class.getDeclaredMethod("note",String.class);
             note.setAccessible(true);
             note.invoke(extra,"already_opening");
-            for(int k=0;k<11;k++)note.invoke(extra,"resume");
+            for(int k=0;k<31;k++)note.invoke(extra,"resume");
             note.invoke(extra,"verified");
             note.invoke(extra,"https://unrecorded.invalid/?x=Secret");
             note.invoke(extra,"unknown_string");
@@ -2105,7 +2127,7 @@ public final class SourceChecks {
             assert extra.recentChecks().equals("No checks in this process.");
             if(mode.equals("historyRead")){
                 assert view.startsWith("Earlier process") && view.contains("verified") && view.contains("Current process");
-                assert view.lines().filter("resume"::equals).count()==11;
+                assert view.lines().filter("resume"::equals).count()==31;
             }else assert view.equals(extra.recentChecks()):view;
             assert Activity.launched.isEmpty() && am.moved.isEmpty();
         }

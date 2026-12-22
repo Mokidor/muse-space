@@ -863,24 +863,36 @@ public final class DualWatch {
             Activity a = owner == null ? null : owner.get();
             IBinder challenge = request.getData().getBinder("exitChallenge");
             if (challenge != null) {
-                // The root can finish after STOP, when Android already returns
-                // -1 for getTaskId and the final lifecycle event cannot find us.
-                // Confirm only an actual finish of the original tracked owner.
-                boolean missedFinish = stopped && !resumed && active.get(id) == this &&
+                // Use one task snapshot. The stopped owner can be destroyed
+                // before its task id disappears. Only accept the original id
+                // or a detached token. The host must still rule out a live
+                // document by both id and key before creating a replacement.
+                boolean missedFinish = false;
+                if (stopped && !resumed && active.get(id) == this &&
                         a != null && !a.isChangingConfigurations() &&
-                        (a.isFinishing() || (a.isDestroyed() && !starting && !interrupted &&
-                                a.getTaskId() == -1)) &&
-                        (a.getTaskId() == id || a.getTaskId() == -1) && DualLife.current() != null;
-                boolean ended = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
-                        id >= 0 && (missedFinish || (finishedTask == id && finishedLife != null &&
-                        finishedLife.equals(DualLife.current()) && !active.containsKey(id))) &&
-                        request.arg2 == BActivityThread.getUserId() &&
+                        (a.isFinishing() || (a.isDestroyed() && !starting && !interrupted))) {
+                    int observed = a.getTaskId();
+                    missedFinish = (observed == id || observed == -1) && DualLife.current() != null;
+                }
+                boolean sameEndpoint = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
+                        id >= 0 && request.arg2 == BActivityThread.getUserId() &&
                         "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
                         document != null && document.startsWith("ms-space-") &&
                         document.equals(request.getData().getString("key")) &&
                         process == request.getData().getBinder("process") &&
                         instance == request.getData().getBinder("instance");
+                boolean ended = sameEndpoint && (missedFinish ||
+                        (finishedTask == id && finishedLife != null &&
+                        finishedLife.equals(DualLife.current()) && !active.containsKey(id)));
                 Message result = message(id, LOST);
+                // Negative replies carry a separate receipt. It is never an exit proof.
+                if (sameEndpoint && !ended) {
+                    int status = active.get(id) != this ? 1 : a == null ? 2 :
+                            a.isChangingConfigurations() ? 3 : a.isDestroyed() ? 4 :
+                            resumed ? 5 : starting ? 6 : interrupted ? 7 : stopped ? 8 : 9;
+                    result.getData().putInt("exitStatus",status);
+                    result.getData().putBinder("exitReceipt",challenge);
+                }
                 if (ended) {
                     if (missedFinish) {
                         finishedLife = DualLife.current();

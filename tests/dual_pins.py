@@ -1634,6 +1634,9 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        aliases_folder=t/"aliases";aliases_folder.mkdir()
+        for case in ("historyAliases","historyReadAliases"):
+            run_source(aliases_folder,case,"SourceChecks")
         log_folder=t/"history";log_folder.mkdir()
         for mode in ("historySeed","historyRead","historyExpired","historyCorrupt"):
             run_source(log_folder,mode,"SourceChecks")

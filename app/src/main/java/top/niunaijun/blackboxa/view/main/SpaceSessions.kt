@@ -40,11 +40,12 @@ internal object SpaceSessions {
     // Main looper only. A fixed vocabulary, with no titles, URIs, IDs,
     // account details or wall-clock timestamps. Help has a separate bounded history.
     private val events = java.util.ArrayDeque<String>()
-    private fun note(code: String) {
+    private fun note(code: String) = note(code,null,-1)
+    private fun note(code: String, source: String?, user: Int) {
         if (!ShortcutHistory.accepts(code)) return
         if (events.size == 12) events.removeFirst()
         events.addLast(code)
-        runCatching { ShortcutHistory.record(code) }
+        runCatching { ShortcutHistory.record(code,source,user) }
         android.util.Log.i("MuseDual","event=space_" + code)
     }
     fun recentChecks(): String = events.joinToString("\n").ifEmpty { "No checks in this process." }
@@ -54,6 +55,8 @@ internal object SpaceSessions {
         if (past.isEmpty()) recentChecks()
         else "Earlier process\n$past\n\nCurrent process\n" + recentChecks()
     }.getOrElse { recentChecks() }
+
+    fun reportForHelp(): String = ShortcutHistory.report()
 
     private var previousHint: Toast? = null
     fun dismissHint() {
@@ -66,10 +69,10 @@ internal object SpaceSessions {
         // Repeated taps while this exact document is still launching
         // cannot safely create a second instance or reset its deadline.
         if (old.source == source && old.user == user && old.state.pending()) {
-            note("already_opening")
+            note("already_opening",source,user)
             return false
         }
-        note("superseded")
+        note("superseded",old.source,old.user)
         old.finish(false)
         return idle()
     }
@@ -100,6 +103,8 @@ internal object SpaceSessions {
     }
 
     private class Session(val source: String, val user: Int) {
+        private fun note(code: String) = SpaceSessions.note(code,source,user)
+        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user) } }
         var predecessor: SessionRecovery.InProcess? = null
         var failedFirst = false
         // Suppresses only a redundant setup prompt for the exact live page.
@@ -344,10 +349,14 @@ internal object SpaceSessions {
     // a finish missed by a dead observer. Absence from recents is insufficient.
     @RequiresApi(34)
     private suspend fun finished(host: Context, s: Session, b: DualBinding): SessionRecovery.InProcess? {
-        val saved = SessionRecovery.load(host,s.user,s.source) ?: return null
-        if (!saved.matches(b)) return null
+        val saved = SessionRecovery.load(host,s.user,s.source)
+        if (saved == null || !saved.matches(b)) {
+            s.detail(if (saved == null) "record_missing" else "record_mismatch")
+            return null
+        }
         val challenge = Binder()
         val answer = CompletableDeferred<Boolean>()
+        var refusal = "exit_rejected"
         val request = Message.obtain(null,DualWatch.CHECK,b.task,b.user)
         request.data.apply {
             putBinder("exitChallenge",challenge)
@@ -356,6 +365,22 @@ internal object SpaceSessions {
             putString("key",b.key)
         }
         request.replyTo = Messenger(Handler(Looper.getMainLooper()) { m ->
+            if (!answer.isCompleted && m.what == DualWatch.LOST &&
+                m.data.getBinder("exitReceipt") === challenge &&
+                b.confirms(m.arg1,m.arg2,m.data.getBinder("process"),m.data.getBinder("instance"))) {
+                refusal = when (m.data.getInt("exitStatus",0)) {
+                    1 -> "owner_replaced"
+                    2 -> "owner_gone"
+                    3 -> "config_change"
+                    4 -> "destroyed_unconfirmed"
+                    5 -> "owner_resumed"
+                    6 -> "owner_starting"
+                    7 -> "owner_interrupted"
+                    8 -> "owner_stopped"
+                    9 -> "owner_not_stopped"
+                    else -> "exit_rejected"
+                }
+            }
             answer.complete(m.what == DualWatch.LOST && m.data.getBinder("exitChallenge") === challenge &&
                 m.data.getString("endedKey") == b.key && m.data.getString("endedLife") == saved.life &&
                 b.confirms(m.arg1,m.arg2,m.data.getBinder("process"),m.data.getBinder("instance")))
@@ -363,7 +388,12 @@ internal object SpaceSessions {
         })
         try {
             Messenger(b.instance as IBinder).send(request)
-            if (withTimeoutOrNull(650) { answer.await() } != true) return null
+            val result = withTimeoutOrNull(650) { answer.await() }
+            if (result != true) {
+                s.detail(if (result == null) "exit_timeout" else refusal)
+                return null
+            }
+            s.detail("exit_proved")
         } finally { answer.cancel() }
         return SessionRecovery.InProcess(saved,b.process as IBinder,b.instance as IBinder,b.task,b.key,true)
     }
@@ -371,6 +401,7 @@ internal object SpaceSessions {
     // The service only hands off a session after its former observer died.
     // The guest must acknowledge the replacement and original document key.
     suspend fun resume(host: DualEntryActivity, source: String, user: Int, ready: () -> Boolean): Boolean {
+        fun note(code: String) = SpaceSessions.note(code,source,user)
         var current = sessions[source]
         if (current != null && !current.live() && !current.state.pending()) {
             current.discard()
@@ -485,6 +516,7 @@ internal object SpaceSessions {
         }
         var available = s.task(host) != null
         if (!available && Build.VERSION.SDK_INT >= 34) {
+            s.detail(if (rejoin) "rejoin_check" else "local_check")
             // Only the failure path waits for Android to finish publishing
             // the task. Never keep a task handle across a suspension.
             for (ms in longArrayOf(55,95,150)) {
@@ -493,6 +525,7 @@ internal object SpaceSessions {
                 if (!valid() || s.state.phase != Phase.BACKGROUND || !s.live()) break
                 if (s.task(host) != null) {
                     available = true
+                    s.detail("task_recovered")
                     android.util.Log.i("MuseDual","event=task_recovered")
                     break
                 }
@@ -514,12 +547,14 @@ internal object SpaceSessions {
                     create(host,source,user,ready,exit)
                     return true
                 }
+                if (exit != null) s.detail("rebuild_blocked")
                 // The guest exchange may span a late Android task update.
                 // A fresh snapshot still has to pass every original check.
                 if (recovered == null && valid() && idle()) available = s.task(host) != null
             }
         }
         if (!available || !valid()) {
+            if (!s.live()) s.detail("endpoint_dead")
             note(s.taskFailure)
             note("task_unverified")
             if (ready()) hint(host,"Could not verify the original task. Check your recent apps.")
@@ -690,7 +725,7 @@ internal object SpaceSessions {
 // Best-effort local diagnostics, not consulted by any routing decision.
 // File access happens on the writer, except for an explicit Help request.
 private object ShortcutHistory {
-    private const val KEEP = 12
+    private const val KEEP = 32
     private const val DAY = 86400000L
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { job ->
         Thread(job,"SpaceCheckLog").apply { isDaemon = true }
@@ -702,6 +737,10 @@ private object ShortcutHistory {
     private val current = java.util.ArrayDeque<Pair<Long,String>>()
     // Never pass arbitrary values from a guest to disk, Help or logcat.
     private val vocabulary = setOf(
+        "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",
+        "owner_resumed", "owner_starting", "owner_interrupted", "owner_stopped", "owner_not_stopped",
+        "record_missing", "record_mismatch", "exit_rejected", "exit_timeout", "exit_proved",
+        "local_check", "rejoin_check", "task_recovered", "rebuild_blocked", "endpoint_dead",
         "after_scan", "already_opening", "attach_changed", "attach_timeout", "begin_error",
         "begin_expired", "begin_invalid", "begin_pending", "begin_rejected", "begin_send_failed",
         "begin_setup", "callback_changed", "callback_missing", "commit_invalid", "commit_pending",
@@ -728,10 +767,26 @@ private object ShortcutHistory {
     private fun file() = android.util.AtomicFile(java.io.File(
         BlackBoxCore.getContext().noBackupFilesDir,"space-checks-v1"))
 
-    @Synchronized fun record(code: String) {
+    // Short labels are local to this host process. Never serialize the map.
+    private val aliases = mutableMapOf<Pair<Int,String>,Int>()
+    private val liveRows = java.util.ArrayDeque<Pair<Long,String>>()
+    private fun allowedRow(row: String): Boolean {
+        if (accepts(row)) return true // 447 and non-icon events
+        val label = row.substringBefore(' ')
+        return label.matches(Regex("S([1-9]|[1-5][0-9]|6[0-4])")) &&
+            row.contains(' ') && accepts(row.substringAfter(' '))
+    }
+    @Synchronized fun record(code: String, source: String?, user: Int) {
         if (!accepts(code)) return
         if (pending.size >= KEEP) pending.removeFirst()
-        pending.addLast(System.currentTimeMillis() to code)
+        val tag = if (source == null) null else {
+            val key = user to source
+            aliases[key] ?: if (aliases.size >= 64) null else (aliases.size+1).also { aliases[key] = it }
+        }
+        val row = System.currentTimeMillis() to (if (tag == null) code else "S$tag $code")
+        if (liveRows.size >= KEEP) liveRows.removeFirst()
+        liveRows.addLast(row)
+        pending.addLast(row)
         if (writing) return
         writing = true
         try { writer.execute { flush() } } catch (_: Exception) { writing = false }
@@ -742,14 +797,14 @@ private object ShortcutHistory {
         prior?.let { return it }
         val rows = runCatching {
             val f = file()
-            require(f.baseFile.length() <= 1024)
+            require(f.baseFile.length() <= 4096)
             java.io.DataInputStream(f.openRead()).use { stream ->
                 val size = stream.readInt()
                 require(size in 0..KEEP)
                 List(size) {
                     val time = stream.readLong()
                     val code = stream.readUTF()
-                    require(time > 0 && accepts(code))
+                    require(time > 0 && allowedRow(code))
                     time to code
                 }.also { require(stream.read() == -1) }
             }
@@ -761,6 +816,20 @@ private object ShortcutHistory {
     fun earlier(): String = synchronized(diskLock) {
         val now = System.currentTimeMillis()
         previous().filter { now-it.first in 0L..DAY }.joinToString("\n") { it.second }
+    }
+
+    // Do disk I/O only on the caller's worker thread. Never hold the record
+    // lock while waiting for the writer. Include events pending an async flush.
+    fun report(): String {
+        val before = synchronized(diskLock) { previous() }
+        val live = synchronized(this) { liveRows.toList() }
+        val now = System.currentTimeMillis()
+        fun lines(rows: List<Pair<Long,String>>) = rows.filter {
+            now-it.first in 0L..DAY && allowedRow(it.second)
+        }.joinToString("\n") { "${(now-it.first)/60000}m  ${it.second}" }
+        val old = lines(before)
+        val latest = lines(live).ifEmpty { "No recent checks" }
+        return (if (old.isEmpty()) "" else "Earlier process\n$old\n\n") + "Current process\n$latest"
     }
 
     private fun flush() {
