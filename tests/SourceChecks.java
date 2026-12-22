@@ -825,15 +825,32 @@ public final class SourceChecks {
                         }
                         if(mode.endsWith("FastForeign")) tabs(g,0,5);
                         int reads=v.queries.size();
+                        // Android queues BEGIN on the guest Looper. Finish
+                        // the synchronous resume stack before delivering it.
+                        boolean queuedBegin=mode.contains("FastDelegate") || mode.endsWith("FastSwapped");
+                        if (queuedBegin) android.os.Messenger.beginDelay=1;
                         DualWatch.event(g,2);
+                        if (mode.endsWith("FastDelegate") || mode.endsWith("FastSwapped") ||
+                                mode.endsWith("FastDelegateInput")) {
+                            if (mode.endsWith("FastDelegateInput"))
+                                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                            var cb=mode.endsWith("FastSwapped")?new android.view.Window.Callback(){}:g.window.base;
+                            g.window.setCallback(cb);
+                            DualWatch.afterResume(g);
+                            if (!mode.endsWith("FastDelegate")) {
+                                android.os.Handler.advance(31000);
+                                assert g.window.getCallback()==cb && g.backs.pending==null;
+                                System.out.println("PASS veto replaced or interrupted warm guard "+mode);return;
+                            }
+                        }
                         if(mode.endsWith("FastWrapped"))
                             g.window.setCallback(new androidx.appcompat.view.WindowCallbackWrapper(g.window.getCallback()));
-                        android.os.Handler.advance(16);
+                        android.os.Handler.advance(queuedBegin?17:16);
                         if(mode.endsWith("FastToken") || mode.endsWith("FastOrder") || mode.endsWith("FastForeign")){
                             android.os.Handler.advance(9000);
                             assert g.backs.pending==null && g.parked==1;
                         }else{
-                            assert v.queries.size()==reads+1 && v.overlay.cover==null;
+                            assert v.queries.size()==reads+1 && v.overlay.cover==null:extra.recentChecks()+android.util.Log.events;
                             assert g.backs.pending!=null:"visible parked page lacks immediate Back";
                             var quick=g.backs.pending;
                             int delay=mode.endsWith("200")?200:mode.endsWith("500")?500:
@@ -1012,7 +1029,26 @@ public final class SourceChecks {
                     return;
                 }
                 for(int round=0;round<3;round++){
-                    if(mode.equals("extraExitDetached") && round==0){
+                    if (mode.equals("extraExitRemoved") || mode.equals("extraExitRemovedKnown") ||
+                            mode.equals("extraExitRemovedPresent") || mode.equals("extraExitRecreate") ||
+                            mode.equals("extraExitStranger") || mode.equals("extraExitMissingLive")) {
+                        DualWatch.event(g,3);
+                        if (mode.endsWith("Stranger")) {
+                            var other = new AuraMainActivity(); other.task=-1; other.dead=true;
+                            DualWatch.destroyed(other);
+                        } else if (!mode.endsWith("MissingLive")) {
+                            if (!mode.endsWith("Known")) g.task=-1;
+                            g.dead=true;
+                            g.changing=mode.endsWith("Recreate");
+                            DualWatch.destroyed(g);
+                        }
+                        if (!mode.endsWith("Present")) am.tasks.remove(card);
+                        if (!mode.equals("extraExitRemoved") && !mode.endsWith("Known")) {
+                            int launches=Activity.launched.size();
+                            assert start(pin).finished && Activity.launched.size()==launches && am.moved.isEmpty();
+                            System.out.println("PASS reject ambiguous removal "+mode); return;
+                        }
+                    }else if(mode.equals("extraExitDetached") && round==0){
                         DualWatch.event(g,3);
                         g.finish();g.task=-1;
                         DualWatch.destroyed(g);
@@ -1527,7 +1563,63 @@ public final class SourceChecks {
 
     // A legacy A/B pair in one profile must neither block nor supply a
     // document in another profile. Reuse IDs, titles, URIs and tab names.
+    // Three Spaces in one profile plus a single Space in a second profile.
+    // Swipe away all four, reopen, then remove only the fourth and reverse.
+    static void removalRound() throws Exception {
+        MarkChecks.setup();
+        var icons=new ShortcutInfo[4];
+        var roots=new AuraMainActivity[4];
+        int[] slots={0,1,0,2};
+        for(int i=0;i<4;i++){
+            BActivityThread.user=i==2?7:8;
+            var src=new AuraMainActivity();src.task=31+i;DualWatch.event(src,2);
+            tabs(src,slots[i],i==2?1:3);
+            var icon=icons[i]=request(slots[i],false);
+            pins.saved.put(icon.id,icon);DualWatch.paused(src);
+        }
+        assert pins.saved.size()==4;
+        int id=92;
+        for(int round=0;round<3;round++){
+            if(round>0){
+                for(int i=3;i>=(round==1?0:3);i--){
+                    BActivityThread.user=i==2?7:8;
+                    var root=roots[i];
+                    int old=root.task;
+                    am.tasks.removeIf(card->card.info.taskId==old);
+                    root.dead=true;
+                    if((i&1)==0 || round==2)root.task=-1;
+                    DualWatch.destroyed(root);roots[i]=null;
+                }
+            }
+            for(int i:round==2?new int[]{3,2,1,0}:new int[]{0,1,2,3}){
+                int user=BActivityThread.user=i==2?7:8;
+                int n=Activity.launched.size(),target=slots[i],count=i==2?1:3;
+                assert start(icons[i].target).finished && AlertDialog.prompts==0;
+                if(roots[i]!=null){
+                    assert n==Activity.launched.size() && am.moved.get(am.moved.size()-1)==roots[i].task;
+                    DualWatch.event(roots[i],2);
+                }else{
+                    assert Activity.launched.size()==n+1:round+"/"+i+" "+extra.recentChecks();
+                    var doc=Activity.launched.get(n);
+                    var root=roots[i]=new AuraMainActivity();root.task=id++;
+                    var card=am.new AppTask();card.info.taskId=root.task;card.info.baseIntent=doc;am.tasks.add(card);
+                    DualWatch.attach(root.task,BlackBoxCore.observer,doc.key,true);
+                    var nodes=tabs(root,-1,count);
+                    DualWatch.event(root,1);DualWatch.event(root,2);android.os.Handler.advance(1350);
+                    for(int k=0;k<count;k++)assert nodes[k].clicks==(target==k?1:0):extra.recentChecks();
+                    tabs(root,target,count);
+                }
+                android.os.Handler.advance(12000);
+                assert extra.idle() && records.load(host,user,icons[i].target.action)!=null;
+                DualWatch.event(roots[i],3);
+            }
+        }
+        assert am.moved.size()==3 && Activity.launched.size()==9 && android.view.accessibility.AccessibilityNodeInfo.total==9;
+        System.out.println("PASS remove four cards, reopen 3+1 Spaces, remove last again and reverse order");
+    }
+
     static void growing(String mode)throws Exception{
+        if(mode.equals("growthRemoval")){removalRound();return;}
         MarkChecks.setup();
         boolean boot=mode.equals("growthBoot");
         boolean legacy=!mode.equals("growthClean");

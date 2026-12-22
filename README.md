@@ -1,6 +1,6 @@
 # Muse Space
 
-> **1.3.15 (445) 候选源码**　请从当前目录打包，详见 [打包、后台任务恢复与通知检查](RELEASE-1.3.15.md)。下文的设备实测描述属于上游版本。此候选尚未在手机验证。
+> **1.3.16 (446) 候选源码**　请从当前目录打包，详见 [打包、后台任务恢复与通知检查](RELEASE-1.3.16.md)。下文的设备实测描述属于上游版本。此候选尚未在手机验证。
 
 A lightweight, minimal-permission, open-source Android virtual container tailored for running **multiple isolated native instances of Meta Muse (`com.facebook.aura`)** simultaneously on a single non-root Android device — verified on **Samsung Galaxy Z Fold6 (Android 17 / One UI 9)**.
 
@@ -55,14 +55,14 @@ Only the minimal permissions required to run Muse inside isolated spaces are dec
 
 ### Commands
 ```bash
-unzip MuseSpace-1.3.15-source.zip
+unzip MuseSpace-1.3.16-source.zip
 cd muse-space
 ./gradlew :app:assembleRelease
 ```
 
 ### Signing
 
-The release task builds an unsigned APK. Use the original release environment for upgrade signing. See [release instructions](RELEASE-1.3.15.md).
+The release task builds an unsigned APK. Use the original release environment for upgrade signing. See [release instructions](RELEASE-1.3.16.md).
 
 ---
 

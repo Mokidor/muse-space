@@ -214,6 +214,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     public synchronized void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId) {
         ProcessRecord process = caller(userId);
         if (process == null) return;
+        record(Event.received,userId);
         String pkg = process.getPackageName();
         try {
             if (Build.VERSION.SDK_INT >= 24 && !mRealNotificationManager.areNotificationsEnabled()) {
@@ -309,8 +310,8 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         try {
             String key = NotificationRoute.tag(pkg,userId,tag);
             mRealNotificationManager.cancel(key,id);
-            getNotificationRecord(pkg,userId).recent.remove(Pair.create(key,id));
-            record(Event.cancelled,userId);
+            boolean submittedHere = getNotificationRecord(pkg,userId).recent.remove(Pair.create(key,id));
+            record(submittedHere ? Event.cancel_after_submit : Event.cancelled,userId);
         } catch (RuntimeException failure) { record(Event.cancel_failed,userId); }
     }
 

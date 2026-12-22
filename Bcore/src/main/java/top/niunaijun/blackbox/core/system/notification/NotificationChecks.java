@@ -14,7 +14,7 @@ public final class NotificationChecks {
         resume_bind, resume_bound, daemon_started, foreground_failed, daemon_stopped, no_profiles, process_unavailable,
         init_failed, bind_declined, bind_timeout, bind_invalid, bound, disconnected,
         retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
-        channel_blocked, channel_failed, submitted, submit_failed, cancelled, cleared, cancel_failed
+        channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed
     }
     private static final int MAX = 16;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -36,7 +36,8 @@ public final class NotificationChecks {
     // request of each kind, including pending writes and history from 1.3.13.
     // Failures and delivery events retain their individual chronology.
     private static void append(ArrayDeque<Entry> entries, Entry entry) {
-        if (entry.event == Event.cancelled || entry.event == Event.cleared || entry.event == Event.resume_bound)
+        if (entry.event == Event.cancelled || entry.event == Event.cleared || entry.event == Event.resume_bound ||
+                entry.event == Event.cancel_after_submit)
             entries.removeIf(old -> old.event == entry.event && (old.alias.isEmpty() || old.alias.equals(entry.alias)));
         if (entries.size() == MAX) entries.removeFirst();
         entries.addLast(entry);
@@ -106,6 +107,17 @@ public final class NotificationChecks {
         return new File(context.getNoBackupFilesDir(),"notification-ipc-failure");
     }
 
+    // Guest-side timestamp only. No notification fields or user identity.
+    // Separate from the server writer so even a dead binder leaves evidence.
+    private static File attemptFile(Context context) {
+        return new File(context.getNoBackupFilesDir(),"notification-last-attempt");
+    }
+    public static void attempted() {
+        try (FileOutputStream out = new FileOutputStream(attemptFile(BlackBoxCore.getContext()))) {
+            out.write(1);
+        } catch (Exception ignored) { }
+    }
+
     public static void ipcFailed() {
         try (FileOutputStream out = new FileOutputStream(ipcFile(BlackBoxCore.getContext()))) {
             out.write(1);
@@ -132,6 +144,9 @@ public final class NotificationChecks {
                     e.event == Event.cleared ? "clear_requested" : e.event.name());
             if (!e.alias.isEmpty()) text.append(" · ").append(e.alias);
         }
+        long attempt = attemptFile(context).lastModified()/60000L;
+        if (attempt > 0 && attempt <= now && attempt >= now-1440)
+            text.insert(0,"Last app request (any profile) " + (now-attempt) + "m ago\n\n");
         return text.length() == 0 ? "No recent events" : text.toString();
     }
 }

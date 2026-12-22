@@ -445,6 +445,21 @@ public final class DualWatch {
     // Called only on the main thread, after the container resume callbacks.
     public static void afterResume(Activity a) {
         for (DualWatch w : active.values()) {
+            // Still inside the same instrumentation resume call. Some
+            // lifecycle callbacks restore the exact pre-resume delegate.
+            // Keep the original guard, deadline and touch veto. Never install
+            // a new guard from an asynchronous BEGIN or over a foreign callback.
+            InputGuard g = w.guard;
+            if (g != null && g.parkedResume != null && !g.newRoot && g.entrance != null &&
+                    w.resumed && !w.consumed && w.resume == g.ticket && w.owner != null &&
+                    w.owner.get() == a && w.guardStop == 0 && !w.interrupted &&
+                    g.delegate != null && g.sameWindow(a) && g.original.getCallback() == g.delegate &&
+                    !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations()) {
+                try {
+                    g.original.setCallback(g);
+                    Log.i("MuseDual", "event=resume_delegate_restored");
+                } catch (RuntimeException ignored) { w.releaseGuard(); }
+            }
             if (w.measureResume && w.owner != null && w.owner.get() == a) {
                 w.resumePoint("resume_exit");
                 // Passive main-queue witness only. No activity reference,
@@ -514,6 +529,20 @@ public final class DualWatch {
         if (active.isEmpty()) return;
         try {
             int id = a.getTaskId();
+            // On removal from Recents Android may detach the token before
+            // onDestroy. Resolve only the very same stopped root while it is
+            // still strongly reachable in the callback, never by package.
+            if (destroying && id == -1 && android.os.Build.VERSION.SDK_INT >= 34 &&
+                    !a.isChangingConfigurations() && (a.isFinishing() || a.isDestroyed())) {
+                for (java.util.Map.Entry<Integer,DualWatch> entry : active.entrySet()) {
+                    DualWatch candidate = entry.getValue();
+                    if (!candidate.stopped || candidate.resumed || candidate.owner == null ||
+                            candidate.owner.get() != a || candidate.document == null ||
+                            !candidate.document.startsWith("ms-space-")) continue;
+                    if (id != -1) return;
+                    id = entry.getKey();
+                }
+            }
             DualWatch w = active.get(id);
             if (w == null) return;
             // A new intent interrupts navigation but does not itself destroy a
@@ -533,9 +562,14 @@ public final class DualWatch {
             }
             if (phase == STOPPED || phase == RESUMED) w.starting = false;
             // LOST also means new intent, replacement or configuration change.
-            // Only the tracked root's actual finish may attest its departure.
+            // A system removal may destroy the stopped instance without
+            // setting isFinishing. Never infer this from LOST or absence.
+            // The host must still verify the signed binding and prove both
+            // the document key and the original task number have disappeared.
+            boolean destroyedRoot = destroying && w.stopped && !w.resumed &&
+                    a.isDestroyed() && android.os.Build.VERSION.SDK_INT >= 34;
             boolean ending = (phase == STOPPED || phase == LOST) && w.owner != null &&
-                    w.owner.get() == a && a.isFinishing() && !a.isChangingConfigurations() &&
+                    w.owner.get() == a && (a.isFinishing() || destroyedRoot) && !a.isChangingConfigurations() &&
                     w.document != null && w.document.startsWith("ms-space-");
             if (phase == CREATED && w.owner == null && a.isTaskRoot()
                     && a.getClass().getName().endsWith(".AuraMainActivity")) {

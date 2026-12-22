@@ -78,6 +78,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
     }
 
     public void enqueueNotificationWithTag(int id, String tag, Notification notification) {
+        NotificationChecks.attempted();
         try {
             IBNotificationManagerService service = getService();
             // The shared manager can return null during its cooldown after

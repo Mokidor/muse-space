@@ -197,6 +197,7 @@ internal object SpaceSessions {
                 val old = predecessor ?: return
                 if (!old.ended || old.process !== state.process || !old.valid(app)) return
             }
+            note("root_ended")
             exits[source] = SessionRecovery.InProcess(saved,state.process as IBinder,
                 state.instance as IBinder,state.task,key,true)
         }
@@ -389,6 +390,7 @@ internal object SpaceSessions {
                     hint(host,"Could not verify the previous task. Try again or choose Reset shortcut in Muse Space.")
                     return true
                 }
+                if (next is SessionRecovery.InProcess) note("reopen_ended")
                 create(host,source,user,ready,next)
                 return true
             }

@@ -52,6 +52,14 @@ public final class NotificationTests {
         assert nm.rows.size()==2;
         server.cancelNotificationWithTag(23,"A",1);
         assert nm.rows.size()==1;
+        for (int i=0;i<150;i++) {
+            Thread.sleep(10);
+            history=NotificationChecks.recent(ctx);
+            if (history.contains("cancel_after_submit")) break;
+        }
+        assert history.contains("received") && history.contains("submitted") &&
+            history.contains("cancel_after_submit") && history.contains("cancel_requested"):history;
+        pass("separate absent cancel, known submit and caller receipt");
         pass("tag update and exact cancellation");
         for (String tag : new String[]{null,"","secret","SECRET"}) server.enqueueNotificationWithTag(23,tag,new Notification(),1);
         assert nm.rows.size()==5;
@@ -134,6 +142,8 @@ public final class NotificationTests {
         client.enqueueNotificationWithTag(417,"private",new Notification());
         assert nm.rows.size()==size+1;
         assert !NotificationChecks.recent(ctx).contains("private");
+        assert NotificationChecks.recent(ctx).contains("Last app request (any profile)");
+        pass("guest entry marker even when server is missing");
         pass("missing IPC diagnostic and one pre-send reacquisition");
 
     }
