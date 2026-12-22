@@ -27,10 +27,24 @@ stubs={
 'top.niunaijun.blackbox.app.BActivityThread':'''class BActivityThread {
  public static String pkg="com.facebook.aura"; public static String getAppPackageName(){return pkg;}
 }''',
+'android.content.ClipData':'''class ClipData {
+ public int count=1; public Item item=new Item();
+ public int getItemCount(){return count;} public Item getItemAt(int i){return item;}
+ public static class Item {
+  public Intent getIntent(){return null;} public String getText(){return null;}
+  public String getHtmlText(){return null;}public Item getUri(){return this;}
+  public String getScheme(){return "content";}
+ }
+}''',
 'android.content.Intent':'''class Intent {
  public static final String ACTION_CHOOSER="chooser",ACTION_SEND="send",EXTRA_TEXT="text",EXTRA_INTENT="intent",EXTRA_STREAM="stream";
  public static final int FLAG_GRANT_READ_URI_PERMISSION=1, FLAG_GRANT_WRITE_URI_PERMISSION=2,
     FLAG_GRANT_PERSISTABLE_URI_PERMISSION=64, FLAG_GRANT_PREFIX_URI_PERMISSION=128;
+ public static final String EXTRA_INITIAL_INTENTS="initial",EXTRA_ALTERNATE_INTENTS="alternate",EXTRA_REPLACEMENT_EXTRAS="replace";
+ public ClipData clip; public ClipData getClipData(){return clip;} public void setClipData(ClipData c){clip=c;}
+ public void removeFlags(int f){flags&=~f;} public CharSequence getCharSequenceExtra(String k){return (CharSequence)extras.get(k);}
+ public void putExtra(String k,Intent i){extras.put(k,i);}
+ public Intent(Intent x){action=x.action;type=x.type;flags=x.flags;clip=x.clip;extras.putAll(x.extras);}
  public int flags; public int getFlags(){return flags;}
  public String action,type,pkg,component,data; public Intent selector; public boolean malformed;
  public java.util.Map<String,Object> extras=new java.util.HashMap<>();
@@ -57,9 +71,9 @@ public class ShareTest extends Instrumentation {
   static Object token=new Object(), options=new Object();
   static Activity sender=new Activity();
   static int code;
-  static boolean dispatch;
+  static boolean dispatch,checkCopy; static Intent forwarded;
   public static int forward(){if(code==-99)throw new SecurityException("SECRET");return code;}
-  public static int startActivity(Object a,String pkg,String tag,Intent i){return 0;}
+  public static int startActivity(Object a,String pkg,String tag,Intent i){forwarded=i;return 0;}
   static Throwable error;
   static ActivityResult success=new ActivityResult(5,token);
   public ActivityResult launch(Object c,Object b,Object t,Object a,Intent i,int code,Object opt) throws Throwable {
@@ -70,6 +84,10 @@ public class ShareTest extends Instrumentation {
       Object[] args={token,"com.facebook.aura","SECRET",i};
       assert ShareLaunch.attribute(i,method,args);
       assert args[1].equals("real.host") && args[2]==null && args[0]==token && args[3]==i;
+      if(checkCopy){
+        assert (int)ShareLaunch.dispatch(i,method,null,args)==0 && args[3]==i;
+        return null;
+      }
       args[1]="another";assert !ShareLaunch.attribute(i,method,args) && args[1].equals("another");
       var api=ShareTest.class.getMethod("forward");
       if(ShareTest.code==99)ShareLaunch.virtualRoute(i);
@@ -148,6 +166,20 @@ public class ShareTest extends Instrumentation {
         "system_rejected","virtual_route","sender_paused","sender_resumed"}) assert trace.contains(event):trace;
     assert !trace.contains("SECRET") && trace.lines().count()<=48;
     System.out.println("PASS nested dispatch, start results, sender identity, bounded redacted history");
+    checkCopy=true; s.flags=c.flags=17; c.clip=s.clip=new ClipData();run(c,null);
+    var inner=(Intent)forwarded.extras.get("intent");
+    assert forwarded!=c && inner!=s && inner.extras.get("text")==payload && forwarded.extras.get("result")==token;
+    assert forwarded.flags==16 && inner.flags==16 && forwarded.clip==null && inner.clip==null;
+    assert c.flags==17 && s.flags==17 && c.clip==s.clip && c.clip!=null && c.extras.get("intent")==s;
+    assert ShareLaunch.diagnostics(ctx).contains("text_preview_removed");
+    s.flags=3;run(c,null);assert forwarded==c;s.flags=17;
+    c.clip.count=2;run(c,null);assert forwarded==c;c.clip.count=1;
+    c.clip=new ClipData();run(c,null);assert forwarded==c;
+    c.clip=s.clip=null;c.extras.put("alternate",token);run(c,null);assert forwarded==c;c.extras.remove("alternate");
+    run(c,null);assert forwarded!=c && ShareLaunch.diagnostics(ctx).contains("text_grants_removed");
+    assert !ShareLaunch.diagnostics(ctx).contains("SECRET");
+    checkCopy=false;c.flags=s.flags=0;
+    pass("single text thumbnail and read-only flags, callback, untouched originals and exclusions");
     try(var f=new java.io.RandomAccessFile("share-checks-v1","rw")){
       for(long off=1;off+8<=f.length();off+=64){f.seek(off);f.writeLong(System.currentTimeMillis()-90000000L);}
     }
@@ -167,5 +199,5 @@ with TemporaryDirectory() as tmp:
         package,cls=name.rsplit('.',1)
         (t/(cls+'.java')).write_text('package '+package+'; public '+body)
     (t/'ShareTest.java').write_text(test)
-    subprocess.run(['javac','-sourcepath','','-d',t,b/'ShareLaunch.java',b/'utils/Reflector.java',*t.glob('*.java')],cwd=t,check=True)
+    subprocess.run(['javac','-sourcepath','','-d',t,b/'ShareLaunch.java',b/'TextChooser.java',b/'utils/Reflector.java',*t.glob('*.java')],cwd=t,check=True)
     subprocess.run(['java','-ea','-cp',t,'ShareTest'],cwd=t,check=True,timeout=20)

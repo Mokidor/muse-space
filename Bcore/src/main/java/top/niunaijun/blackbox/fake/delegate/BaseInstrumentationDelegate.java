@@ -1,6 +1,7 @@
 package top.niunaijun.blackbox.fake.delegate;
 
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.BackgroundProbe;
 
 
 import top.niunaijun.blackbox.SpaceTrace;
@@ -351,6 +352,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
         SpaceLookupWindow.end(activity);
         spaceIntents.destroy(activity);
         mBaseInstrumentation.callActivityOnDestroy(activity);
+        sampleVisibility(activity,false);
         DualAudit.phase(activity, DualAudit.Phase.DESTROY);
         DualWatch.destroyed(activity);
         SpaceTrace.activity(activity, "destroy", null, false);
@@ -393,10 +395,17 @@ public class BaseInstrumentationDelegate extends Instrumentation {
         SpaceTrace.activity(activity, "newintent.out", intent, false);
     }
 
+    private static void sampleVisibility(Activity activity, boolean started) {
+        if ("com.facebook.aura".equals(BActivityThread.getAppProcessName()) &&
+                "com.facebook.aura".equals(BActivityThread.getAppPackageName()))
+            BackgroundProbe.transition(activity,started);
+    }
+
     @Override
     public void callActivityOnStart(Activity activity) {
         DualWatch.starting(activity);
         mBaseInstrumentation.callActivityOnStart(activity);
+        sampleVisibility(activity,true);
         SpaceTrace.activity(activity, "start", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
             appLifecycleCallback.onActivityStarted(activity);
@@ -430,6 +439,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
     @Override
     public void callActivityOnStop(Activity activity) {
         mBaseInstrumentation.callActivityOnStop(activity);
+        sampleVisibility(activity,false);
         NotificationChecks.client(NotificationChecks.Client.activity_stopped);
         SpaceLookupWindow.end(activity);
         spaceIntents.stop(activity);

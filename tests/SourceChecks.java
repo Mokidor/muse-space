@@ -999,6 +999,41 @@ public final class SourceChecks {
             }
             for(int k=0;k<5;k++)assert nodes[k].clicks==((k==i&&!kept)?1:0):android.util.Log.events;
             tabs(g,i,5);
+            if(mode.startsWith("extraRepeat")){
+                boolean early=mode.contains("Early"),interrupt=mode.contains("Intent");
+                android.os.Handler.advance(1200);
+                if(early)g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+                else android.os.Handler.advance(12000);
+                assert extra.idle();
+                boolean prior=records.load(host,7,pin.action).getLife().equals(saved.getLife());
+                assert prior==early;
+                DualWatch.event(g,DualWatch.STOPPED);
+                android.os.Handler.advance(34000);
+                if(interrupt) DualWatch.event(g,DualWatch.LOST);
+                android.os.Handler.advance(129000);
+                if(early)assert extra.reportForHelp().contains("target_seen_before_input");
+                boolean retryAfter=mode.endsWith("Retry");
+                if(mode.endsWith("Stack"))card.info.numActivities=2;
+                if(mode.endsWith("Key"))doc.key="another";
+                if(mode.endsWith("Life")||retryAfter)android.os.Messenger.wrongLife=true;
+                if(mode.endsWith("Revoke"))android.os.Messenger.atCheck=()->original[i].enabled=false;
+                if(mode.endsWith("Race")){var same=card;android.os.Messenger.atCheck=()->same.info.numActivities=2;}
+                if(mode.endsWith("Dead"))g.dead=true;
+                assert start(pin).finished;
+                if(early && interrupt && !mode.endsWith("Intent")){
+                    assert am.moved.isEmpty() && Activity.launched.size()==1:extra.reportForHelp();
+                    if(!retryAfter){System.out.println("PASS stopped document rejected "+mode);return;}
+                    android.os.Messenger.wrongLife=false;
+                    assert start(pin).finished;
+                }
+                assert am.moved.equals(List.of(g.task)) && !extra.idle() && Activity.launched.size()==1:extra.reportForHelp();
+                if(early&&interrupt)assert extra.reportForHelp().contains("tracking_recheck_input") && extra.recentChecks().contains("tracking_rechecked");
+                DualWatch.event(g,DualWatch.RESUMED);
+                android.os.Handler.advance(12000);
+                assert extra.idle() && android.view.accessibility.AccessibilityNodeInfo.total==1:extra.reportForHelp();
+                assert !records.load(host,7,pin.action).getLife().equals(saved.getLife());
+                System.out.println("PASS revalidated same document "+mode);return;
+            }
             if(mode.equals("extraQuickHome")){
                 android.os.Handler.advance(1200);
                 g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());

@@ -6,7 +6,7 @@ def body(f,sig):
     s=(core/(f+'.java')).read_text()
     i=s.index('    '+sig)
     return s[i:s.index('\n    }',i)+6]
-def pm(sig):return body('BProcessManagerService',sig)
+def pm(sig):return body('BProcessManagerService',sig).replace('NotificationChecks.Event.gms_ended','Event.gms_ended')
 def am(sig):return body('am/BActivityManagerService',sig)
 push=(core/'PushReceiver.java').read_text().split('public final class PushReceiver',1)[1]
 events=(core/'notification/NotificationChecks.java').read_text().split('public enum Event {')[1].split('}')[0]
@@ -88,6 +88,7 @@ public class Replay {
   final Map<Integer,Map<String,ProcessRecord>> mProcessMap=new HashMap<>();
   final List<ProcessRecord> mPidsSelfLocked=new ArrayList<>();
   final Object mProcessLock=new Object();
+  List<ProcessRecord> getPackageProcessAsUser(String p,int user){return new ArrayList<>(mPidsSelfLocked);}
   int starts,removed,dead;
   void add(ProcessRecord p){mPidsSelfLocked.add(p);mProcessMap.computeIfAbsent(p.userId*100000+p.buid,k->new HashMap<>()).put(p.processName,p);}
   void removeProc(ProcessRecord p){removed++;}
@@ -113,6 +114,9 @@ public class Replay {
   System.out.println("PASS stale death, duplicate death, slot reuse and profile zero isolation");
   Intent in=new Intent();var a=target.activityInfo;
   PushReceiver.inspect(main);assert events.contains(Event.route_aux) && events.contains(Event.gms_installed);
+  assert events.contains(Event.gms_live);
+  sender.alive=false;PushReceiver.inspect(main);sender.alive=true;
+  assert events.contains(Event.gms_not_running);
   held=false;r.sendBroadcast(in,null,7);held=true;
   installed=false;r.sendBroadcast(in,null,7);installed=true;
   sender.userId=0;r.sendBroadcast(in,null,7);sender.userId=7;

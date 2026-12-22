@@ -21,7 +21,8 @@ public final class NotificationChecks {
         active, active_late, not_active, snapshot_unavailable, channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed,
         native_main_thread, native_worker_thread, push_resolved, push_aux_ready, push_aux_failed,
         push_main_missing, push_aux_missing, push_queued, push_unavailable, push_no_match,
-        route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent
+        route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent,
+        gms_live, gms_not_running, gms_started, gms_ended
     }
     private static final int MAX = 64;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -196,7 +197,8 @@ public final class NotificationChecks {
     public enum Client {
         activity_stopped, app_check_on, app_check_off, app_check_error,
         push_receiver, push_service, notify_called, notify_ipc_error,
-        push_dynamic, push_bind, push_bound, push_bind_failed, push_receiver_return, push_receiver_error
+        push_dynamic, push_bind, push_bound, push_bind_failed, push_receiver_return, push_receiver_error,
+        background_15s, background_90s, background_delayed, push_profile_blocked
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;

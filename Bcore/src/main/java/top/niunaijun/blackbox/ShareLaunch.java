@@ -32,7 +32,8 @@ public final class ShareLaunch {
         caller_host, caller_guest_fixed, caller_unknown, host_tag_changed,
         grants_none, grants_outer, grants_inner, grants_both, grants_unknown,
         denied_caller, denied_attribution, denied_uri, denied_component,
-        denied_user, denied_options, denied_other
+        denied_user, denied_options, denied_other,
+        text_preview_removed, text_grants_removed, share_original
     }
 
     private static boolean implicit(Intent intent) {
@@ -47,7 +48,7 @@ public final class ShareLaunch {
     }
 
     // Only Android's own implicit chooser wrapping an implicit, plain text SEND.
-    // Do not rebuild it, unpack the text, change targets, or grant any access.
+    // Never grant access to a guest provider or select a recipient.
     public static boolean systemChooser(Intent intent) {
         if (intent == null || !Intent.ACTION_CHOOSER.equals(intent.getAction())
                 || !"com.facebook.aura".equals(BActivityThread.getAppPackageName())) return false;
@@ -77,6 +78,7 @@ public final class ShareLaunch {
                     String tag = args[2] == null ? null : BlackBoxCore.getContext().getAttributionTag();
                     boolean change = !java.util.Objects.equals(args[2],tag);
                     args[1] = host;
+                    a.attributed = true;
                     args[2] = tag;
                     a.note(guest ? Stage.caller_guest_fixed : Stage.caller_host);
                     if (change) a.note(Stage.host_tag_changed);
@@ -190,9 +192,19 @@ public final class ShareLaunch {
             throws Throwable {
         Attempt a = current.get();
         if (a == null || a.intent != intent) return method.invoke(receiver,args);
+        Object[] call = args;
+        if (a.attributed && args.length >= 4 && args[3] == intent &&
+                BlackBoxCore.getHostPkg().equals(args[1]) && systemChooser(intent)) {
+            Intent clean = TextChooser.withoutPreview(intent);
+            if (clean != intent) {
+                call = args.clone();
+                call[3] = clean;
+                a.note(intent.getClipData() != null ? Stage.text_preview_removed : Stage.text_grants_removed);
+            } else a.note(Stage.share_original);
+        }
         a.note(Stage.system_call);
         try {
-            Object result = method.invoke(receiver,args);
+            Object result = method.invoke(receiver,call);
             int code = result instanceof Integer ? (Integer)result : Integer.MAX_VALUE;
             a.accepted = code == 0 || code == 2 || code == 3;
             a.note(code < 0 ? Stage.system_rejected : code == 0 ? Stage.system_accepted :
@@ -222,7 +234,7 @@ public final class ShareLaunch {
         final int number = 1 + (sequence.getAndIncrement() & 0x7fffffff) % 999999;
         final int owner = process;
         final Intent intent;
-        boolean accepted;
+        boolean accepted, attributed;
         Attempt(Intent intent) { this.intent = intent; }
         void note(Stage stage) { record(stage,owner,number); }
     }

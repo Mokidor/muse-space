@@ -99,6 +99,21 @@ internal class SessionRecovery private constructor(override val user: Int, overr
         }
     }
 
+    // The signed predecessor is still authoritative after user input. Retain
+    // only an in-memory constraint for a fresh challenge on the same endpoint.
+    // Never save a page, transfer a ticket, or infer STOP from this snapshot.
+    class ObservedRetry(private val prior: SessionRecovery, private val seen: DualBinding,
+                        val guestLife: String) : PageGrant by prior {
+        fun accepts(b: DualBinding, life: String) =
+            life == guestLife && life != prior.life && b.index == 2 && seen.index == 2 &&
+            b.user == user && seen.user == user && seen.task == b.task && seen.key == b.key &&
+            seen.proxy == b.proxy && seen.process === b.process && seen.instance === b.instance
+
+        override fun valid(app: Context) = (seen.process as? IBinder)?.isBinderAlive == true &&
+            (seen.instance as? IBinder)?.isBinderAlive == true && guestLife != prior.life &&
+            DualLife.inspect(app,guestLife) == DualLife.State.HELD && prior.valid(app)
+    }
+
     // The previous task is evidence only. Never remove it or launch by its old number.
     override fun valid(app: Context): Boolean {
         if (count(app) < boot || owner(user) != scope || !safe(app,user,source) ||

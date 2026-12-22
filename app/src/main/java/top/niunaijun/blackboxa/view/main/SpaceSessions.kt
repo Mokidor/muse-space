@@ -171,7 +171,7 @@ internal object SpaceSessions {
             if (first) failedFirst = !success && !userTookOver
             // Early input never authorizes learning the visible page. Keep
             // the prior proof for a new explicit tap, including after Back.
-            retry = if (success) null else grant
+            retry = if (success) null else (runner?.observedRetry ?: grant)
             ticket = null
             pending = null
             val prior = runner
@@ -629,9 +629,20 @@ internal object SpaceSessions {
         } else null
         // A lost tracking event can retain the original endpoint, never a grant.
         // Only an authenticated record for this exact live document may resume.
-        val savedLife = (retry as? SessionRecovery.InProcess)?.takeIf {
-            !it.ended && it.saved.matches(proof) && it.accepts(proof,it.saved.life)
-        }?.saved?.life
+        val savedLife = when (retry) {
+            is SessionRecovery.InProcess -> retry.takeIf {
+                !it.ended && it.saved.matches(proof) && it.accepts(proof,it.saved.life)
+            }?.saved?.life
+            is SessionRecovery.ObservedRetry -> {
+                if (needsObserver || !retry.accepts(proof,retry.guestLife)) {
+                    note("tracking_rejected")
+                    return true
+                }
+                if (s.interrupted) detail("tracking_recheck_input")
+                retry.guestLife
+            }
+            else -> null
+        }
         if (s.interrupted && savedLife == null) {
             note("tracking_unverified")
             hint(host,"Could not verify the previous Space. Check your recent apps.")
@@ -679,6 +690,7 @@ internal object SpaceSessions {
                 if (learning) ({ value -> life = value }) else null)
         if (!confirmed || !valid() || !idle() || s.state.phase != Phase.BACKGROUND ||
             (s.interrupted && savedLife == null) || (retry != null && (s.retry !== retry || !retry.valid(host))) ||
+            (retry is SessionRecovery.ObservedRetry && (s.key != proof.key || s.proxy != proof.proxy)) ||
             !proof.confirms(s.state.task,user,s.state.process,s.state.instance)) {
             if (s.interrupted) note("tracking_rejected")
             hint(host,"Could not verify the original task. No Space was opened.")
@@ -829,7 +841,7 @@ private object ShortcutHistory {
         "session_lost", "stop_confirmed", "stopped", "superseded", "tab_not_selected",
         "tag_conflict", "target_unmatched", "task_base", "task_changed", "task_duplicate",
         "task_inactive", "task_missing", "task_stack", "task_top", "task_unreadable",
-        "task_unverified", "tracking_paused", "tracking_rechecked", "tracking_rejected", "tracking_unverified",
+        "task_unverified", "tracking_paused", "tracking_rechecked", "tracking_recheck_input", "tracking_rejected", "tracking_unverified",
         "verified", "wait_expired", "window_changed", "window_left", "window_not_ready"
     )
     fun accepts(code: String) = code in vocabulary

@@ -1700,6 +1700,12 @@ class Rewrite {
         run_source(options,"options","SourceChecks")
         extra_seed=t/"extra";extra_seed.mkdir()
         run_source(extra_seed,"extraSeed","SourceChecks")
+        for case in ("Early","Intent","EarlyIntent","EarlyIntentStack","EarlyIntentRace","EarlyIntentRevoke",
+                     "EarlyIntentKey","EarlyIntentLife","EarlyIntentDead","EarlyIntentRetry"):
+            dst=t/("repeat"+case)
+            shutil.copytree(extra_seed,dst)
+            run_source(dst,"extraRepeat"+case,"SourceChecks")
+        # End of interrupted document regressions.
         import shutil
         for case in ("WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
                      "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",

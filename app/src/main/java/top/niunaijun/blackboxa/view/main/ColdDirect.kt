@@ -47,6 +47,8 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
         val deadline = SystemClock.elapsedRealtime() + 30000
         private val staged = grant.extra != null || grant.permit?.afterRestart() == true
         private val token = Binder()
+        var observedRetry: SessionRecovery.ObservedRetry? = null
+            private set
         var seenBeforeInput = false
             private set
         var outcome = "begin_setup"
@@ -184,6 +186,14 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                                     else -> "guard_stop"
                                 }
                             }
+                            // The life came from the authenticated READY for this
+                            // specific document. Never take it from the failure.
+                            val cold = grant.extra as? SessionRecovery
+                            val held = guestLife
+                            if (seenBeforeInput && outcome == "input" && cold != null && held != null &&
+                                SystemClock.elapsedRealtime() < until) {
+                                observedRetry = SessionRecovery.ObservedRetry(cold,b,held)
+                            }
                             timeline.mark("guest_stop")
                             finish(null,-1)
                         }
@@ -203,6 +213,7 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                         (when (val page = grant.extra) {
                             is FirstPage -> true
                             is SessionRecovery.InProcess -> page.accepts(b,life)
+                            is SessionRecovery.ObservedRetry -> page.accepts(b,life)
                             else -> life != grant.lives[i]
                         }) && (peerLife == null || peerLife == life) &&
                         DualLife.inspect(app,life) == DualLife.State.HELD)

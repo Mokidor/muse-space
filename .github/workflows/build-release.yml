@@ -31,5 +31,5 @@ jobs:
       - name: Upload unsigned APK
         uses: actions/upload-artifact@v4
         with:
-          name: MuseSpace-unsigned
-          path: "**/MuseSpace-*-UNSIGNED.apk"
+          name: unsigned-apk
+          path: app/build/outputs/apk/release/*.apk

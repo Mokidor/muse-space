@@ -1,21 +1,19 @@
-# Muse Space 1.3.23 (453) 候选版
+# Muse Space 1.3.24（454）候选版
 
-以 1.3.22 (452) 为基线。正式覆盖安装需要相同包名和原签名。此源码包不含签名密钥。构建命令为 `./gradlew :app:assembleRelease :app:lintVitalRelease`。
+沿用 1.3.23 的包名、正式签名和现有分身。请用原签名构建，勿把测试签名用于覆盖安装。源码包不含密钥、账号、设备日志或测试用邀请链接。
 
-## 通知
+## 修改范围
 
-进程死亡回调按虚拟用户、应用编号和进程对象精确删除记录。拒绝复用已经死亡的 Binder。已退出的进程不再按旧 PID 发送清理信号。
-
-仅在同分身内可信的 Google Play 服务发送定向 RECEIVE、守护服务已绑定该 Muse 主进程、唯一接收器受 SEND 权限保护且位于缺失的私有辅助进程时，尝试准备这个辅助进程。保留原有广播流程，不重放，不替应用生成通知。真实 Muse 是否使用此路径仍需实测。
-
-Diagnostics 中，route_main、route_aux 等描述绑定时能查到的静态接收器，gms_installed 只说明分身内已安装该组件。push_resolved、push_queued、push_receiver、push_receiver_return 分别表示匹配、调度返回、进入接收器、接收器同步返回。push_dynamic 和 push_bind 记录其他入口。上述事件均不能证明异步处理完成。notify_called、received、submitted、active 和 cancel_after_submit 用于追踪通知提交与撤销。没有事件也可能是未覆盖的消息通道或诊断写入未完成。分身代号和进程编号只在同一服务周期内比较。
-
-## 单 Space 首次打开
-
-对首次需要选择目标的新文档，额外核查布局，并在支持额外数据的单 Space 页面把两次节点刷新合为一次。保留账号、窗口、标签、可见性、时限和用户输入检查。进程退出后不重放操作。cold_root 到 cold_validate 只记录最近收到的阶段。native_main_thread 和 native_worker_thread 仅在系统提供且能核对进程和线程的崩溃记录时出现。摘要无法单独证明崩溃根因。
+- 进入已登记的 Space 后很快触屏，再遇到后台跟踪中断，原来的长期记录可能仍指向上次启动。当前进程现在只为已经核对目标、收到有效回执的同一活动保留临时凭据。下一次点击会复核原快捷方式、分身、文档、进程、窗口和生命周期，再请求一次性恢复票据。旧记录不会因一次触屏被改写。任务出现歧义、失效或权限撤销时停止恢复。
+- Muse 的隐式纯文字分享通过宿主身份核对后，在系统调用前只对副本去除可选的单张预览图和读取授权。原始文本、大小写、查询参数、标题、选择回调及任务标志均保留。带附件、替代目标或写授权等请求保留原路径。系统选择器由用户选择接收方。无自动重发。
+- 两种推送广播避免回送到同一代理。显式代理仍保留一次动态分发。动态接收前校验分身和目标包。记录各分身虚拟 Google Play 服务进程状态与主线程退后台的两个采样点。未新增权限、网络上传、定时唤醒或账号操作。安装或进程存活不能证明推送注册成功。
 
 ## 验证
 
-在 JDK 21 上执行 `python3 tests/push_process.py`、`python3 tests/notifications.py`、`python3 tests/cold_start.py`、`python3 tests/exit_signals.py`。Release 编译后可执行 `SOURCE_ONLY=1 python3 tests/dual_pins.py` 和 `python3 tests/check_candidate.py`。合成测试与真实 Muse 推送、三星后台策略和真实原生崩溃需分别验证。
+用 JDK 21 及项目对应的 Android SDK，运行 Gradle 的 :app:assembleRelease 和 :app:lintVitalRelease。构建后运行 SOURCE_ONLY=1 python3 tests/dual_pins.py，以及 tests 下的 share_launch.py、background_probe.py、push_process.py、notifications.py、cold_start.py、diagnostic_sync.py、exit_signals.py。check_candidate.py 使用本版和上一版的未签名 APK 做对比。
 
-真机请保留现有图标。首次打开机器人 Space，再与三 Space 分身交替打开。通知测试单独进行，发送问题后按 Home，保持后台约三分钟，先保存 Diagnostics，再打开对话确认是否有回复。不要提供消息正文、邀请链接或账号信息。
+## 真机待验
+
+1. 保留现有图标。进入第一个 Space，看到内容后正常操作，返回桌面，稍后连续重复打开。交叉测试另外两个 Space、另一分身的单独 Space 与普通分身。检查是否直达和是否误开其他分身。若失败请保留该次 Shortcuts 和 Guest checks。
+2. 从 Muse Network 选择 Share a link to connect。出现系统分享面板后取消即可。若有错误，记录 Share 段，不需要分享链接。
+3. 请分身生成稍晚的回复后按 Home。两分钟内不重开该分身，查看通知后再查看 Diagnostics 的 Notifications 和 Guest checks。区分未观察到推送、收到但未发起通知、已经提交和被取消。系统休眠可能使采样推迟或缺失。不要用进程存活状态推断已收到回复。

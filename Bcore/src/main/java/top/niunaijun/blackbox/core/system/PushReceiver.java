@@ -87,9 +87,17 @@ public final class PushReceiver {
                         eligible(a)?Event.route_aux:Event.route_other;
             }
             boolean installed=pm.isInstalled(GMS,user);
+            boolean running=false;
+            if (installed) for (ProcessRecord p : BProcessManagerService.get().getPackageProcessAsUser(GMS,user)) {
+                if (p.userId == user && GMS.equals(p.getPackageName()) && alive(p)) {
+                    running=true;
+                    break;
+                }
+            }
             if (!DaemonService.holds(main)) return;
             NotificationChecks.process(route,user,main.diagnosticNumber);
             NotificationChecks.process(installed?Event.gms_installed:Event.gms_absent,user,main.diagnosticNumber);
+            if (installed) NotificationChecks.record(running?Event.gms_live:Event.gms_not_running,user);
         } catch (Exception | LinkageError ignored) {
             NotificationChecks.process(Event.route_unknown,user,main.diagnosticNumber);
         }

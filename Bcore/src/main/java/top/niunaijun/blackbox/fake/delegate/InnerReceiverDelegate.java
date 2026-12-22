@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import black.android.content.BRIIntentReceiver;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.proxy.record.ProxyBroadcastRecord;
 import top.niunaijun.blackbox.utils.Slog;
 
@@ -88,6 +89,16 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
                     proxyBroadcastRecord.mIntent.setExtrasClassLoader(BlackBoxCore.getApplication().getClassLoader());
                 }
                 perIntent = proxyBroadcastRecord.mIntent;
+                if (NotificationChecks.isPush(perIntent.getAction())) {
+                    String local = BActivityThread.getAppPackageName();
+                    if (local == null || intent.getIntExtra("_B_|_user_id_", -1) < 0 ||
+                            proxyBroadcastRecord.mUserId != BActivityThread.getUserId() ||
+                            (perIntent.getPackage() != null && !local.equals(perIntent.getPackage())) ||
+                            (perIntent.getComponent() != null && !local.equals(perIntent.getComponent().getPackageName()))) {
+                        NotificationChecks.client(NotificationChecks.Client.push_profile_blocked);
+                        return;
+                    }
+                }
             } else {
                 perIntent = intent;
             }

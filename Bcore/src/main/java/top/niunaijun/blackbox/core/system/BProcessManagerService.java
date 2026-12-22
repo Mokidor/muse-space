@@ -103,6 +103,8 @@ public class BProcessManagerService implements ISystemService {
                 app = null;
             } else {
                 app.pid = getPid(BlackBoxCore.getContext(), ProxyManifest.getProcessName(app.bpid));
+                if ("com.google.android.gms".equals(packageName))
+                    NotificationChecks.process(NotificationChecks.Event.gms_started,userId,app.diagnosticNumber);
             }
         }
         return app;
@@ -222,6 +224,8 @@ public class BProcessManagerService implements ISystemService {
             if ((current || tracked) && mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid))
                 removeProc(record);
             if (!current) return;
+            if ("com.google.android.gms".equals(record.getPackageName()))
+                NotificationChecks.process(NotificationChecks.Event.gms_ended,record.userId,record.diagnosticNumber);
             onNotificationProcessExit(record);
             if (SpaceTrace.shortcuts() && MuseProcesses.isMain(record,record.userId)) {
                 Log.i("MuseAudit", "event=keep_process_died");
