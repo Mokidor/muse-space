@@ -66,7 +66,7 @@ stubs = {
  public boolean isInstalled(String p,int u){return installed && (u==7||u==8);}
 }""",
 "top.niunaijun.blackbox.core.system.ProcessRecord":"""class ProcessRecord {
- public int userId,bpid,pid; public String museOwner; public String processName="com.facebook.aura";
+ public int userId,bpid,pid,diagnosticNumber=1; public String museOwner; public String processName="com.facebook.aura";
  public String getPackageName(){return processName;}
  public ThreadDouble bActivityThread=new ThreadDouble();
  public static class ThreadDouble extends android.os.Binder {
@@ -431,6 +431,8 @@ stubs = {
 }''',
 "android.widget.Toast": """class Toast { public static volatile int errors;
  public static Toast makeText(android.content.Context c,CharSequence t,int d){return new Toast();}
+ public void cancel(){dismissed++;}
+ public static int dismissed;
  public void show(){errors++;}
 }""",
 "android.content.Context": """class Context {
@@ -799,7 +801,7 @@ stubs = {
  public int rootReads;
  public int getTaskId(){return task;} public boolean isTaskRoot(){rootReads++;return root;}
  public boolean isDestroyed(){return dead;} public boolean isFinishing(){return finished;}
- public boolean isChangingConfigurations(){return false;} public void finish(){finished=true;}
+ public boolean changing; public boolean isChangingConfigurations(){return changing;} public void finish(){finished=true;}
  public android.content.Intent getIntent(){return intent;} public void setIntent(android.content.Intent i){intent=i;}
  public android.content.ComponentName getComponentName(){return new android.content.ComponentName(getClass());}
 }""",
@@ -1543,7 +1545,7 @@ class Rewrite {
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
         "    static synchronized String hold()", "    public static synchronized String hold()").replace(
         "    static synchronized String current()", "    public static synchronized String current()"))
-    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"GuestWatch.java",current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
                     core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
@@ -1632,6 +1634,15 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        aliases_folder=t/"aliases";aliases_folder.mkdir()
+        for case in ("historyAliases","historyReadAliases"):
+            run_source(aliases_folder,case,"SourceChecks")
+        times_folder=t/"timings";times_folder.mkdir()
+        for case in ("historyTimings","historyTimingsRead"):
+            run_source(times_folder,case,"SourceChecks")
+        log_folder=t/"history";log_folder.mkdir()
+        for mode in ("historySeed","historyRead","historyExpired","historyCorrupt"):
+            run_source(log_folder,mode,"SourceChecks")
         for case in ("Recover","Repeat","Reject","Destroy","Replace","Starting","Dead","Root","Stack",
                      "Key","Revoke","Race","Life","Reset"):
             folder=t/("idle"+case);folder.mkdir()
@@ -1639,10 +1650,11 @@ class Rewrite {
         for case in ("Local","Relay","Single","Other","Revoke","Input"):
             folder=t/("tracked"+case);folder.mkdir()
             run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
-        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
+        for mode in ("singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
+                run_source(folder,"singleBootDeath","SourceChecks")
                 run_source(folder,"singleBoot","SourceChecks")
         for case in ("rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",
                      "rejoinRevoke","rejoinLate","rejoinMismatch","rejoinOther",
@@ -1668,7 +1680,7 @@ class Rewrite {
             if case in ("rejoinFirst","rejoinSelected","rejoinSaved"):
                 # Read the newly persisted record in another JVM after a simulated boot.
                 run_source(folder,"singleBoot","SourceChecks")
-        for case in ("growthClean","growthSeed"):
+        for case in ("growthClean","growthRemoval","growthOrders","growthSeed"):
             folder=t/case; folder.mkdir()
             run_source(folder,case,"SourceChecks")
             if case=="growthSeed":
@@ -1688,7 +1700,7 @@ class Rewrite {
                      "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
                      "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",
                      "CheckWrap","CheckFour","CheckFive","CheckUnrelated","CheckSubclass","CheckInput","CheckFocus","CheckBack","CheckToken","CheckRoot","CheckId","CheckIdKnown","CheckIdAfter","CheckIdSwap","CheckIdPartial","CheckIdToken","CheckIdFullLate","CheckIdFullKept","CheckIdFullRole","CheckIdFullGrowth","CheckIdFullOrder","CheckIdFullMixed","CheckIdFullToken","CheckIdFullTouch","CheckIdFullFocus","CheckIdFullRepeat","CheckIdLost","CheckIdPartialSlow","CheckIdPartialRemoved","CheckDenied","CheckEndpoint","CheckLost","CheckDetach","CheckRefresh","CheckTimeout","CheckQuery",
-                     "DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+                     "DoorFastWrapped","DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","ExitHostSame","ExitHostRebuild","ExitHostLate","ExitHostLateSame","ExitHostStopped","ExitHostLateRotate","ExitHostRotate","ExitHostReused","ExitHostPresent","ExitHostRevoked","ExitHostWrongBinder","ExitHostChangedBoot","ExitHostBothGone","ExitHostForget","ExitRemoved","ExitRemovedKnown","ExitRemovedPresent","ExitRecreate","ExitStranger","ExitMissingLive","DoorFastDelegate","DoorFastSwapped","DoorFastDelegateInput","ExitDetached","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extra"+case,"SourceChecks")

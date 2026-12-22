@@ -147,6 +147,12 @@ public class DaemonService extends Service {
         }
     }
 
+    public static void onGuestResume(ProcessRecord caller) {
+        DaemonService service = active;
+        if (service != null && service.keeper != null && !service.mDestroyed)
+            service.keeper.resumed(caller);
+    }
+
     public static void stopNotificationsFor(String pkg, int user) {
         DaemonService service = active;
         if (service != null && service.keeper != null && MUSE_PKG.equals(pkg))

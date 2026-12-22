@@ -2,6 +2,7 @@ package top.niunaijun.blackbox.fake.delegate;
 
 
 import top.niunaijun.blackbox.SpaceTrace;
+import top.niunaijun.blackbox.ShareLaunch;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.Application;
@@ -413,6 +414,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
         SpaceTrace.activity(activity, "resume.in", null, false);
         try (SpaceSenderScope ignored = SpaceSenderScope.begin(activity, "resume", null)) {
             mBaseInstrumentation.callActivityOnResume(activity);
+            ShareLaunch.lifecycle(activity,true);
             DualAudit.phase(activity, DualAudit.Phase.RESUME_RETURN);
         }
         DualWatch.event(activity, DualWatch.RESUMED);
@@ -453,6 +455,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
     @Override
     public void callActivityOnPause(Activity activity) {
         DualWatch.paused(activity);
+        ShareLaunch.lifecycle(activity,false);
         mBaseInstrumentation.callActivityOnPause(activity);
         SpaceTrace.activity(activity, "pause", null, false);
         for (AppLifecycleCallback appLifecycleCallback : BlackBoxCore.get().getAppLifecycleCallbacks()) {
@@ -491,61 +494,61 @@ public class BaseInstrumentationDelegate extends Instrumentation {
     }
 
     public ActivityResult execStartActivity(Context context, IBinder binder, IBinder binder1, Activity activity, Intent intent, int i, Bundle bundle) throws Throwable {
-        return invokeExecStartActivity(mBaseInstrumentation,
+        return ShareLaunch.invoke(invokeExecStartActivity(mBaseInstrumentation,
                 Context.class,
                 IBinder.class,
                 IBinder.class,
                 Activity.class,
                 Intent.class,
                 Integer.TYPE,
-                Bundle.class).callByCaller(mBaseInstrumentation, new Object[]{context, binder, binder1, activity, intent, i, bundle});
+                Bundle.class), mBaseInstrumentation, new Object[]{context, binder, binder1, activity, intent, i, bundle});
     }
 
     public ActivityResult execStartActivity(Context context, IBinder binder, IBinder binder1, String str, Intent intent, int i, Bundle bundle) throws Throwable {
-        return invokeExecStartActivity(mBaseInstrumentation,
+        return ShareLaunch.invoke(invokeExecStartActivity(mBaseInstrumentation,
                 Context.class,
                 IBinder.class,
                 IBinder.class,
                 String.class,
                 Intent.class,
                 Integer.TYPE,
-                Bundle.class).callByCaller(mBaseInstrumentation, new Object[]{context, binder, binder1, str, intent, i, bundle});
+                Bundle.class), mBaseInstrumentation, new Object[]{context, binder, binder1, str, intent, i, bundle});
     }
 
     public ActivityResult execStartActivity(Context context, IBinder binder, IBinder binder1, Fragment fragment, Intent intent, int i) throws Throwable {
-        return invokeExecStartActivity(mBaseInstrumentation,
+        return ShareLaunch.invoke(invokeExecStartActivity(mBaseInstrumentation,
                 Context.class,
                 IBinder.class,
                 IBinder.class,
                 Fragment.class,
                 Intent.class,
-                Integer.TYPE).callByCaller(mBaseInstrumentation, new Object[]{context, binder, binder1, fragment, intent, i});
+                Integer.TYPE), mBaseInstrumentation, new Object[]{context, binder, binder1, fragment, intent, i});
     }
 
     public ActivityResult execStartActivity(Context context, IBinder binder, IBinder binder1, Activity activity, Intent intent, int i) throws Throwable {
-        return invokeExecStartActivity(mBaseInstrumentation,
+        return ShareLaunch.invoke(invokeExecStartActivity(mBaseInstrumentation,
                 Context.class,
                 IBinder.class,
                 IBinder.class,
                 Activity.class,
                 Intent.class,
-                Integer.TYPE).callByCaller(mBaseInstrumentation, new Object[]{context, binder, binder1, activity, intent, i});
+                Integer.TYPE), mBaseInstrumentation, new Object[]{context, binder, binder1, activity, intent, i});
     }
 
     public ActivityResult execStartActivity(Context context, IBinder binder, IBinder binder1, Fragment fragment, Intent intent, int i, Bundle bundle) throws Throwable {
-        return invokeExecStartActivity(mBaseInstrumentation,
+        return ShareLaunch.invoke(invokeExecStartActivity(mBaseInstrumentation,
                 Context.class,
                 IBinder.class,
                 IBinder.class,
                 Fragment.class,
                 Intent.class,
                 Integer.TYPE,
-                Bundle.class).callByCaller(mBaseInstrumentation, new Object[]{context, binder, binder1, fragment, intent, i, bundle});
+                Bundle.class), mBaseInstrumentation, new Object[]{context, binder, binder1, fragment, intent, i, bundle});
     }
 
     @TargetApi(Build.VERSION_CODES.JELLY_BEAN_MR1)
     public ActivityResult execStartActivity(Context context, IBinder iBinder, IBinder iBinder2, Activity activity, Intent intent, int i, Bundle bundle, UserHandle userHandle) throws Throwable {
-        return invokeExecStartActivity(mBaseInstrumentation,
+        return ShareLaunch.invoke(invokeExecStartActivity(mBaseInstrumentation,
                 Context.class,
                 IBinder.class,
                 IBinder.class,
@@ -553,7 +556,7 @@ public class BaseInstrumentationDelegate extends Instrumentation {
                 Intent.class,
                 Integer.TYPE,
                 Bundle.class,
-                UserHandle.class).callByCaller(mBaseInstrumentation, new Object[]{context, iBinder, iBinder2, activity, intent, i, bundle, userHandle});
+                UserHandle.class), mBaseInstrumentation, new Object[]{context, iBinder, iBinder2, activity, intent, i, bundle, userHandle});
     }
 
     private static Reflector invokeExecStartActivity(Object obj, Class<?>... args) throws NoSuchMethodException {

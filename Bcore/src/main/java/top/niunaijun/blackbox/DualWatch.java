@@ -253,7 +253,7 @@ public final class DualWatch {
             if (entrance != null) entrance.close();
             if (landingGuard == this) {
                 landingGuard = null;
-                if (original.getCallback() == this) original.setCallback(delegate);
+                uninstall();
             }
         }
         final Runnable expire = () -> {
@@ -280,13 +280,21 @@ public final class DualWatch {
         boolean installed() {
             android.view.Window.Callback cb = original.getCallback();
             if (cb == this) return true;
-            if (!newRoot || document == null || !document.startsWith("ms-space-")) return false;
+            // Both first and challenged warm resumes can be wrapped by
+            // AndroidX after onResume. This does not confer new-root privileges.
+            if (entrance == null || document == null || !document.startsWith("ms-space-")) return false;
             for (int depth = 0; depth < 4 && cb != null; depth++) {
                 if (cb.getClass() != androidx.appcompat.view.WindowCallbackWrapper.class) return false;
                 cb = ((androidx.appcompat.view.WindowCallbackWrapper)cb).getWrapped();
                 if (cb == this) return true;
             }
             return false;
+        }
+        void uninstall() {
+            // Avoid stacking stale guards across repeated warm resumes.
+            // Restore only through exact, stateless forwarders ending at
+            // this guard. Never touch a replacement or a subclass.
+            if (installed()) original.setCallback(delegate);
         }
         boolean current(Activity a) {
             return guard == this && sameWindow(a) && installed();
@@ -364,7 +372,7 @@ public final class DualWatch {
             landingGuard = old;
         } else {
             old.disarm();
-            if (old.original.getCallback() == old) old.original.setCallback(old.delegate);
+            old.uninstall();
         }
     }
 
@@ -437,6 +445,21 @@ public final class DualWatch {
     // Called only on the main thread, after the container resume callbacks.
     public static void afterResume(Activity a) {
         for (DualWatch w : active.values()) {
+            // Still inside the same instrumentation resume call. Some
+            // lifecycle callbacks restore the exact pre-resume delegate.
+            // Keep the original guard, deadline and touch veto. Never install
+            // a new guard from an asynchronous BEGIN or over a foreign callback.
+            InputGuard g = w.guard;
+            if (g != null && g.parkedResume != null && !g.newRoot && g.entrance != null &&
+                    w.resumed && !w.consumed && w.resume == g.ticket && w.owner != null &&
+                    w.owner.get() == a && w.guardStop == 0 && !w.interrupted &&
+                    g.delegate != null && g.sameWindow(a) && g.original.getCallback() == g.delegate &&
+                    !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations()) {
+                try {
+                    g.original.setCallback(g);
+                    Log.i("MuseDual", "event=resume_delegate_restored");
+                } catch (RuntimeException ignored) { w.releaseGuard(); }
+            }
             if (w.measureResume && w.owner != null && w.owner.get() == a) {
                 w.resumePoint("resume_exit");
                 // Passive main-queue witness only. No activity reference,
@@ -506,6 +529,20 @@ public final class DualWatch {
         if (active.isEmpty()) return;
         try {
             int id = a.getTaskId();
+            // On removal from Recents Android may detach the token before
+            // onDestroy. Resolve only the very same stopped root while it is
+            // still strongly reachable in the callback, never by package.
+            if (destroying && id == -1 && android.os.Build.VERSION.SDK_INT >= 34 &&
+                    !a.isChangingConfigurations() && (a.isFinishing() || a.isDestroyed())) {
+                for (java.util.Map.Entry<Integer,DualWatch> entry : active.entrySet()) {
+                    DualWatch candidate = entry.getValue();
+                    if (!candidate.stopped || candidate.resumed || candidate.owner == null ||
+                            candidate.owner.get() != a || candidate.document == null ||
+                            !candidate.document.startsWith("ms-space-")) continue;
+                    if (id != -1) return;
+                    id = entry.getKey();
+                }
+            }
             DualWatch w = active.get(id);
             if (w == null) return;
             // A new intent interrupts navigation but does not itself destroy a
@@ -525,9 +562,14 @@ public final class DualWatch {
             }
             if (phase == STOPPED || phase == RESUMED) w.starting = false;
             // LOST also means new intent, replacement or configuration change.
-            // Only the tracked root's actual finish may attest its departure.
+            // A system removal may destroy the stopped instance without
+            // setting isFinishing. Never infer this from LOST or absence.
+            // The host must still verify the signed binding and prove both
+            // the document key and the original task number have disappeared.
+            boolean destroyedRoot = destroying && w.stopped && !w.resumed &&
+                    a.isDestroyed() && android.os.Build.VERSION.SDK_INT >= 34;
             boolean ending = (phase == STOPPED || phase == LOST) && w.owner != null &&
-                    w.owner.get() == a && a.isFinishing() && !a.isChangingConfigurations() &&
+                    w.owner.get() == a && (a.isFinishing() || destroyedRoot) && !a.isChangingConfigurations() &&
                     w.document != null && w.document.startsWith("ms-space-");
             if (phase == CREATED && w.owner == null && a.isTaskRoot()
                     && a.getClass().getName().endsWith(".AuraMainActivity")) {
@@ -821,17 +863,43 @@ public final class DualWatch {
             Activity a = owner == null ? null : owner.get();
             IBinder challenge = request.getData().getBinder("exitChallenge");
             if (challenge != null) {
-                boolean ended = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
-                        id >= 0 && finishedTask == id && finishedLife != null &&
-                        finishedLife.equals(DualLife.current()) && !active.containsKey(id) &&
-                        request.arg2 == BActivityThread.getUserId() &&
+                // Use one task snapshot. The stopped owner can be destroyed
+                // before its task id disappears. Only accept the original id
+                // or a detached token. The host must still rule out a live
+                // document by both id and key before creating a replacement.
+                boolean missedFinish = false;
+                if (stopped && !resumed && active.get(id) == this &&
+                        a != null && !a.isChangingConfigurations() &&
+                        (a.isFinishing() || (a.isDestroyed() && !starting && !interrupted))) {
+                    int observed = a.getTaskId();
+                    missedFinish = (observed == id || observed == -1) && DualLife.current() != null;
+                }
+                boolean sameEndpoint = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
+                        id >= 0 && request.arg2 == BActivityThread.getUserId() &&
                         "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
                         document != null && document.startsWith("ms-space-") &&
                         document.equals(request.getData().getString("key")) &&
                         process == request.getData().getBinder("process") &&
                         instance == request.getData().getBinder("instance");
+                boolean ended = sameEndpoint && (missedFinish ||
+                        (finishedTask == id && finishedLife != null &&
+                        finishedLife.equals(DualLife.current()) && !active.containsKey(id)));
                 Message result = message(id, LOST);
+                // Negative replies carry a separate receipt. It is never an exit proof.
+                if (sameEndpoint && !ended) {
+                    int status = active.get(id) != this ? 1 : a == null ? 2 :
+                            a.isChangingConfigurations() ? 3 : a.isDestroyed() ? 4 :
+                            resumed ? 5 : starting ? 6 : interrupted ? 7 : stopped ? 8 : 9;
+                    result.getData().putInt("exitStatus",status);
+                    result.getData().putBinder("exitReceipt",challenge);
+                }
                 if (ended) {
+                    if (missedFinish) {
+                        finishedLife = DualLife.current();
+                        finishedTask = id;
+                        active.remove(id);
+                        endSeries();
+                    }
                     result.getData().putBinder("exitChallenge",challenge);
                     result.getData().putString("endedKey",document);
                     result.getData().putString("endedLife",finishedLife);

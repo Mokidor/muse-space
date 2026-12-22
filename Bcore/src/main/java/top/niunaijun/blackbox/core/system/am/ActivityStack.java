@@ -573,7 +573,7 @@ public class ActivityStack {
         onActivityResumed(userId,token,null);
     }
 
-    void onActivityResumed(int userId, IBinder token, ProcessRecord caller) {
+    boolean onActivityResumed(int userId, IBinder token, ProcessRecord caller) {
         synchronized (mTasks) {
             if (firstResume != null) {
                 ActivityRecord r = firstResume.get();
@@ -587,17 +587,19 @@ public class ActivityStack {
                         r.intent != null && r.task.rootIntent == r.intent && r.task.activities.size() == 1 &&
                         r.task.activities.get(0) == r) {
                     Log.i("MuseDualResume","event=claimed_root");
-                    return;
+                    return true;
                 }
             }
             synchronizeTasks();
             ActivityRecord activityRecord = findActivityRecordByToken(userId, token);
             if (activityRecord == null) {
-                return;
+                return false;
             }
             Log.d(TAG, "onActivityResumed : " + activityRecord.component.toString());
             activityRecord.task.removeActivity(activityRecord);
             activityRecord.task.addTopActivity(activityRecord);
+            return caller != null && activityRecord.processRecord == caller &&
+                    activityRecord.userId == userId && !activityRecord.finished;
         }
     }
 

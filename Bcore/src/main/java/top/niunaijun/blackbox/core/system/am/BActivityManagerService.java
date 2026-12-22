@@ -83,8 +83,12 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
                 || r.task == null || r.task.id != taskId || r.task.userId != r.userId || r.finished) return null;
         IBinder observer;
         synchronized (dualObservers) { observer = dualObservers.remove(r); }
-        if (observer != null && observer.isBinderAlive())
+        if (observer != null && observer.isBinderAlive()) {
             getOrCreateSpaceLocked(r.userId).mStack.noteDualClaim(r);
+            top.niunaijun.blackbox.core.system.notification.NotificationChecks.process(
+                    top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event.space_claim,
+                    r.userId,process.diagnosticNumber);
+        }
         return observer;
     }
 
@@ -200,9 +204,11 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             return;
         }
         UserSpace userSpace = getOrCreateSpaceLocked(process.userId);
+        boolean current;
         synchronized (userSpace.mStack) {
-            userSpace.mStack.onActivityResumed(process.userId, token, process);
+            current = userSpace.mStack.onActivityResumed(process.userId, token, process);
         }
+        if (current && token != null) top.niunaijun.blackbox.core.system.DaemonService.onGuestResume(process);
     }
 
     @Override

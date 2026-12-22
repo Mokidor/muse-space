@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import top.niunaijun.blackbox.DualWatch
+import top.niunaijun.blackbox.GuestWatch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.DualRelay
@@ -38,24 +39,48 @@ internal object SpaceSessions {
     fun idle() = pending == null
 
     // Main looper only. A fixed vocabulary, with no titles, URIs, IDs,
-    // account details or wall-clock timestamps. Never written to disk.
+    // account details or wall-clock timestamps. Help has a separate bounded history.
     private val events = java.util.ArrayDeque<String>()
-    private fun note(code: String) {
+    private fun note(code: String) = note(code,null,-1)
+    private fun note(code: String, source: String?, user: Int) = note(code,source,user,null)
+    private fun note(code: String, source: String?, user: Int, trace: ShortcutTrace?) {
+        if (!ShortcutHistory.accepts(code)) return
         if (events.size == 12) events.removeFirst()
         events.addLast(code)
+        runCatching { ShortcutHistory.record(code,source,user,trace) }
         android.util.Log.i("MuseDual","event=space_" + code)
     }
     fun recentChecks(): String = events.joinToString("\n").ifEmpty { "No checks in this process." }
+
+    fun checksForHelp(): String = runCatching {
+        val past = ShortcutHistory.earlier()
+        if (past.isEmpty()) recentChecks()
+        else "Earlier process\n$past\n\nCurrent process\n" + recentChecks()
+    }.getOrElse { recentChecks() }
+
+    fun reportForHelp(): String = ShortcutHistory.report()
+
+    private var previousHint: Toast? = null
+    fun dismissHint() {
+        previousHint?.cancel()
+        previousHint = null
+    }
 
     fun takeOver(source: String, user: Int): Boolean {
         val old = pending ?: return true
         // Repeated taps while this exact document is still launching
         // cannot safely create a second instance or reset its deadline.
+        if (old.source == source && old.user == user && old.state.pending() &&
+                old.state.instance is IBinder && !(old.state.instance as IBinder).isBinderAlive) {
+            old.detail("guest_died")
+            old.discard()
+            return idle()
+        }
         if (old.source == source && old.user == user && old.state.pending()) {
-            note("already_opening")
+            note("already_opening",source,user)
             return false
         }
-        note("superseded")
+        note("superseded",old.source,old.user)
         old.finish(false)
         return idle()
     }
@@ -86,6 +111,9 @@ internal object SpaceSessions {
     }
 
     private class Session(val source: String, val user: Int) {
+        var trace: ShortcutTrace? = null
+        private fun note(code: String) = SpaceSessions.note(code,source,user,trace)
+        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
         var predecessor: SessionRecovery.InProcess? = null
         var failedFirst = false
         // Suppresses only a redundant setup prompt for the exact live page.
@@ -100,10 +128,28 @@ internal object SpaceSessions {
         private var observing = false
         private var attempt = 0L
 
+        private var death: GuestWatch? = null
+        private fun watchAttempt() {
+            if (death != null || pending !== this) return
+            val endpoint = state.instance as? IBinder ?: return
+            val process = state.process as? IBinder ?: return
+            val epoch = attempt
+            death = GuestWatch.start(endpoint, { main.postDelayed(it,0L) }) {
+                if (pending === this && sessions[source] === this && epoch == attempt &&
+                        state.instance === endpoint && state.process === process && !endpoint.isBinderAlive) {
+                    note("guest_died")
+                    finish(false)
+                    // Leave saved proof intact. Only a fresh focused tap can authorize recovery.
+                    discard()
+                }
+            }
+        }
+
         fun waitForProof(ms: Long) {
             check(pending == null)
             pending = this
             val current = ++attempt
+            watchAttempt()
             note(if (ticket != null) "resume" else if (grant != null) "launch" else "remember")
             main.postDelayed({
                 if (pending === this && current == attempt) {
@@ -115,6 +161,8 @@ internal object SpaceSessions {
 
         fun finish(success: Boolean) {
             if (pending !== this) return
+            death?.close()
+            death = null
             val learning = enroll != null
             val first = grant is FirstPage
             if (grant != null) {
@@ -129,6 +177,7 @@ internal object SpaceSessions {
             val prior = runner
             runner = null
             prior?.close()
+            if (prior?.seenBeforeInput == true) detail("target_seen_before_input")
             if (success) note("verified")
             else if (prior != null) note(prior.outcome)
             grant = null
@@ -144,6 +193,7 @@ internal object SpaceSessions {
         fun observe(resume: IBinder?) {
             if (observing || resume == null || (ticket != null && ticket !== resume)) return finish(false)
             observing = true
+            detail("observe_begin")
             val app = BlackBoxCore.getContext()
             val b = DualBinding.forObservation(CHANNEL,state,key,proxy,null,null)
             val current = attempt
@@ -163,6 +213,7 @@ internal object SpaceSessions {
             // Index 0 is the target. Index 1 is the peer or single-Space proof. No slot is read or assigned.
             val run = ColdDirect.Run(ColdDirect(prior),0,null,ColdDirect.Timeline())
             runner = run
+            detail("page_check")
             run.begin(app,b,observer.binder,resume,null,::live,{ end ->
                 main.postDelayed({ if (runner === run) {
                     note("reply_timeout")
@@ -191,10 +242,16 @@ internal object SpaceSessions {
                 val old = predecessor ?: return
                 if (!old.ended || old.process !== state.process || !old.valid(app)) return
             }
+            // Keep a contact, never a transferable authorization. Only the
+            // exact signed predecessor can answer a fresh exit challenge.
+            retainEndpoint = saved.identifies(state.task,key,proxy)
+            note("root_ended")
             exits[source] = SessionRecovery.InProcess(saved,state.process as IBinder,
                 state.instance as IBinder,state.task,key,true)
         }
 
+        private var retainEndpoint = false
+        var endedLink = false
         lateinit var key: String
         lateinit var proxy: ComponentName
         val state = DualState(user)
@@ -211,6 +268,7 @@ internal object SpaceSessions {
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
+                    if (event == "created" || event == "resumed" || event == "restored") watchAttempt()
                     if (event == "resumed" || event == "restored") {
                         if (observing) note("resumed_again")
                         try { observe(message.data.getBinder("resume")) } catch (_: Exception) {
@@ -238,6 +296,7 @@ internal object SpaceSessions {
             finish(false)
             if (recent === this) recent = null
             sessions.remove(source)
+            if (retainEndpoint && live() && publishEndpoint(true)) return
             DualRelay.publish(CHANNEL,user,source,null)
         }
 
@@ -254,7 +313,14 @@ internal object SpaceSessions {
         fun remember() {
             if (state.phase != Phase.BACKGROUND || !live()) return
             recent = this
+            publishEndpoint(false)
+        }
+
+        // The private service only returns a link after this host dies.
+        // The guest and this observer must still be alive when registered.
+        private fun publishEndpoint(ended: Boolean): Boolean =
             DualRelay.publish(CHANNEL,user,source,Bundle().apply {
+                if (ended) putInt("endedOnly",1)
                 putInt("user",user)
                 putString("icon",source)
                 putString("key",key)
@@ -264,21 +330,35 @@ internal object SpaceSessions {
                 putBinder("instance",state.instance as IBinder)
                 putBinder("process",state.process as IBinder)
             })
-        }
+
+        var taskFailure = "task_changed"
+            private set
 
         fun task(host: Context, visible: Boolean = false): ActivityManager.AppTask? {
-            if (!live() || state.phase != (if (visible) Phase.VISIBLE else Phase.BACKGROUND) || !document.matches(key) ||
-                proxy.packageName != host.packageName) return null
-            val tasks = host.getSystemService(ActivityManager::class.java).appTasks
-            val matches = tasks.map { it to requireNotNull(it.taskInfo) }.filter { (_,info) ->
-                info.taskId == state.task || info.baseIntent?.identifier == key
+            fun reject(code: String): ActivityManager.AppTask? {
+                taskFailure = code
+                return null
             }
-            val (task,info) = matches.singleOrNull() ?: return null
-            val base = info.baseIntent ?: return null
-            if (info.taskId != state.task || !info.isRunning || info.numActivities != 1 ||
-                base.identifier != key || base.component != proxy || base.data != null ||
-                base.action != null || base.flags and Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS != 0 ||
-                (info.topActivity != null && info.topActivity != proxy)) return null
+            if (!live()) return reject("guest_gone")
+            if (state.phase != (if (visible) Phase.VISIBLE else Phase.BACKGROUND) || !document.matches(key) ||
+                proxy.packageName != host.packageName) return reject("task_changed")
+            val matches = try {
+                host.getSystemService(ActivityManager::class.java).appTasks.map {
+                    it to requireNotNull(it.taskInfo)
+                }.filter { (_,info) -> info.taskId == state.task || info.baseIntent?.identifier == key }
+            } catch (_: RuntimeException) {
+                return reject("task_unreadable")
+            }
+            val (task,info) = matches.singleOrNull() ?:
+                return reject(if (matches.isEmpty()) "task_missing" else "task_duplicate")
+            val base = info.baseIntent ?: return reject("task_base")
+            if (info.taskId != state.task || base.identifier != key || base.component != proxy ||
+                base.data != null || base.action != null ||
+                base.flags and Intent.FLAG_ACTIVITY_RETAIN_IN_RECENTS != 0) return reject("task_base")
+            if (!info.isRunning) return reject("task_inactive")
+            if (info.numActivities != 1) return reject("task_stack")
+            if (info.topActivity != null && info.topActivity != proxy) return reject("task_top")
+            taskFailure = "task_changed"
             return task
         }
     }
@@ -293,16 +373,23 @@ internal object SpaceSessions {
         return ok && cleared
     }
 
-    private fun hint(host: Context,msg: String) = Toast.makeText(host,msg,Toast.LENGTH_LONG).show()
+    private fun hint(host: Context,msg: String) {
+        dismissHint()
+        previousHint = Toast.makeText(host.applicationContext,msg,Toast.LENGTH_LONG).also { it.show() }
+    }
 
     // CHECK is read-only here. Only the original guest Binder can attest
     // a finish missed by a dead observer. Absence from recents is insufficient.
     @RequiresApi(34)
     private suspend fun finished(host: Context, s: Session, b: DualBinding): SessionRecovery.InProcess? {
-        val saved = SessionRecovery.load(host,s.user,s.source) ?: return null
-        if (!saved.matches(b)) return null
+        val saved = SessionRecovery.load(host,s.user,s.source)
+        if (saved == null || !saved.matches(b)) {
+            s.detail(if (saved == null) "record_missing" else "record_mismatch")
+            return null
+        }
         val challenge = Binder()
         val answer = CompletableDeferred<Boolean>()
+        var refusal = "exit_rejected"
         val request = Message.obtain(null,DualWatch.CHECK,b.task,b.user)
         request.data.apply {
             putBinder("exitChallenge",challenge)
@@ -311,6 +398,22 @@ internal object SpaceSessions {
             putString("key",b.key)
         }
         request.replyTo = Messenger(Handler(Looper.getMainLooper()) { m ->
+            if (!answer.isCompleted && m.what == DualWatch.LOST &&
+                m.data.getBinder("exitReceipt") === challenge &&
+                b.confirms(m.arg1,m.arg2,m.data.getBinder("process"),m.data.getBinder("instance"))) {
+                refusal = when (m.data.getInt("exitStatus",0)) {
+                    1 -> "owner_replaced"
+                    2 -> "owner_gone"
+                    3 -> "config_change"
+                    4 -> "destroyed_unconfirmed"
+                    5 -> "owner_resumed"
+                    6 -> "owner_starting"
+                    7 -> "owner_interrupted"
+                    8 -> "owner_stopped"
+                    9 -> "owner_not_stopped"
+                    else -> "exit_rejected"
+                }
+            }
             answer.complete(m.what == DualWatch.LOST && m.data.getBinder("exitChallenge") === challenge &&
                 m.data.getString("endedKey") == b.key && m.data.getString("endedLife") == saved.life &&
                 b.confirms(m.arg1,m.arg2,m.data.getBinder("process"),m.data.getBinder("instance")))
@@ -318,7 +421,12 @@ internal object SpaceSessions {
         })
         try {
             Messenger(b.instance as IBinder).send(request)
-            if (withTimeoutOrNull(650) { answer.await() } != true) return null
+            val result = withTimeoutOrNull(650) { answer.await() }
+            if (result != true) {
+                s.detail(if (result == null) "exit_timeout" else refusal)
+                return null
+            }
+            s.detail("exit_proved")
         } finally { answer.cancel() }
         return SessionRecovery.InProcess(saved,b.process as IBinder,b.instance as IBinder,b.task,b.key,true)
     }
@@ -326,8 +434,12 @@ internal object SpaceSessions {
     // The service only hands off a session after its former observer died.
     // The guest must acknowledge the replacement and original document key.
     suspend fun resume(host: DualEntryActivity, source: String, user: Int, ready: () -> Boolean): Boolean {
+        val trace = ShortcutTrace()
+        fun note(code: String) = SpaceSessions.note(code,source,user,trace)
+        fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
         var current = sessions[source]
         if (current != null && !current.live() && !current.state.pending()) {
+            detail("dead_session")
             current.discard()
             current = null
         }
@@ -337,9 +449,11 @@ internal object SpaceSessions {
             if (old == null) {
                 if (Build.VERSION.SDK_INT < 34) return false
                 val saved = try { SessionRecovery.load(host,user,source) } catch (_: Exception) {
+                    detail("record_unreadable")
                     hint(host,"Shortcut record unavailable. Choose Reset shortcut in Muse Space.")
                     return true
                 } ?: FirstPage.find(host,user,source) ?: return false
+                detail(if (saved is SessionRecovery) "stored_record" else "first_pin")
                 var next: PageGrant = saved
                 var verified = saved.valid(host)
                 if (!verified && saved is SessionRecovery) {
@@ -365,7 +479,15 @@ internal object SpaceSessions {
                     hint(host,"Could not verify the previous task. Try again or choose Reset shortcut in Muse Space.")
                     return true
                 }
-                create(host,source,user,ready,next)
+                if (next is SessionRecovery.InProcess) {
+                    if (!DualRelay.publish(CHANNEL,user,source,null)) {
+                        note("relay_unavailable")
+                        hint(host,"Space service unavailable. Try again.")
+                        return true
+                    }
+                    note("reopen_ended")
+                }
+                createTraced(host,source,user,ready,next,trace)
                 return true
             }
             check(ready() && old.getString("icon") == source && old.getInt("user",-1) == user)
@@ -375,9 +497,12 @@ internal object SpaceSessions {
             Session(source,user).also {
                 it.key = key
                 it.proxy = proxy
+                it.endedLink = old.getInt("endedOnly",0) == 1
                 check(it.state.recover(old.getInt("task",-1),old.getBinder("process"),old.getBinder("instance"),null))
             }
         }
+        s.trace = trace
+        s.detail(if (rejoin) "relay_session" else "local_session")
         if (s.state.phase == Phase.VISIBLE || s.state.phase == Phase.RESTORING) {
             // A lost STOP report can leave a real stopped task marked
             // visible. Never infer STOP from a tap, timeout or task list.
@@ -398,6 +523,7 @@ internal object SpaceSessions {
                     note("stop_confirmed")
                 }
             }
+            s.detail("wait_stop")
             for (pass in 0..30) {
                 if (s.state.phase == Phase.BACKGROUND || s.state.phase == Phase.INVALID) break
                 delay(32)
@@ -413,8 +539,25 @@ internal object SpaceSessions {
             (if (needsObserver) sessions[source] == null else sessions[source] === s)
         if (!valid()) return true
         val proof = DualBinding(CHANNEL,s.state,s.key,s.proxy,null)
+        // No moveToFront or tab request is allowed via an ended endpoint.
+        // A dead observer is not evidence that a guest task was removed.
+        if (s.endedLink) {
+            val exit = if (Build.VERSION.SDK_INT >= 34 && rejoin && s.live() && idle())
+                finished(host,s,proof) else null
+            if (exit != null && valid() && idle() && exit.valid(host) && valid() &&
+                DualRelay.publish(CHANNEL,user,source,null)) {
+                exits[source] = exit
+                note("exit_rechecked")
+                createTraced(host,source,user,ready,exit,trace)
+            } else if (ready()) {
+                note("exit_unverified")
+                hint(host,"Could not verify the previous task. Check your recent apps.")
+            }
+            return true
+        }
         var available = s.task(host) != null
         if (!available && Build.VERSION.SDK_INT >= 34) {
+            s.detail(if (rejoin) "rejoin_check" else "local_check")
             // Only the failure path waits for Android to finish publishing
             // the task. Never keep a task handle across a suspension.
             for (ms in longArrayOf(55,95,150)) {
@@ -423,6 +566,7 @@ internal object SpaceSessions {
                 if (!valid() || s.state.phase != Phase.BACKGROUND || !s.live()) break
                 if (s.task(host) != null) {
                     available = true
+                    s.detail("task_recovered")
                     android.util.Log.i("MuseDual","event=task_recovered")
                     break
                 }
@@ -439,13 +583,20 @@ internal object SpaceSessions {
                     if (sessions[source] === s) s.discard()
                     else if (sessions[source] != null || !DualRelay.publish(CHANNEL,user,source,null)) return true
                     exits[source] = exit
+                    note("exit_confirmed")
                     android.util.Log.i("MuseDual","event=task_finished")
-                    create(host,source,user,ready,exit)
+                    createTraced(host,source,user,ready,exit,trace)
                     return true
                 }
+                if (exit != null) s.detail("rebuild_blocked")
+                // The guest exchange may span a late Android task update.
+                // A fresh snapshot still has to pass every original check.
+                if (recovered == null && valid() && idle()) available = s.task(host) != null
             }
         }
         if (!available || !valid()) {
+            if (!s.live()) s.detail("endpoint_dead")
+            note(s.taskFailure)
             note("task_unverified")
             if (ready()) hint(host,"Could not verify the original task. Check your recent apps.")
             return true
@@ -555,9 +706,11 @@ internal object SpaceSessions {
                     note("tracking_rechecked")
                     s.interrupted = false
                 }
+                s.detail("bring_front")
                 task.moveToFront()
                 s.timeout(8000)
             } catch (e: Exception) {
+                s.detail("restore_failed")
                 s.discard()
                 throw e
             }
@@ -566,8 +719,15 @@ internal object SpaceSessions {
     }
 
     suspend fun create(host: DualEntryActivity, source: String, user: Int, ready: () -> Boolean, saved: PageGrant? = null) {
+        createTraced(host,source,user,ready,saved,ShortcutTrace())
+    }
+
+    private suspend fun createTraced(host: DualEntryActivity, source: String, user: Int,
+        ready: () -> Boolean, saved: PageGrant?, trace: ShortcutTrace) {
         check(ready() && sessions[source] == null)
         val s = Session(source,user)
+        s.trace = trace
+        s.detail("prepare_task")
         val intent = withContext(Dispatchers.IO) {
             BlackBoxCore.getBActivityManager().service?.prepareDualTask(user,s.observer.binder)
         }
@@ -575,6 +735,7 @@ internal object SpaceSessions {
             intent.identifier?.startsWith("ms-dual-") != true || intent.flags != 0x18082000 ||
             intent.action != null || intent.data != null || intent.selector != null ||
             intent.clipData != null || intent.type != null || !intent.categories.isNullOrEmpty() || intent.`package` != null || !ready()) {
+            s.detail("prepare_rejected")
             hint(host,"Could not open this Space. Check that Muse works in this profile.")
             return
         }
@@ -602,12 +763,168 @@ internal object SpaceSessions {
                     hint(host,"Open the target Space, press Home, then tap this shortcut and choose Remember and open.")
                 } else hint(host,"Press Home in the target Space, then tap this shortcut to return.")
             }
+            s.detail("start_activity")
             host.startActivity(intent)
             s.timeout(30000)
         } catch (e: Exception) {
+            s.detail("start_failed")
             s.discard()
             if (exit != null) exits[source] = exit
             throw e
+        }
+    }
+}
+
+// Best-effort local diagnostics, not consulted by any routing decision.
+// A timing context never participates in a routing decision or leaves the host.
+private class ShortcutTrace {
+    private val number = sequence.updateAndGet { if (it >= 999999) 1 else it + 1 }
+    private val start = SystemClock.elapsedRealtime()
+    fun suffix(): String {
+        val elapsed = SystemClock.elapsedRealtime() - start
+        return if (elapsed in 0L..120000L) " T$number +${elapsed}ms" else ""
+    }
+    companion object { private val sequence = java.util.concurrent.atomic.AtomicInteger() }
+}
+
+// File access happens on the writer or the report's worker thread.
+private object ShortcutHistory {
+    private const val KEEP = 64
+    private const val DAY = 86400000L
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { job ->
+        Thread(job,"SpaceCheckLog").apply { isDaemon = true }
+    }
+    private val pending = java.util.ArrayDeque<Pair<Long,String>>()
+    private var writing = false
+    private val diskLock = Any()
+    private var prior: List<Pair<Long,String>>? = null
+    private val current = java.util.ArrayDeque<Pair<Long,String>>()
+    // Never pass arbitrary values from a guest to disk, Help or logcat.
+    private val vocabulary = setOf(
+        "guest_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
+        "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
+        "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",
+        "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",
+        "owner_resumed", "owner_starting", "owner_interrupted", "owner_stopped", "owner_not_stopped",
+        "record_missing", "record_mismatch", "exit_rejected", "exit_timeout", "exit_proved",
+        "local_check", "rejoin_check", "task_recovered", "rebuild_blocked", "endpoint_dead",
+        "after_scan", "already_opening", "attach_changed", "attach_timeout", "begin_error",
+        "begin_expired", "begin_invalid", "begin_pending", "begin_rejected", "begin_send_failed",
+        "begin_setup", "callback_changed", "callback_missing", "commit_invalid", "commit_pending",
+        "commit_timeout", "credentials_unavailable", "deadline", "detached", "early_focus_loss",
+        "early_input", "endpoint_changed", "exit_confirmed", "exit_rechecked", "exit_unverified",
+        "grant_changed", "guard_changed", "guard_stop", "guard_timeout", "guest_gone",
+        "incomplete_tags", "input", "launch", "link_error", "link_invalid",
+        "link_lost", "link_missing", "link_refused", "link_timeout", "loading_timeout",
+        "node_at_commit", "node_id_lost", "node_id_replaced", "node_resume", "node_state",
+        "node_unassigned", "node_window_changed", "not_ready", "not_stopped", "not_task_root",
+        "observe_failed", "post_check", "previous_guest_live", "previous_unverified", "probe_error",
+        "profile_changed", "query_close", "query_open", "queue_failed", "refresh_failed",
+        "relay_unavailable", "remember", "reopen_ended", "reply_rejected", "reply_timeout",
+        "report_failed", "resume", "resume_only", "resumed_again", "root_ended",
+        "root_unavailable", "row_changed", "sample_state", "save_failed", "scan_callback_changed",
+        "scan_failed", "scan_other", "scan_pending", "scan_window_changed", "session_changed",
+        "session_lost", "stop_confirmed", "stopped", "superseded", "tab_not_selected",
+        "tag_conflict", "target_unmatched", "task_base", "task_changed", "task_duplicate",
+        "task_inactive", "task_missing", "task_stack", "task_top", "task_unreadable",
+        "task_unverified", "tracking_paused", "tracking_rechecked", "tracking_rejected", "tracking_unverified",
+        "verified", "wait_expired", "window_changed", "window_left", "window_not_ready"
+    )
+    fun accepts(code: String) = code in vocabulary
+    private fun file() = android.util.AtomicFile(java.io.File(
+        BlackBoxCore.getContext().noBackupFilesDir,"space-checks-v1"))
+
+    // Short labels are local to this host process. Never serialize the map.
+    private val aliases = mutableMapOf<Pair<Int,String>,Int>()
+    private val liveRows = java.util.ArrayDeque<Pair<Long,String>>()
+    private val timed = Regex(""" T[1-9][0-9]{0,5} [+][0-9]{1,6}ms$""")
+    private fun allowedRow(raw: String): Boolean {
+        val row = raw.replace(timed,"")
+        if (accepts(row)) return true // 447 and non-icon events
+        val label = row.substringBefore(' ')
+        return label.matches(Regex("S([1-9]|[1-5][0-9]|6[0-4])")) &&
+            row.contains(' ') && accepts(row.substringAfter(' '))
+    }
+    @Synchronized fun record(code: String, source: String?, user: Int, trace: ShortcutTrace?) {
+        if (!accepts(code)) return
+        if (pending.size >= KEEP) pending.removeFirst()
+        val tag = if (source == null) null else {
+            val key = user to source
+            aliases[key] ?: if (aliases.size >= 64) null else (aliases.size+1).also { aliases[key] = it }
+        }
+        val row = System.currentTimeMillis() to ((if (tag == null) code else "S$tag $code") + trace?.suffix().orEmpty())
+        if (liveRows.size >= KEEP) liveRows.removeFirst()
+        liveRows.addLast(row)
+        pending.addLast(row)
+        if (writing) return
+        writing = true
+        try { writer.execute { flush() } } catch (_: Exception) { writing = false }
+    }
+
+    // Read the old file once before the first write in this host process.
+    private fun previous(): List<Pair<Long,String>> {
+        prior?.let { return it }
+        val rows = runCatching {
+            val f = file()
+            require(f.baseFile.length() <= 8192)
+            java.io.DataInputStream(f.openRead()).use { stream ->
+                val size = stream.readInt()
+                require(size in 0..KEEP)
+                List(size) {
+                    val time = stream.readLong()
+                    val code = stream.readUTF()
+                    require(time > 0 && allowedRow(code))
+                    time to code
+                }.also { require(stream.read() == -1) }
+            }
+        }.getOrDefault(emptyList())
+        prior = rows
+        return rows
+    }
+
+    fun earlier(): String = synchronized(diskLock) {
+        val now = System.currentTimeMillis()
+        previous().filter { now-it.first in 0L..DAY }.joinToString("\n") { it.second }
+    }
+
+    // Do disk I/O only on the caller's worker thread. Never hold the record
+    // lock while waiting for the writer. Include events pending an async flush.
+    fun report(): String {
+        val before = synchronized(diskLock) { previous() }
+        val live = synchronized(this) { liveRows.toList() }
+        val now = System.currentTimeMillis()
+        fun lines(rows: List<Pair<Long,String>>) = rows.filter {
+            now-it.first in 0L..DAY && allowedRow(it.second)
+        }.joinToString("\n") { "${java.time.Instant.ofEpochMilli(it.first)}  ${it.second}" }
+        val old = lines(before)
+        val latest = lines(live).ifEmpty { "No recent checks" }
+        return (if (old.isEmpty()) "" else "Earlier process\n$old\n\n") + "Current process\n$latest"
+    }
+
+    private fun flush() {
+        while (true) {
+            val batch = synchronized(this) {
+                if (pending.isEmpty()) { writing = false; return }
+                pending.toList().also { pending.clear() }
+            }
+            runCatching {
+                synchronized(diskLock) {
+                    previous()
+                    for (row in batch) {
+                        if (current.size >= KEEP) current.removeFirst()
+                        current.addLast(row)
+                    }
+                    val f = file()
+                    val stream = f.startWrite()
+                    try {
+                        val out = java.io.DataOutputStream(stream)
+                        out.writeInt(current.size)
+                        for ((time,code) in current) { out.writeLong(time); out.writeUTF(code) }
+                        out.flush()
+                        f.finishWrite(stream)
+                    } catch (_: Exception) { f.failWrite(stream) }
+                }
+            }
         }
     }
 }

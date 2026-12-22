@@ -7,6 +7,8 @@ import android.os.IInterface;
 import android.os.Process;
 
 import java.util.Arrays;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event;
 
 import top.niunaijun.blackbox.core.IBActivityThread;
 import top.niunaijun.blackbox.entity.AppConfig;
@@ -25,6 +27,14 @@ public class ProcessRecord extends Binder {
     public int userId;
     // Diagnostic local metadata only. Never part of AppConfig or the guest identity.
     volatile String museOwner;
+    private static int sequence;
+    private static synchronized int nextNumber() {
+        if (sequence >= 999999) sequence = 0;
+        return ++sequence;
+    }
+    // Local ordinal only, not part of any Intent, account or permission.
+    public final int diagnosticNumber = nextNumber();
+    final long recordCreated = System.currentTimeMillis();
 
     public ConditionVariable initLock = new ConditionVariable();
 
@@ -59,9 +69,14 @@ public class ProcessRecord extends Binder {
         return config;
     }
 
-    public void kill() {
+    // Record the request before the existing Android call. A request alone
+    // proves neither successful termination nor the sender of a later signal.
+    void kill(Event request) {
         if (pid > 0) {
             try {
+                try {
+                    if (MuseProcesses.isMain(this,userId)) NotificationChecks.process(request,userId,diagnosticNumber);
+                } catch (RuntimeException | LinkageError ignored) {}
                 Process.killProcess(pid);
             } catch (Throwable e) {
                 e.printStackTrace();

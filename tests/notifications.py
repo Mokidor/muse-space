@@ -20,8 +20,8 @@ stubs={
 'android.os.Build':'class Build {public static class VERSION {public static int SDK_INT=37;} public static class VERSION_CODES{public static final int O=26,M=23;}}',
 'android.os.RemoteException':'class RemoteException extends Exception {}',
 'android.os.SystemClock':'class SystemClock {public static long now; public static long elapsedRealtime(){return now;}}',
-'android.os.IBinder':'interface IBinder {boolean isBinderAlive();}',
-'android.os.Binder':'class Binder implements IBinder {public static int getCallingPid(){return 9;}public boolean isBinderAlive(){return true;}}',
+'android.os.IBinder':'interface IBinder {interface DeathRecipient {void binderDied();} void linkToDeath(DeathRecipient r,int flags) throws RemoteException; boolean unlinkToDeath(DeathRecipient r,int flags); boolean isBinderAlive();}',
+'android.os.Binder':'class Binder implements IBinder {public static int getCallingPid(){return 9;}public boolean live=true;public DeathRecipient watch;public void linkToDeath(DeathRecipient r,int flags) throws RemoteException {if (!live)throw new RemoteException();assert watch==null;watch=r;} public boolean unlinkToDeath(DeathRecipient r,int flags){if (watch!=r)return false;watch=null;return true;} public boolean isBinderAlive(){return live;}}',
 'android.R':'class R {public static class drawable{public static int ic_dialog_info=1;}}',
 'android.util.AtomicFile':'''class AtomicFile {
  java.io.File f;public AtomicFile(java.io.File f){this.f=f;}
@@ -67,8 +67,8 @@ stubs={
   if(noSnapshot)throw new IllegalStateException();
   return rows.keySet().toArray(android.service.notification.StatusBarNotification[]::new);}
  public void createNotificationChannel(NotificationChannel c){channels.putIfAbsent(c.id,new NotificationChannel(c.id,c.id,c.imp));}
- public NotificationChannel getNotificationChannel(String s){return channels.get(s);}
- public java.util.List<NotificationChannel> getNotificationChannels(){return new java.util.ArrayList<>(channels.values());}
+ public NotificationChannel getNotificationChannel(String s){NotificationChannel c=channels.get(s);if(c==null)return null;NotificationChannel copy=new NotificationChannel(c.id,c.id,c.imp);copy.group=c.group;return copy;}
+ public java.util.List<NotificationChannel> getNotificationChannels(){return channels.keySet().stream().map(this::getNotificationChannel).toList();}
  public void deleteNotificationChannel(String s){channels.remove(s);}
  public NotificationChannelGroup getNotificationChannelGroup(String id){return new NotificationChannelGroup();}
  public void createNotificationChannelGroup(NotificationChannelGroup g){}
@@ -98,12 +98,22 @@ stubs={
  public android.content.ServiceConnection last(){return last;}
 }''',
 'top.niunaijun.blackbox.BlackBoxCore':'''class BlackBoxCore {
+ public static BlackBoxCore get(){return new BlackBoxCore();}
+ public static android.os.IBinder binder;
+ public android.os.IBinder getService(String name){return binder;}
  static android.content.Context app=new android.content.Context();public static android.content.Context getContext(){return app;}
  public static String getHostPkg(){return "host";}}''',
 'top.niunaijun.blackbox.utils.compat.BuildCompat':'class BuildCompat {public static boolean isOreo(){return true;}}',
 'top.niunaijun.blackbox.proxy.ProxyManifest':'class ProxyManifest {public static String getProxyService(int slot){return "p"+slot;}}',
 'top.niunaijun.blackbox.proxy.ProxyService':'class ProxyService {public static String ACTION_KEEP_ALIVE="keep";}',
-pkg+'.notification.IBNotificationManagerService': 'interface IBNotificationManagerService {'+methods+' abstract class Stub extends android.os.Binder implements IBNotificationManagerService{}}',
+'android.util.Log':'class Log {public static int w(String s,String m){return 0;}}',
+'top.niunaijun.blackbox.app.BActivityThread':'class BActivityThread {public static int getUserId(){return 1;}}',
+pkg+'.ServiceManager':'class ServiceManager {public static String NOTIFICATION_MANAGER="notification";}',
+'top.niunaijun.blackbox.fake.frameworks.BlackManager':'''abstract class BlackManager<S> {
+ protected abstract String getServiceName();
+ public S getService(){return null;}
+}''',
+pkg+'.notification.IBNotificationManagerService': 'interface IBNotificationManagerService {android.os.IBinder asBinder();'+methods+' abstract class Stub extends android.os.Binder implements IBNotificationManagerService{public android.os.IBinder asBinder(){return this;} public static IBNotificationManagerService asInterface(android.os.IBinder b){return (IBNotificationManagerService)b;}}}',
 pkg+'.notification.NotificationChannelManager':'class NotificationChannelManager {public static NotificationChannelManager get(){return null;}}',
 pkg+'.ISystemService':'interface ISystemService {void systemReady();}',
 pkg+'.user.BUserInfo':'class BUserInfo {public int id;public BUserInfo(int i){id=i;}}',
@@ -116,10 +126,10 @@ pkg+'.pm.BPackageManagerService':'''class BPackageManagerService {
  public static boolean available=true;public static BPackageManagerService get(){return new BPackageManagerService();}
  public boolean isInstalled(String p,int u){return available;}}''',
 pkg+'.ProcessRecord':'''class ProcessRecord {
- public int userId,bpid;public static boolean bad;
+ public int userId,bpid,diagnosticNumber=1;public static boolean bad;
  public ProcessRecord(int u){userId=u;bpid=u;}
  public String getPackageName(){return "com.facebook.aura";}
- public ProcessRecord bActivityThread=this;public android.os.Binder asBinder(){return new android.os.Binder();}
+ public ProcessRecord bActivityThread=this;private final android.os.Binder token=new android.os.Binder(); public android.os.Binder asBinder(){return token;}
  public void bindApplication(){if(bad)throw new IllegalStateException();}
 }''',
 pkg+'.MuseProcesses':'''class MuseProcesses {static String PKG="com.facebook.aura";
@@ -148,6 +158,7 @@ with TemporaryDirectory() as folder:
  for name,body in stubs.items():
   namespace,cls=name.rsplit('.',1)
   (t/(cls+'.java')).write_text('package '+namespace+';\n'+imports+'\npublic '+body)
- files=[n/(c+'.java') for c in ['BNotificationManagerService','NotificationRoute','NotificationRecord','NotificationChecks']]
- subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',*files,root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
+ (t/'PresenceFixture.java').write_text('package top.niunaijun.blackbox.core.system.notification; public class PresenceFixture {public static String key(String tag){return NotificationRoute.tag("com.facebook.aura",1,tag);} public static BNotificationManagerService make(java.util.concurrent.ScheduledExecutorService timer){return new BNotificationManagerService(new NotificationPresence(timer));}}')
+ files=[n/(c+'.java') for c in ['BNotificationManagerService','NotificationPresence','NotificationRoute','NotificationRecord','NotificationChecks']]
+ subprocess.run(['javac','-d',t,core/'NotificationKeeper.java',base/'GuestWatch.java',*files,base/'fake/frameworks/BNotificationManager.java',root/'tests/NotificationTests.java',*t.glob('*.java')],check=True)
  subprocess.run(['java','-ea','-cp',t,pkg+'.NotificationTests'],cwd=t,check=True,timeout=20)

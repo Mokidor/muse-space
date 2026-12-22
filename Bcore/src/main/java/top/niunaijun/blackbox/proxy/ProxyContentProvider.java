@@ -29,6 +29,7 @@ public class ProxyContentProvider extends ContentProvider {
             extras.setClassLoader(AppConfig.class.getClassLoader());
             AppConfig appConfig = extras.getParcelable(AppConfig.KEY);
             BlackBoxCore.currentActivityThread().initProcess(appConfig);
+            top.niunaijun.blackbox.ShareLaunch.setProcessNumber(extras.getInt("_ms_process_number",0));
 
             Bundle bundle = new Bundle();
             BundleCompat.putBinder(bundle, "_Black_|_client_", BlackBoxCore.currentActivityThread());

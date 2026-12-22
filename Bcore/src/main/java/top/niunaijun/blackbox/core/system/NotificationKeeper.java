@@ -18,6 +18,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.GuestWatch;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
@@ -85,9 +86,44 @@ final class NotificationKeeper {
         a.pending = timer.schedule(() -> {
             synchronized (NotificationKeeper.this) {
                 if (!a.current()) return;
+                a.started = true;
                 workers.execute(a::begin);
             }
         },delay,TimeUnit.SECONDS);
+    }
+
+    // An already running guest may have appeared after discovery, or after
+    // the retry budget expired. Never start a guest from a resume callback.
+    synchronized void resumed(ProcessRecord caller) {
+        if (closed || caller == null || !MuseProcesses.isMain(caller,caller.userId) ||
+                stopped.contains(caller.userId)) return;
+        Attempt old = running.get(caller.userId);
+        // A real foreground resume during backoff can supply the exact
+        // replacement immediately. Never race a bind that has already begun.
+        if (old != null && !old.bound && !old.waitingRetry()) return;
+        if (old != null && old.process == caller) {
+            NotificationChecks.process(Event.resume_bound,caller.userId,caller.diagnosticNumber);
+            return;
+        }
+        workers.execute(() -> {
+            int user = caller.userId;
+            BUserInfo info = BUserManagerService.get().getUserInfo(user);
+            if (info == null || !installed(info) ||
+                    BProcessManagerService.get().findProcessRecord(MuseProcesses.PKG,MuseProcesses.PKG,user) != caller)
+                return;
+            Attempt next;
+            synchronized (NotificationKeeper.this) {
+                if (closed || stopped.contains(user) || running.get(user) != old) return;
+                if (old != null && !old.bound && !old.waitingRetry()) return;
+                int failures = old != null && old.waitingRetry() ? old.failures : 0;
+                if (old != null) old.detach();
+                next = new Attempt(info,failures);
+                next.started = true;
+                running.put(user,next);
+                NotificationChecks.record(Event.resume_bind,user);
+            }
+            next.begin(caller);
+        });
     }
 
     synchronized void stop(int user) {
@@ -108,15 +144,19 @@ final class NotificationKeeper {
         final BUserInfo info;
         final int failures;
         ScheduledFuture<?> pending;
-        boolean registered, bound;
+        boolean registered, bound, started;
+        boolean waitingRetry() { return !started && failures > 0; }
         long since;
         ComponentName expected;
         ProcessRecord process;
+        GuestWatch death;
 
         Attempt(BUserInfo info, int failures) { this.info=info; this.failures=failures; }
         boolean current() { return !closed && running.get(info.id)==this; }
 
-        void begin() {
+        void begin() { begin(null); }
+
+        void begin(ProcessRecord resumed) {
             Event failure = Event.process_unavailable;
             try {
                 synchronized (NotificationKeeper.this) { if (!current()) return; }
@@ -127,11 +167,11 @@ final class NotificationKeeper {
                     return;
                 }
                 String pkg = MuseProcesses.PKG;
-                ProcessRecord p = BProcessManagerService.get().startProcessLocked(pkg,pkg,info.id,-1,-1);
+                ProcessRecord p = resumed != null ? resumed : BProcessManagerService.get().startProcessLocked(pkg,pkg,info.id,-1,-1);
                 if (p==null || !MuseProcesses.isMain(p,info.id) || !live(p)) { fail(failure); return; }
                 synchronized (NotificationKeeper.this) { if (!current()) return; }
                 failure = Event.init_failed;
-                p.bActivityThread.bindApplication();
+                if (resumed == null) p.bActivityThread.bindApplication();
                 if (!installed(info) || !live(p) ||
                         BProcessManagerService.get().findProcessRecord(pkg,pkg,info.id)!=p) {
                     fail(Event.bind_invalid);
@@ -171,10 +211,19 @@ final class NotificationKeeper {
                     fail(Event.bind_invalid);
                     return;
                 }
+                // Android may leave a ServiceConnection registered after the
+                // guest vanishes. Race both signals through the same attempt.
+                final IBinder endpoint = process.bActivityThread.asBinder();
+                death = GuestWatch.start(endpoint, workers, () -> {
+                    synchronized (NotificationKeeper.this) {
+                        if (current() && !endpoint.isBinderAlive()) fail(Event.binding_lost);
+                    }
+                });
+                if (!current()) return;
                 bound = true;
                 since = SystemClock.elapsedRealtime();
                 pending.cancel(false);
-                NotificationChecks.record(Event.bound);
+                NotificationChecks.process(Event.bound,info.id,process.diagnosticNumber);
             }
         }
         @Override public void onServiceDisconnected(ComponentName name) { fail(Event.disconnected); }
@@ -182,6 +231,7 @@ final class NotificationKeeper {
         @Override public void onNullBinding(ComponentName name) { fail(Event.bind_invalid); }
 
         void detach() {
+            if (death != null) { death.close(); death = null; }
             if (pending!=null) pending.cancel(false);
             if (registered) {
                 registered=false;
@@ -193,14 +243,14 @@ final class NotificationKeeper {
             synchronized (NotificationKeeper.this) {
                 if (!current()) return;
                 running.remove(info.id);
-                NotificationChecks.record(event);
+                NotificationChecks.record(event,info.id);
                 detach();
                 int count=bound && SystemClock.elapsedRealtime()-since>=60000 ? 0 : failures;
                 if (count >= BACKOFF.length) {
-                    NotificationChecks.record(Event.retries_exhausted);
+                    NotificationChecks.record(Event.retries_exhausted,info.id);
                     return;
                 }
-                NotificationChecks.record(Event.retry_pending);
+                NotificationChecks.record(Event.retry_pending,info.id);
                 schedule(info,count+1,BACKOFF[count]);
             }
         }
