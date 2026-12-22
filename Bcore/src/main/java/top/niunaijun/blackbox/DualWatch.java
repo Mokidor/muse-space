@@ -867,7 +867,9 @@ public final class DualWatch {
                 // -1 for getTaskId and the final lifecycle event cannot find us.
                 // Confirm only an actual finish of the original tracked owner.
                 boolean missedFinish = stopped && !resumed && active.get(id) == this &&
-                        a != null && a.isFinishing() && !a.isChangingConfigurations() &&
+                        a != null && !a.isChangingConfigurations() &&
+                        (a.isFinishing() || (a.isDestroyed() && !starting && !interrupted &&
+                                a.getTaskId() == -1)) &&
                         (a.getTaskId() == id || a.getTaskId() == -1) && DualLife.current() != null;
                 boolean ended = SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 34 &&
                         id >= 0 && (missedFinish || (finishedTask == id && finishedLife != null &&

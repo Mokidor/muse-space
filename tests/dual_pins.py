@@ -1634,6 +1634,9 @@ class Rewrite {
         def run_source(dest,mode,clazz="PermitChecks",alias=False):
             subprocess.run(["java","-ea","-Drelease.gate=true","-Dnative.source=true","-Dnative.alias="+str(alias).lower(),
                "-Dprofiles="+str(mode in ("twoProfiles","lostProfile") or mode.startswith("growth")).lower(),"-Dtest.dir="+str(dest),"-cp",cp,pkg+"."+clazz,mode],check=True)
+        log_folder=t/"history";log_folder.mkdir()
+        for mode in ("historySeed","historyRead","historyExpired","historyCorrupt"):
+            run_source(log_folder,mode,"SourceChecks")
         for case in ("Recover","Repeat","Reject","Destroy","Replace","Starting","Dead","Root","Stack",
                      "Key","Revoke","Race","Life","Reset"):
             folder=t/("idle"+case);folder.mkdir()
@@ -1670,7 +1673,7 @@ class Rewrite {
             if case in ("rejoinFirst","rejoinSelected","rejoinSaved"):
                 # Read the newly persisted record in another JVM after a simulated boot.
                 run_source(folder,"singleBoot","SourceChecks")
-        for case in ("growthClean","growthRemoval","growthSeed"):
+        for case in ("growthClean","growthRemoval","growthOrders","growthSeed"):
             folder=t/case; folder.mkdir()
             run_source(folder,case,"SourceChecks")
             if case=="growthSeed":
@@ -1690,7 +1693,7 @@ class Rewrite {
                      "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
                      "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",
                      "CheckWrap","CheckFour","CheckFive","CheckUnrelated","CheckSubclass","CheckInput","CheckFocus","CheckBack","CheckToken","CheckRoot","CheckId","CheckIdKnown","CheckIdAfter","CheckIdSwap","CheckIdPartial","CheckIdToken","CheckIdFullLate","CheckIdFullKept","CheckIdFullRole","CheckIdFullGrowth","CheckIdFullOrder","CheckIdFullMixed","CheckIdFullToken","CheckIdFullTouch","CheckIdFullFocus","CheckIdFullRepeat","CheckIdLost","CheckIdPartialSlow","CheckIdPartialRemoved","CheckDenied","CheckEndpoint","CheckLost","CheckDetach","CheckRefresh","CheckTimeout","CheckQuery",
-                     "DoorFastWrapped","DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","ExitRemoved","ExitRemovedKnown","ExitRemovedPresent","ExitRecreate","ExitStranger","ExitMissingLive","DoorFastDelegate","DoorFastSwapped","DoorFastDelegateInput","ExitDetached","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
+                     "DoorFastWrapped","DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","ExitHostSame","ExitHostRebuild","ExitHostLate","ExitHostLateSame","ExitHostStopped","ExitHostLateRotate","ExitHostRotate","ExitHostReused","ExitHostPresent","ExitHostRevoked","ExitHostWrongBinder","ExitHostChangedBoot","ExitHostBothGone","ExitHostForget","ExitRemoved","ExitRemovedKnown","ExitRemovedPresent","ExitRecreate","ExitStranger","ExitMissingLive","DoorFastDelegate","DoorFastSwapped","DoorFastDelegateInput","ExitDetached","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extra"+case,"SourceChecks")

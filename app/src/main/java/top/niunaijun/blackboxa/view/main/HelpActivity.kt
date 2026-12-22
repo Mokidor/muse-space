@@ -21,7 +21,7 @@ class HelpActivity : BaseActivity() {
             binding.version.setOnLongClickListener {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Shortcut checks · oldest first")
-                    .setMessage(SpaceSessions.recentChecks())
+                    .setMessage(SpaceSessions.checksForHelp())
                     .setPositiveButton(android.R.string.ok,null)
                     .show()
                 true

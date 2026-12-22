@@ -1028,6 +1028,64 @@ public final class SourceChecks {
                     System.out.println("PASS live task reused, warm chat corrected, selected target untouched "+mode);
                     return;
                 }
+                if(mode.startsWith("extraExitHost")){
+                    var oldObserver=(android.os.Binder)BlackBoxCore.observer;
+                    int oldId=g.task;
+                    DualWatch.event(g,3);
+                    if(!mode.endsWith("Present"))am.tasks.remove(card);
+                    if(!mode.endsWith("Stopped"))g.dead=true;
+                    g.task=-1;
+                    if(mode.endsWith("Rotate"))g.changing=true;
+                    boolean missed=mode.contains("Late") || mode.endsWith("Stopped");
+                    if(!missed)DualWatch.destroyed(g);
+                    if(mode.endsWith("Reused")){
+                        var other=am.new AppTask();other.info.taskId=oldId;
+                        other.info.baseIntent=new Intent("another").setIdentifier("another");am.tasks.add(other);
+                    }
+                    if(mode.endsWith("Revoked"))original[i].enabled=false;
+                    if(!mode.endsWith("Same")){
+                        oldObserver.responding=false;
+                        forgetHost();
+                    }
+                    if(mode.endsWith("BothGone"))BlackBoxCore.server=new top.niunaijun.blackbox.DualRelay();
+                    if(mode.endsWith("ChangedBoot"))android.provider.Settings.Global.count++;
+                    if(mode.endsWith("WrongBinder")){
+                        var link=top.niunaijun.blackbox.DualRelay.read(2,7,pin.action);
+                        if(link!=null){
+                            link.putBinder("process",new android.os.Binder());
+                            assert top.niunaijun.blackbox.DualRelay.publish(2,7,pin.action,link);
+                        }
+                    }
+                    if(mode.endsWith("Forget"))assert extra.clear(7);
+                    boolean ok=List.of("extraExitHostRebuild","extraExitHostSame","extraExitHostLate",
+                            "extraExitHostLateSame").contains(mode);
+                    int launches=Activity.launched.size();
+                    assert start(pin).finished;
+                    if(mode.endsWith("Forget")){
+                        // A cleared pin can still open its setup document.
+                        // No grant, motion of the old task or automatic tab selection.
+                        assert am.moved.isEmpty() && records.load(host,7,pin.action)==null;
+                        assert Activity.launched.size()==launches+1 && Activity.launched.get(launches).watch==0;
+                        assert top.niunaijun.blackbox.DualRelay.read(2,7,pin.action)==null;
+                        System.out.println("PASS cleared record cannot reauthorize the old target");return;
+                    }
+                    assert am.moved.isEmpty() && Activity.launched.size()==launches+(ok?1:0):mode+extra.recentChecks();
+                    if(ok){
+                        var intent=Activity.launched.get(launches);
+                        assert intent.watch==1 && !intent.key.equals(doc.key);
+                        assert top.niunaijun.blackbox.DualRelay.read(2,7,pin.action)==null;
+                        var next=new AuraMainActivity();next.task=191;
+                        var replacement=am.new AppTask();replacement.info.taskId=next.task;
+                        replacement.info.baseIntent=intent;am.tasks.add(replacement);
+                        DualWatch.attach(next.task,BlackBoxCore.observer,intent.key,true);
+                        var row=tabs(next,-1,5);
+                        DualWatch.event(next,1);DualWatch.event(next,2);android.os.Handler.advance(1350);
+                        for(int k=0;k<5;k++)assert row[k].clicks==(k==i?1:0):extra.recentChecks();
+                        tabs(next,i,5);android.os.Handler.advance(12000);
+                        assert extra.recentChecks().endsWith("verified") && extra.idle();
+                    }
+                    System.out.println("PASS "+mode+" launches="+(Activity.launched.size()-launches));return;
+                }
                 for(int round=0;round<3;round++){
                     if (mode.equals("extraExitRemoved") || mode.equals("extraExitRemovedKnown") ||
                             mode.equals("extraExitRemovedPresent") || mode.equals("extraExitRecreate") ||
@@ -1618,8 +1676,79 @@ public final class SourceChecks {
         System.out.println("PASS remove four cards, reopen 3+1 Spaces, remove last again and reverse order");
     }
 
+    static void forgetHost()throws Exception{
+        for(String key:new String[]{"sessions","exits","recent","events"}){
+            Field f=SpaceSessions.class.getDeclaredField(key);f.setAccessible(true);
+            if(key.equals("recent")) f.set(null,null);
+            else if(key.equals("events")) ((java.util.ArrayDeque<?>)f.get(null)).clear();
+            else ((Map<?,?>)f.get(null)).clear();
+        }
+    }
+
+    // Exercise all four possible last cards, every removal order and
+    // both users. Only the original guest may attest the old instance.
+    static void orderMatrix() throws Exception {
+        MarkChecks.setup();
+        var icons=new ShortcutInfo[4];
+        int[] slots={0,1,0,2};
+        for(int i=0;i<4;i++){
+            BActivityThread.user=i==2?7:8;
+            var src=new AuraMainActivity();src.task=41+i;DualWatch.event(src,2);
+            tabs(src,slots[i],i==2?1:3);
+            var icon=icons[i]=request(slots[i],false);
+            pins.saved.put(icon.id,icon);DualWatch.paused(src);
+        }
+        var orders=new ArrayList<int[]>();
+        for(int a=0;a<4;a++)for(int b=0;b<4;b++)for(int c=0;c<4;c++)for(int d=0;d<4;d++){
+            if(java.util.stream.IntStream.of(a,b,c,d).distinct().count()==4)orders.add(new int[]{a,b,c,d});
+        }
+        assert orders.size()==24;
+        var guests=new AuraMainActivity[4];var observers=new android.os.Binder[4];
+        int taskId=400;
+        for(int pass=0;pass<=24;pass++){
+            if(pass>0){
+                for(int j:orders.get(pass-1)){
+                    BActivityThread.user=j==2?7:8;
+                    var old=guests[j];int id=old.task;
+                    am.tasks.removeIf(card->card.info.taskId==id);
+                    old.dead=true;
+                    if((pass+j)%3!=0)old.task=-1;
+                    if((pass+j)%3!=1)DualWatch.destroyed(old);
+                }
+                if(pass%2==0){
+                    for(var observer:observers)observer.responding=false;
+                    forgetHost();
+                }
+                if(pass%6==0)android.os.Handler.advance(4*3600*1000);
+            }
+            for(int i:orders.get((pass*7)%24)){
+                int user=BActivityThread.user=i==2?7:8;
+                int target=slots[i],count=i==2?1:3;
+                int before=Activity.launched.size();
+                assert start(icons[i].target).finished && Activity.launched.size()==before+1:
+                    pass+"/"+i+" "+extra.recentChecks();
+                assert AlertDialog.prompts==0 && am.moved.isEmpty();
+                var doc=Activity.launched.get(before);
+                var guest=guests[i]=new AuraMainActivity();guest.task=taskId++;
+                var card=am.new AppTask();card.info.taskId=guest.task;card.info.baseIntent=doc;am.tasks.add(card);
+                observers[i]=(android.os.Binder)BlackBoxCore.observer;
+                DualWatch.attach(guest.task,BlackBoxCore.observer,doc.key,true);
+                var row=tabs(guest,-1,count);
+                DualWatch.event(guest,1);DualWatch.event(guest,2);android.os.Handler.advance(1350);
+                for(int k=0;k<count;k++)assert row[k].clicks==(k==target?1:0):pass+"/"+i+" "+extra.recentChecks();
+                tabs(guest,target,count);android.os.Handler.advance(12000);
+                assert extra.idle() && records.load(host,user,icons[i].target.action)!=null;
+                assert extra.recentChecks().endsWith("verified"):extra.recentChecks();
+                DualWatch.event(guest,3);
+            }
+        }
+        assert Activity.launched.size()==100 && android.view.accessibility.AccessibilityNodeInfo.total==100;
+        System.out.println("PASS 24 removal permutations, 12 host losses, 100 exact targets, two profiles");
+    }
+
     static void growing(String mode)throws Exception{
         if(mode.equals("growthRemoval")){removalRound();return;}
+        if(mode.equals("growthOrders")){orderMatrix();return;}
         MarkChecks.setup();
         boolean boot=mode.equals("growthBoot");
         boolean legacy=!mode.equals("growthClean");
@@ -1948,10 +2077,46 @@ public final class SourceChecks {
         System.out.println("PASS new pin creates independent document without prompting or adopting old B");
     }
 
+    static void historyCase(String mode)throws Exception{
+        var path=host.getNoBackupFilesDir().toPath().resolve("space-checks-v1");
+        var show=SpaceSessions.class.getDeclaredMethod("checksForHelp");
+        if(mode.equals("historySeed")){
+            var note=SpaceSessions.class.getDeclaredMethod("note",String.class);
+            note.setAccessible(true);
+            note.invoke(extra,"already_opening");
+            for(int k=0;k<11;k++)note.invoke(extra,"resume");
+            note.invoke(extra,"verified");
+            note.invoke(extra,"https://unrecorded.invalid/?x=Secret");
+            note.invoke(extra,"unknown_string");
+            assert !extra.recentChecks().contains("Secret") && !extra.recentChecks().contains("unknown_string");
+            Class<?> h=Class.forName("top.niunaijun.blackboxa.view.main.ShortcutHistory");
+            Field worker=h.getDeclaredField("writer");worker.setAccessible(true);
+            ((java.util.concurrent.ExecutorService)worker.get(null)).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+            String bytes=new String(java.nio.file.Files.readAllBytes(path),java.nio.charset.StandardCharsets.ISO_8859_1);
+            assert !bytes.contains("Secret")&&!bytes.contains("already_opening")&&bytes.contains("verified");
+        }else{
+            if(mode.equals("historyCorrupt"))java.nio.file.Files.write(path,new byte[]{1,2,3});
+            if(mode.equals("historyExpired")){
+                try(var expired=new java.io.DataOutputStream(java.nio.file.Files.newOutputStream(path))){
+                    expired.writeInt(1);expired.writeLong(System.currentTimeMillis()-90000000L);expired.writeUTF("verified");
+                }
+            }
+            String view=(String)show.invoke(extra);
+            assert extra.recentChecks().equals("No checks in this process.");
+            if(mode.equals("historyRead")){
+                assert view.startsWith("Earlier process") && view.contains("verified") && view.contains("Current process");
+                assert view.lines().filter("resume"::equals).count()==11;
+            }else assert view.equals(extra.recentChecks()):view;
+            assert Activity.launched.isEmpty() && am.moved.isEmpty();
+        }
+        System.out.println("PASS bounded, local diagnostics "+mode);
+    }
+
     public static void main(String[] args)throws Exception{
         slot=Class.forName(DualLab.class.getName()+"$Slot");
         Field f=DualLab.class.getDeclaredField("slots");f.setAccessible(true);
         slots=(Object[])f.get(null);
+        if(args[0].startsWith("history")){historyCase(args[0]);return;}
         if(args[0].startsWith("single")){single(args[0]);return;}
         if(args[0].equals("repin")){repin();return;}
         if(args[0].startsWith("rejoin")){rejoin(args[0]);return;}
