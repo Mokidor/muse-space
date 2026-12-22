@@ -1482,7 +1482,7 @@ public final class SourceChecks {
         MarkChecks.setup();
         var source=new AuraMainActivity();source.task=19;
         boolean manual=mode.equals("singleManual");
-        boolean boot=mode.equals("singleBoot");
+        boolean boot=mode.startsWith("singleBoot");
         boolean pair=mode.equals("singlePartial");
         boolean kept=mode.equals("singleKept");
         boolean wrong=mode.equals("singleWrong");
@@ -1538,6 +1538,33 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(1300);
         assert wanted.clicks==(kept?0:1) && second.clicks==0:android.util.Log.events;
+        if(mode.equals("singleGuestDeath") || mode.equals("singleBootDeath")){
+            Field map=SpaceSessions.class.getDeclaredField("sessions");map.setAccessible(true);
+            Object session=((Map<?,?>)map.get(null)).get(p.target.action);
+            Field st=session.getClass().getDeclaredField("state");st.setAccessible(true);
+            DualState state=(DualState)st.get(session);
+            android.os.Binder endpoint=(android.os.Binder)state.instance;
+            var signal=endpoint.watch;
+            assert signal!=null && !extra.idle();
+            endpoint.live=false;
+            signal.binderDied();signal.binderDied();
+            android.os.Handler.advance(5);
+            assert extra.idle() && extra.recentChecks().contains("guest_died"):extra.recentChecks();
+            assert !((Map<?,?>)map.get(null)).containsKey(p.target.action);
+            assert endpoint.watch==null && (records.load(host,7,p.target.action)!=null)==boot;
+            signal.binderDied();android.os.Handler.advance(65000);
+            assert !extra.recentChecks().contains("reply_timeout"):extra.recentChecks();
+            assert Activity.launched.size()==1 && wanted.clicks==1 && card.removals==0;
+            if(boot){
+                assert records.load(host,7,p.target.action).valid(host);
+                assert start(p.target).finished && Activity.launched.size()==2:extra.recentChecks();
+                assert !doc.key.equals(Activity.launched.get(1).key);
+                signal.binderDied(); android.os.Handler.advance(10);
+                assert !extra.idle() && card.removals==0;
+                System.out.println("PASS saved launch death retains proof, fresh tap creates new task, late callback ignored");
+            }else System.out.println("PASS end pending commit on exact guest death, no replay or stale timeout");
+            return;
+        }
         if(!kept){
             if(grew)TabChecks.tree(g.window.decor,second,MarkChecks.item(tags[0],true));
             else TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));

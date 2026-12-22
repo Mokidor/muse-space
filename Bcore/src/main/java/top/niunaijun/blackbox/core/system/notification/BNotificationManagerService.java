@@ -40,6 +40,10 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     public static final String GROUP_BLACK = "@black-group-";
 
     private NotificationChannelManager mNotificationChannelManager;
+    private final NotificationPresence presence;
+
+    public BNotificationManagerService() { this(new NotificationPresence()); }
+    BNotificationManagerService(NotificationPresence presence) { this.presence = presence; }
     private final Map<String, NotificationRecord> mNotificationRecords = new HashMap<>();
 
     private final NotificationManager mRealNotificationManager =
@@ -77,56 +81,35 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
     @Override
     @TargetApi(Build.VERSION_CODES.O)
     public NotificationChannel getNotificationChannel(String channelId, int userId) throws RemoteException {
-        int callingPid = getCallingPid();
-        ProcessRecord processByPid = BProcessManagerService.get().findProcessByPid(callingPid);
-        if (processByPid == null || processByPid.userId != userId)
-            return null;
-        NotificationRecord notificationRecord = getNotificationRecord(processByPid.getPackageName(), userId);
-        synchronized (notificationRecord.mNotificationChannels) {
-            NotificationChannel cached = notificationRecord.mNotificationChannels.get(channelId);
-            if (cached != null) {
-                return cached;
-            }
-            // After a reboot, the in-memory map is empty even though Android persisted the channel.
-            if (BuildCompat.isOreo() && channelId != null) {
-                NotificationChannel real = mRealNotificationManager.getNotificationChannel(getBlackChannelId(channelId, userId));
-                if (real != null) {
-                    NotificationChannel copy = new NotificationChannel(channelId, real.getName(), real.getImportance());
-                    copy.setDescription(real.getDescription());
-                    copy.setShowBadge(real.canShowBadge());
-                    notificationRecord.mNotificationChannels.put(channelId, copy);
-                    return copy;
-                }
-            }
-            return null;
-        }
+        if (!BuildCompat.isOreo() || channelId == null || caller(userId) == null) return null;
+        // Android returns a parcel copy. Preserve sound, vibration and user choices,
+        // and translate only the scoped identifiers back to the guest.
+        NotificationChannel channel = mRealNotificationManager.getNotificationChannel(getBlackChannelId(channelId,userId));
+        if (channel != null) resetNotificationChannel(channel);
+        return channel;
     }
 
     @Override
-    public List<NotificationChannel> getNotificationChannels(String packageName, int userId) throws RemoteException {
-        NotificationRecord notificationRecord = getNotificationRecord(packageName, userId);
-        synchronized (notificationRecord.mNotificationChannels) {
-            if (notificationRecord.mNotificationChannels.isEmpty() && BuildCompat.isOreo()) {
-                String suffix = CHANNEL_BLACK + userId;
-                List<NotificationChannel> realChannels = mRealNotificationManager.getNotificationChannels();
-                if (realChannels != null) {
-                    for (NotificationChannel real : realChannels) {
-                        if (real != null && real.getId() != null && real.getId().endsWith(suffix)) {
-                            String origId = getRealChannelId(real.getId());
-                            NotificationChannel copy = new NotificationChannel(origId, real.getName(), real.getImportance());
-                            copy.setDescription(real.getDescription());
-                            copy.setShowBadge(real.canShowBadge());
-                            notificationRecord.mNotificationChannels.put(origId, copy);
-                        }
-                    }
-                }
-            }
-            return new ArrayList<>(notificationRecord.mNotificationChannels.values());
+    @TargetApi(Build.VERSION_CODES.O)
+    public List<NotificationChannel> getNotificationChannels(String packageName, int userId) {
+        List<NotificationChannel> result = new ArrayList<>();
+        ProcessRecord process = caller(userId);
+        if (!BuildCompat.isOreo() || process == null || !process.getPackageName().equals(packageName)) return result;
+        List<NotificationChannel> channels = mRealNotificationManager.getNotificationChannels();
+        if (channels == null) return result;
+        String suffix = CHANNEL_BLACK + userId;
+        for (NotificationChannel c : channels) {
+            if (c == null || c.getId() == null || !c.getId().endsWith(suffix)) continue;
+            resetNotificationChannel(c);
+            result.add(c);
         }
+        return result;
     }
 
     @Override
     public List<NotificationChannelGroup> getNotificationChannelGroups(String packageName, int userId) throws RemoteException {
+        ProcessRecord process = caller(userId);
+        if (process == null || !process.getPackageName().equals(packageName)) return new ArrayList<>();
         NotificationRecord notificationRecord = getNotificationRecord(packageName, userId);
         synchronized (notificationRecord.mNotificationChannelGroups) {
             return new ArrayList<>(notificationRecord.mNotificationChannelGroups.values());
@@ -141,12 +124,10 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         if (processByPid == null || processByPid.userId != userId)
             return;
         handleNotificationChannel(notificationChannel, userId);
-        mRealNotificationManager.createNotificationChannel(notificationChannel);
-
-        resetNotificationChannel(notificationChannel);
-        NotificationRecord notificationRecord = getNotificationRecord(processByPid.getPackageName(), userId);
-        synchronized (notificationRecord.mNotificationChannels) {
-            notificationRecord.mNotificationChannels.put(notificationChannel.getId(), notificationChannel);
+        try {
+            mRealNotificationManager.createNotificationChannel(notificationChannel);
+        } finally {
+            resetNotificationChannel(notificationChannel);
         }
     }
 
@@ -157,14 +138,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         ProcessRecord processByPid = BProcessManagerService.get().findProcessByPid(callingPid);
         if (processByPid == null || processByPid.userId != userId)
             return;
-        NotificationRecord notificationRecord = getNotificationRecord(processByPid.getPackageName(), userId);
-        synchronized (notificationRecord.mNotificationChannels) {
-            NotificationChannel remove = notificationRecord.mNotificationChannels.remove(channelId);
-            if (remove != null) {
-                String blackChannelId = getBlackChannelId(remove.getId(), userId);
-                mRealNotificationManager.deleteNotificationChannel(blackChannelId);
-            }
-        }
+        if (channelId != null) mRealNotificationManager.deleteNotificationChannel(getBlackChannelId(channelId,userId));
     }
 
     @Override
@@ -241,6 +215,8 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
             state.timing.put(row,observation);
             if (state.timing.size() > 256) state.timing.remove(state.timing.keySet().iterator().next());
             observation.submitted(userId);
+            if (Build.VERSION.SDK_INT >= 23)
+                presence.schedule(this,mRealNotificationManager,state,row,observation,userId);
         } catch (RuntimeException | LinkageError failure) {
             record(Event.submit_failed,userId);
         }
@@ -369,6 +345,7 @@ public class BNotificationManagerService extends IBNotificationManagerService.St
         String channelId = channelContext.mId();
         String realChannelId = getRealChannelId(channelId);
         channelContext._set_mId(realChannelId);
+        notificationChannel.setGroup(getRealGroupId(notificationChannel.getGroup()));
     }
 
     private void handleNotificationGroup(NotificationChannelGroup notificationChannelGroup, int userId) {

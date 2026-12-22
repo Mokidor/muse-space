@@ -218,6 +218,7 @@ public class BProcessManagerService implements ISystemService {
                 if (mPidsSelfLocked.stream().noneMatch(p -> p.bpid == record.bpid)) removeProc(record);
                 Log.i("MuseAudit", "event=keep_process_died");
                 onNotificationProcessExit(record);
+                try { ExitDiagnostics.ended(record); } catch (RuntimeException | LinkageError ignored) {}
                 return;
             }
             record.kill();

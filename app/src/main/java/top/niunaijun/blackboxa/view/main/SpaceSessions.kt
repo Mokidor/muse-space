@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import top.niunaijun.blackbox.DualWatch
+import top.niunaijun.blackbox.GuestWatch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.DualRelay
@@ -69,6 +70,12 @@ internal object SpaceSessions {
         val old = pending ?: return true
         // Repeated taps while this exact document is still launching
         // cannot safely create a second instance or reset its deadline.
+        if (old.source == source && old.user == user && old.state.pending() &&
+                old.state.instance is IBinder && !(old.state.instance as IBinder).isBinderAlive) {
+            old.detail("guest_died")
+            old.discard()
+            return idle()
+        }
         if (old.source == source && old.user == user && old.state.pending()) {
             note("already_opening",source,user)
             return false
@@ -121,10 +128,28 @@ internal object SpaceSessions {
         private var observing = false
         private var attempt = 0L
 
+        private var death: GuestWatch? = null
+        private fun watchAttempt() {
+            if (death != null || pending !== this) return
+            val endpoint = state.instance as? IBinder ?: return
+            val process = state.process as? IBinder ?: return
+            val epoch = attempt
+            death = GuestWatch.start(endpoint, { main.postDelayed(it,0L) }) {
+                if (pending === this && sessions[source] === this && epoch == attempt &&
+                        state.instance === endpoint && state.process === process && !endpoint.isBinderAlive) {
+                    note("guest_died")
+                    finish(false)
+                    // Leave saved proof intact. Only a fresh focused tap can authorize recovery.
+                    discard()
+                }
+            }
+        }
+
         fun waitForProof(ms: Long) {
             check(pending == null)
             pending = this
             val current = ++attempt
+            watchAttempt()
             note(if (ticket != null) "resume" else if (grant != null) "launch" else "remember")
             main.postDelayed({
                 if (pending === this && current == attempt) {
@@ -136,6 +161,8 @@ internal object SpaceSessions {
 
         fun finish(success: Boolean) {
             if (pending !== this) return
+            death?.close()
+            death = null
             val learning = enroll != null
             val first = grant is FirstPage
             if (grant != null) {
@@ -241,6 +268,7 @@ internal object SpaceSessions {
                 val event = state.accept(message.what,message.arg1,message.arg2,
                     message.data.getBinder("process"),message.data.getBinder("instance"),null)
                 if (pending === this && Build.VERSION.SDK_INT >= 34) {
+                    if (event == "created" || event == "resumed" || event == "restored") watchAttempt()
                     if (event == "resumed" || event == "restored") {
                         if (observing) note("resumed_again")
                         try { observe(message.data.getBinder("resume")) } catch (_: Exception) {
@@ -411,6 +439,7 @@ internal object SpaceSessions {
         fun detail(code: String) { runCatching { ShortcutHistory.record(code,source,user,trace) } }
         var current = sessions[source]
         if (current != null && !current.live() && !current.state.pending()) {
+            detail("dead_session")
             current.discard()
             current = null
         }
@@ -772,7 +801,7 @@ private object ShortcutHistory {
     private val current = java.util.ArrayDeque<Pair<Long,String>>()
     // Never pass arbitrary values from a guest to disk, Help or logcat.
     private val vocabulary = setOf(
-        "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
+        "guest_died", "dead_session", "local_session", "relay_session", "stored_record", "first_pin", "observe_begin",
         "prepare_task", "prepare_rejected", "start_activity", "start_failed", "page_check",
         "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",
         "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",

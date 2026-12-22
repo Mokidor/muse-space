@@ -13,8 +13,10 @@ public final class NotificationChecks {
     public enum Event {
         resume_bind, resume_bound, daemon_started, foreground_failed, daemon_stopped, no_profiles, process_unavailable,
         init_failed, bind_declined, bind_timeout, bind_invalid, bound, disconnected,
-        retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
-        channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed
+        space_claim, main_ended, exit_unknown, exit_crash, exit_native, exit_anr,
+        exit_memory, exit_signal, exit_user, exit_self, exit_dependency, exit_other,
+        binding_lost, retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
+        active, active_late, not_active, snapshot_unavailable, channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed
     }
     private static final int MAX = 32;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -45,6 +47,10 @@ public final class NotificationChecks {
             String level = importance >= 0 && importance <= 5 ? " level" + importance : "";
             record(Event.submitted,user,number + elapsed() + level);
         }
+        void snapshot(int user, Event event) {
+            // Keep the cancellation clock anchored to submit.
+            record(event,user,number);
+        }
         void cancelled(int user) { record(Event.cancel_after_submit,user,number + elapsed()); }
     }
 
@@ -68,6 +74,10 @@ public final class NotificationChecks {
             entries.removeIf(old -> old.event == entry.event && (old.alias.isEmpty() || old.alias.equals(entry.alias)));
         if (entries.size() == MAX) entries.removeFirst();
         entries.addLast(entry);
+    }
+
+    public static void process(Event event, int user, int number) {
+        record(event,user,number > 0 && number <= 999999 ? "P"+number : "");
     }
 
     public static void record(Event event) { record(event,-1); }
@@ -126,7 +136,7 @@ public final class NotificationChecks {
                 String[] parts = in.readUTF().split("/",-1);
                 if (parts.length > 3 || (parts.length >= 2 && !parts[1].matches("[a-f0-9]{6}"))) continue;
                 String detail = parts.length == 3 ? parts[2] : "";
-                if (!detail.isEmpty() && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
+                if (!detail.isEmpty() && !detail.matches("P[1-9][0-9]{0,5}") && !detail.matches("N[1-9][0-9]{0,5}( [+][0-9]{1,8}ms| delay_unknown)?( level[0-5])?")) continue;
                 Event event = Event.valueOf(parts[0]);
                 if (time >= now - 86400000L && time <= now)
                     append(entries,new Entry(time,event,parts.length == 1 ? "" : parts[1],detail));
@@ -148,6 +158,15 @@ public final class NotificationChecks {
     }
     public static void attempted() {
         try (FileOutputStream out = new FileOutputStream(attemptFile(BlackBoxCore.getContext()))) {
+            out.write(1);
+        } catch (Exception ignored) { }
+    }
+
+    private static File setupFile(Context context) {
+        return new File(context.getNoBackupFilesDir(),"notification-channel-ipc-failure");
+    }
+    public static void setupFailed() {
+        try (FileOutputStream out = new FileOutputStream(setupFile(BlackBoxCore.getContext()))) {
             out.write(1);
         } catch (Exception ignored) { }
     }
@@ -187,6 +206,10 @@ public final class NotificationChecks {
             if (!e.alias.isEmpty()) text.append(" · ").append(e.alias);
             if (precise && !e.detail.isEmpty()) text.append(" ").append(e.detail);
         }
+        long setup = setupFile(context).lastModified();
+        if (setup > 0 && setup <= now && setup >= now-86400000L)
+            text.insert(0,"Last channel_ipc_failed (any profile) " + stamp(now,setup,precise) +
+                    (precise ? "" : " ago") + "\n");
         long attempt = attemptFile(context).lastModified();
         if (attempt > 0 && attempt <= now && attempt >= now-86400000L)
             text.insert(0,"Last app request (any profile) " + stamp(now,attempt,precise) +

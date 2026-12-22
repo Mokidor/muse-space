@@ -27,71 +27,72 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
         return ServiceManager.NOTIFICATION_MANAGER;
     }
 
+    // BlackManager can return null during its post-disconnect cooldown.
+    // Resolve before each operation. Never replay an IPC after dispatch.
+    private IBNotificationManagerService serviceForCall() throws RemoteException {
+        IBNotificationManagerService service = getService();
+        if (service == null || !service.asBinder().isBinderAlive()) {
+            service = IBNotificationManagerService.Stub.asInterface(
+                    BlackBoxCore.get().getService(getServiceName()));
+            if (service == null || !service.asBinder().isBinderAlive()) throw new RemoteException();
+        }
+        return service;
+    }
+
     public NotificationChannel getNotificationChannel(String channelId) {
         try {
-            return getService().getNotificationChannel(channelId, BActivityThread.getUserId());
+            return serviceForCall().getNotificationChannel(channelId, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.setupFailed();
         }
         return null;
     }
 
     public List<NotificationChannelGroup> getNotificationChannelGroups(String packageName) {
         try {
-            return getService().getNotificationChannelGroups(packageName, BActivityThread.getUserId());
+            return serviceForCall().getNotificationChannelGroups(packageName, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.setupFailed();
         }
-        return null;
+        return new ArrayList<>();
     }
 
     public void createNotificationChannel(NotificationChannel notificationChannel) {
         try {
-            getService().createNotificationChannel(notificationChannel, BActivityThread.getUserId());
+            serviceForCall().createNotificationChannel(notificationChannel, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.setupFailed();
         }
     }
 
     public void deleteNotificationChannel(String channelId) {
         try {
-            getService().deleteNotificationChannel(channelId, BActivityThread.getUserId());
+            serviceForCall().deleteNotificationChannel(channelId, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.setupFailed();
         }
     }
 
     public void createNotificationChannelGroup(NotificationChannelGroup notificationChannelGroup) {
         try {
-            getService().createNotificationChannelGroup(notificationChannelGroup, BActivityThread.getUserId());
+            serviceForCall().createNotificationChannelGroup(notificationChannelGroup, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.setupFailed();
         }
     }
 
     public void deleteNotificationChannelGroup(String groupId) {
         try {
-            getService().deleteNotificationChannelGroup(groupId, BActivityThread.getUserId());
+            serviceForCall().deleteNotificationChannelGroup(groupId, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.setupFailed();
         }
     }
 
     public void enqueueNotificationWithTag(int id, String tag, Notification notification) {
         NotificationChecks.attempted();
         try {
-            IBNotificationManagerService service = getService();
-            // The shared manager can return null during its cooldown after
-            // server replacement. Reacquire only BEFORE sending, never replay.
-            if (service == null || !service.asBinder().isBinderAlive()) {
-                service = IBNotificationManagerService.Stub.asInterface(
-                        BlackBoxCore.get().getService(getServiceName()));
-            }
-            if (service == null) {
-                NotificationChecks.ipcFailed();
-                return;
-            }
-            service.enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
+            serviceForCall().enqueueNotificationWithTag(id, tag, notification, BActivityThread.getUserId());
         } catch (RemoteException e) {
             NotificationChecks.ipcFailed();
         }
@@ -99,7 +100,7 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void cancelAllForCaller() {
         try {
-            getService().cancelAllForCaller(BActivityThread.getUserId());
+            serviceForCall().cancelAllForCaller(BActivityThread.getUserId());
         } catch (RemoteException ignored) {
             android.util.Log.w("MuseNotifications", "event=cancel_ipc_failed");
         }
@@ -107,17 +108,17 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
 
     public void cancelNotificationWithTag(int id, String tag) {
         try {
-            getService().cancelNotificationWithTag(id, tag, BActivityThread.getUserId());
+            serviceForCall().cancelNotificationWithTag(id, tag, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            android.util.Log.w("MuseNotifications", "event=cancel_ipc_failed");
         }
     }
 
     public List<NotificationChannel> getNotificationChannels(String packageName) {
         try {
-            return getService().getNotificationChannels(packageName, BActivityThread.getUserId());
+            return serviceForCall().getNotificationChannels(packageName, BActivityThread.getUserId());
         } catch (RemoteException e) {
-            e.printStackTrace();
+            NotificationChecks.setupFailed();
         }
         return new ArrayList<>();
     }

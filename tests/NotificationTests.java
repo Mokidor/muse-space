@@ -12,7 +12,8 @@ import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
 public final class NotificationTests {
     static void pass(String label){System.out.println("PASS "+label);}
     static void rows() throws Exception {
-        var server = BNotificationManagerService.get();
+        var clock = new Timer();
+        var server = PresenceFixture.make(clock);
         var ctx = BlackBoxCore.getContext();
         var nm = ctx.manager;
         var one = new ProcessRecord(1);
@@ -98,7 +99,7 @@ public final class NotificationTests {
         assert nm.rows.size()==6 && nm.channels.size()==2;
         pass("process death preserves notifications and channels");
         nm.notify(null,555,new Notification());
-        server=new BNotificationManagerService();
+        server=PresenceFixture.make(clock);
         server.cancelAllForCaller(1);
         assert nm.rows.size()==2 && nm.rows.keySet().stream().anyMatch(r->r.getTag()==null);
         pass("server restart and scoped clear preserve peer and host rows");
@@ -154,15 +155,74 @@ public final class NotificationTests {
         var client=top.niunaijun.blackbox.fake.frameworks.BNotificationManager.get();
         int size=nm.rows.size();
         BlackBoxCore.binder=null;
+        assert client.getNotificationChannel("messages")==null;
+        assert client.getNotificationChannels("com.facebook.aura").isEmpty();
+        assert client.getNotificationChannelGroups("com.facebook.aura").isEmpty();
+        client.createNotificationChannel(new NotificationChannel("extra","X",2));
+        assert !nm.channels.containsKey("extra@black-1");
+        pass("missing service during channel setup does not crash");
+        assert NotificationChecks.diagnostics(ctx).contains("channel_ipc_failed");
         client.enqueueNotificationWithTag(417,"private",new Notification());
         assert nm.rows.size()==size && NotificationChecks.recent(ctx).contains("ipc_failed");
         BlackBoxCore.binder=server;
+        client.createNotificationChannel(new NotificationChannel("extra","X",2));
+        assert nm.channels.containsKey("extra@black-1");
+        assert client.getNotificationChannel("extra").getImportance()==2;
+        assert client.getNotificationChannels("com.facebook.aura").stream().anyMatch(c->c.getId().equals("messages"));
+        assert server.getNotificationChannels("com.facebook.aura",12).isEmpty();
+        assert server.getNotificationChannels("other",1).isEmpty();
+        nm.channels.get("extra@black-1").imp=0;
+        assert client.getNotificationChannel("extra").getImportance()==0;
+        nm.channels.get("extra@black-1").imp=4;
+        assert client.getNotificationChannel("extra").getImportance()==4;
+        client.deleteNotificationChannel("extra");
+        assert client.getNotificationChannel("extra")==null;
+        pass("reacquire before channel operations and honor changed Android channel settings");
         client.enqueueNotificationWithTag(417,"private",new Notification());
         assert nm.rows.size()==size+1;
         assert !NotificationChecks.recent(ctx).contains("private");
         assert NotificationChecks.recent(ctx).contains("Last app request (any profile)");
         pass("guest entry marker even when server is missing");
         pass("missing IPC diagnostic and one pre-send reacquisition");
+        assert clock.jobs.size()==2;
+        clock.advance(6);
+        server.enqueueNotificationWithTag(421,"one",new Notification(),1);
+        server.enqueueNotificationWithTag(421,"one",new Notification(),1);
+        server.enqueueNotificationWithTag(421,"two",new Notification(),1);
+        server.enqueueNotificationWithTag(421,"three",new Notification(),1);
+        server.cancelNotificationWithTag(421,"three",1);
+        server.enqueueNotificationWithTag(424,"late",new Notification(),1);
+        server.enqueueNotificationWithTag(425,"withdrawn",new Notification(),1);
+        assert clock.jobs.size()==1;
+        nm.cancel(PresenceFixture.key("late"),424);
+        nm.cancel(PresenceFixture.key("withdrawn"),425);
+        String key=PresenceFixture.key("two");
+        nm.cancel(key,421);
+        nm.notify(key,422,new Notification());
+        clock.advance(2);
+        assert clock.jobs.size()==1;
+        nm.notify(PresenceFixture.key("late"),424,new Notification());
+        server.cancelNotificationWithTag(425,"withdrawn",1);
+        clock.advance(4);
+        assert clock.jobs.isEmpty();
+        nm.noSnapshot=true;
+        server.enqueueNotificationWithTag(423,"last",new Notification(),1);
+        clock.advance(2);
+        nm.noSnapshot=false;
+        String snapshot="";
+        for(int i=0;i<200;i++) {
+            Thread.sleep(10);
+            snapshot=NotificationChecks.diagnostics(ctx);
+            if(snapshot.contains("snapshot_unavailable"))break;
+        }
+        var block=snapshot.split("  cancel_after_submit",3)[0];
+        assert block.lines().filter(l->l.contains("  active_late · ")).count()==1 :snapshot;
+        pass("late Android row confirmed once, no false negative for an intervening cancellation");
+        block=snapshot.split("  cancel_after_submit",3)[0]+snapshot.split("  cancel_after_submit",3)[1];
+        assert block.lines().filter(l->l.contains("  active · ")).count()==1 :snapshot;
+        assert block.lines().filter(l->l.contains("  not_active · ")).count()==1 :snapshot;
+        assert block.contains("  snapshot_unavailable · ") && !block.contains(key) :snapshot;
+        pass("Android active check matches tag and id, coalesces updates, skips cancels and distinguishes unavailable");
 
     }
 
@@ -272,6 +332,47 @@ public final class NotificationTests {
         assert f.svc.count()==2 && BProcessManagerService.p==live;
         f.end();
         pass("late second profile resumes without restarting either guest");
+        f=new Fixture(); f.time.advance(1);
+        var endpoint=BProcessManagerService.p.asBinder();
+        var lost=endpoint.watch;
+        var gone=f.svc.last();
+        assert lost!=null;
+        endpoint.live=false;
+        lost.binderDied(); lost.binderDied();
+        assert endpoint.watch==null;
+        f.time.advance(4); assert f.svc.count()==1;
+        f.time.advance(1); assert f.svc.count()==2;
+        var replacement=BProcessManagerService.p.asBinder();
+        assert replacement!=endpoint && replacement.watch!=null;
+        gone.onServiceDisconnected(null); lost.binderDied(); f.time.advance(120);
+        assert f.svc.count()==2 && replacement.watch!=null;
+        var late=replacement.watch;
+        f.keeper.stop(1); replacement.live=false; late.binderDied();
+        f.time.advance(300); assert f.svc.count()==2 && replacement.watch==null;
+        f.end();
+        pass("missing disconnect, exactly one retry, old death and stopped profile fenced");
+        var queue=new ArrayDeque<Runnable>();
+        var dead=new android.os.Binder(); dead.live=false;
+        int[] deaths={0};
+        var before=top.niunaijun.blackbox.GuestWatch.start(dead,queue::add,()->deaths[0]++);
+        assert queue.size()==1; before.close(); queue.remove().run(); assert deaths[0]==0;
+        var after=top.niunaijun.blackbox.GuestWatch.start(dead,queue::add,()->deaths[0]++);
+        after.binderDied(); assert queue.size()==1; queue.remove().run();
+        after.close(); assert deaths[0]==1;
+        pass("binder already dead, cancellation before delivery, duplicate callback");
+        f=new Fixture();f.time.advance(1);
+        var disconnected=f.svc.last();
+        disconnected.onServiceDisconnected(null);
+        var foreground=BProcessManagerService.p=new ProcessRecord(1);
+        f.keeper.resumed(foreground);
+        assert f.svc.count()==2 && BProcessManagerService.p==foreground;
+        disconnected.onBindingDied(null);f.time.advance(6);
+        assert f.svc.count()==2 && BProcessManagerService.p==foreground;
+        f.svc.last().onServiceDisconnected(null);
+        f.time.advance(19);assert f.svc.count()==2;
+        f.time.advance(1);assert f.svc.count()==3;
+        f.end();
+        pass("verified foreground resume replaces queued retry once without resetting failure budget");
     }
     public static void main(String[] args)throws Exception {
         try { rows();connections(); } catch(Throwable t){t.printStackTrace();System.exit(1);}

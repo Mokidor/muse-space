@@ -25,6 +25,14 @@ public class ProcessRecord extends Binder {
     public int userId;
     // Diagnostic local metadata only. Never part of AppConfig or the guest identity.
     volatile String museOwner;
+    private static int sequence;
+    private static synchronized int nextNumber() {
+        if (sequence >= 999999) sequence = 0;
+        return ++sequence;
+    }
+    // Local ordinal only, not part of any Intent, account or permission.
+    public final int diagnosticNumber = nextNumber();
+    final long recordCreated = System.currentTimeMillis();
 
     public ConditionVariable initLock = new ConditionVariable();
 

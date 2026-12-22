@@ -1,6 +1,5 @@
 package top.niunaijun.blackbox.core.system.notification;
 
-import android.app.NotificationChannel;
 import android.app.NotificationChannelGroup;
 
 import java.util.HashMap;
@@ -9,7 +8,6 @@ import java.util.Map;
 
 
 public class NotificationRecord {
-    public final Map<String, NotificationChannel> mNotificationChannels = new HashMap<>();
     public final Map<String, NotificationChannelGroup> mNotificationChannelGroups = new HashMap<>();
     // Correlate cancellation with the latest successful submission. Same in-memory
     // row key as recent. Never persist the key, tag, package, user or Android id.

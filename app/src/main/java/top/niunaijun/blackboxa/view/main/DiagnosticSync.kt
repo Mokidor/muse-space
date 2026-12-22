@@ -40,7 +40,7 @@ internal object DiagnosticSync {
             "Generated ${stamp(System.currentTimeMillis())}\n" +
             "Previous file write ${stamp(marker(ctx).lastModified())}\n\n" +
             "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
-            "Notifications · newest first\nN request · submit and cancel delays from previous stage\nSystem $enabled · Daemon setting $daemon\n$notifications"
+            "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n$notifications"
     }
 
     // The selected URI stays in no-backup storage. Neither URI nor credentials

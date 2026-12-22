@@ -66,7 +66,7 @@ stubs = {
  public boolean isInstalled(String p,int u){return installed && (u==7||u==8);}
 }""",
 "top.niunaijun.blackbox.core.system.ProcessRecord":"""class ProcessRecord {
- public int userId,bpid,pid; public String museOwner; public String processName="com.facebook.aura";
+ public int userId,bpid,pid,diagnosticNumber=1; public String museOwner; public String processName="com.facebook.aura";
  public String getPackageName(){return processName;}
  public ThreadDouble bActivityThread=new ThreadDouble();
  public static class ThreadDouble extends android.os.Binder {
@@ -1545,7 +1545,7 @@ class Rewrite {
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
         "    static synchronized String hold()", "    public static synchronized String hold()").replace(
         "    static synchronized String current()", "    public static synchronized String current()"))
-    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"GuestWatch.java",current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
                     core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
@@ -1650,10 +1650,11 @@ class Rewrite {
         for case in ("Local","Relay","Single","Other","Revoke","Input"):
             folder=t/("tracked"+case);folder.mkdir()
             run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
-        for mode in ("singleSeed","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
+        for mode in ("singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
+                run_source(folder,"singleBootDeath","SourceChecks")
                 run_source(folder,"singleBoot","SourceChecks")
         for case in ("rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",
                      "rejoinRevoke","rejoinLate","rejoinMismatch","rejoinOther",

@@ -18,6 +18,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.GuestWatch;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Event;
 import top.niunaijun.blackbox.core.system.pm.BPackageManagerService;
@@ -85,6 +86,7 @@ final class NotificationKeeper {
         a.pending = timer.schedule(() -> {
             synchronized (NotificationKeeper.this) {
                 if (!a.current()) return;
+                a.started = true;
                 workers.execute(a::begin);
             }
         },delay,TimeUnit.SECONDS);
@@ -96,9 +98,11 @@ final class NotificationKeeper {
         if (closed || caller == null || !MuseProcesses.isMain(caller,caller.userId) ||
                 stopped.contains(caller.userId)) return;
         Attempt old = running.get(caller.userId);
-        if (old != null && !old.bound) return;
+        // A real foreground resume during backoff can supply the exact
+        // replacement immediately. Never race a bind that has already begun.
+        if (old != null && !old.bound && !old.waitingRetry()) return;
         if (old != null && old.process == caller) {
-            NotificationChecks.record(Event.resume_bound,caller.userId);
+            NotificationChecks.process(Event.resume_bound,caller.userId,caller.diagnosticNumber);
             return;
         }
         workers.execute(() -> {
@@ -110,8 +114,11 @@ final class NotificationKeeper {
             Attempt next;
             synchronized (NotificationKeeper.this) {
                 if (closed || stopped.contains(user) || running.get(user) != old) return;
+                if (old != null && !old.bound && !old.waitingRetry()) return;
+                int failures = old != null && old.waitingRetry() ? old.failures : 0;
                 if (old != null) old.detach();
-                next = new Attempt(info,0);
+                next = new Attempt(info,failures);
+                next.started = true;
                 running.put(user,next);
                 NotificationChecks.record(Event.resume_bind,user);
             }
@@ -137,10 +144,12 @@ final class NotificationKeeper {
         final BUserInfo info;
         final int failures;
         ScheduledFuture<?> pending;
-        boolean registered, bound;
+        boolean registered, bound, started;
+        boolean waitingRetry() { return !started && failures > 0; }
         long since;
         ComponentName expected;
         ProcessRecord process;
+        GuestWatch death;
 
         Attempt(BUserInfo info, int failures) { this.info=info; this.failures=failures; }
         boolean current() { return !closed && running.get(info.id)==this; }
@@ -202,10 +211,19 @@ final class NotificationKeeper {
                     fail(Event.bind_invalid);
                     return;
                 }
+                // Android may leave a ServiceConnection registered after the
+                // guest vanishes. Race both signals through the same attempt.
+                final IBinder endpoint = process.bActivityThread.asBinder();
+                death = GuestWatch.start(endpoint, workers, () -> {
+                    synchronized (NotificationKeeper.this) {
+                        if (current() && !endpoint.isBinderAlive()) fail(Event.binding_lost);
+                    }
+                });
+                if (!current()) return;
                 bound = true;
                 since = SystemClock.elapsedRealtime();
                 pending.cancel(false);
-                NotificationChecks.record(Event.bound,info.id);
+                NotificationChecks.process(Event.bound,info.id,process.diagnosticNumber);
             }
         }
         @Override public void onServiceDisconnected(ComponentName name) { fail(Event.disconnected); }
@@ -213,6 +231,7 @@ final class NotificationKeeper {
         @Override public void onNullBinding(ComponentName name) { fail(Event.bind_invalid); }
 
         void detach() {
+            if (death != null) { death.close(); death = null; }
             if (pending!=null) pending.cancel(false);
             if (registered) {
                 registered=false;

@@ -38,7 +38,7 @@ def main():
     identity(opt.original,'1.1.8',419)
     verify(opt.original)
     check(digest(opt.candidate)==opt.sha256.lower(),"Unsigned digest mismatch")
-    identity(opt.candidate,'1.3.19',449)
+    identity(opt.candidate,'1.3.20',450)
     subprocess.run([tool('zipalign'),'-c','-P','16','4',str(opt.candidate)],check=True)
     with zipfile.ZipFile(opt.candidate) as apk:
         check(apk.testzip() is None and not any(re.match(r'META-INF/[^/]+\.(RSA|DSA|EC|SF)$',n,re.I)
@@ -60,7 +60,7 @@ def main():
           '--ks-pass','env:MUSE_KEYSTORE_PASSWORD','--key-pass','env:MUSE_KEY_PASSWORD',
           '--v4-signing-enabled','false','--out',str(stage),str(opt.candidate)],check=True)
         verify(stage)
-        identity(stage,'1.3.19',449)
+        identity(stage,'1.3.20',450)
         subprocess.run([tool('zipalign'),'-c','-P','16','4',str(stage)],check=True)
         with stage.open('rb') as src,opt.output.open('xb') as dst:
             shutil.copyfileobj(src,dst)
