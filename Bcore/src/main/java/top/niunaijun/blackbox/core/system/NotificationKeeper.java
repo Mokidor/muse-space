@@ -102,6 +102,7 @@ final class NotificationKeeper {
         // replacement immediately. Never race a bind that has already begun.
         if (old != null && !old.bound && !old.waitingRetry()) return;
         if (old != null && old.process == caller) {
+            old.queueSample();
             NotificationChecks.process(Event.resume_bound,caller.userId,caller.diagnosticNumber);
             return;
         }
@@ -230,6 +231,7 @@ final class NotificationKeeper {
                 since = SystemClock.elapsedRealtime();
                 pending.cancel(false);
                 NotificationChecks.process(Event.bound,info.id,process.diagnosticNumber);
+                queueSample();
                 try { workers.execute(() -> PushReceiver.inspect(process)); }
                 catch (java.util.concurrent.RejectedExecutionException ignored) {}
             }
@@ -238,7 +240,24 @@ final class NotificationKeeper {
         @Override public void onBindingDied(ComponentName name) { fail(Event.disconnected); }
         @Override public void onNullBinding(ComponentName name) { fail(Event.bind_invalid); }
 
+        // At most one delayed sample per live binding. Does not extend the
+        // retry budget, hold a wake lock or reset the clock on fast switching.
+        private ScheduledFuture<?> sample;
+        void queueSample() {
+            if (sample != null && !sample.isDone()) return;
+            try {
+                sample = timer.schedule(() -> {
+                    synchronized (NotificationKeeper.this) {
+                        if (!current() || !bound) return;
+                        try { workers.execute(() -> PushReceiver.sample(process)); }
+                        catch (java.util.concurrent.RejectedExecutionException ignored) {}
+                    }
+                },90,TimeUnit.SECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+        }
+
         void detach() {
+            if (sample != null) sample.cancel(false);
             if (death != null) { death.close(); death = null; }
             if (pending!=null) pending.cancel(false);
             if (registered) {

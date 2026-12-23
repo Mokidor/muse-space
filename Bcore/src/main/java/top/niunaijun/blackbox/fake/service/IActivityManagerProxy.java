@@ -1,6 +1,8 @@
 package top.niunaijun.blackbox.fake.service;
 
 import android.Manifest;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.app.ActivityManager;
 import android.app.IServiceConnection;
 import android.content.ComponentName;
@@ -234,11 +236,19 @@ public class IActivityManagerProxy extends ClassInvocationStub {
         }
     }
 
+    private static boolean registrationRequest(Intent intent) {
+        if (intent == null) return false;
+        ComponentName component = intent.getComponent();
+        return NotificationChecks.registration(intent.getAction(),
+                component == null ? intent.getPackage() : component.getPackageName());
+    }
+
     @ProxyMethod("startService")
     public static class StartService extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = (Intent) args[1];
+            if (registrationRequest(intent)) NotificationChecks.client(Client.registration_start);
             String resolvedType = (String) args[2];
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, BActivityThread.getUserId());
             if (resolveInfo == null) {
@@ -357,6 +367,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
     }
 
     public static Object BindServiceCommon(Object who, Method method, Object[] args,int callingPackageIndex) throws Throwable {
+        boolean registration = false;
         try {
             Intent intent = (Intent) args[2];
             String resolvedType = (String) args[3];
@@ -370,12 +381,17 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
             
 
+            registration = registrationRequest(intent);
+            if (registration) NotificationChecks.client(Client.registration_bind);
             int userId = intent.getIntExtra("_B_|_UserId", -1);
             userId = userId == -1 ? BActivityThread.getUserId() : userId;
             ResolveInfo resolveInfo = BlackBoxCore.getBPackageManager().resolveService(intent, 0, resolvedType, userId);
+            if (registration) NotificationChecks.client(resolveInfo != null && resolveInfo.serviceInfo != null
+                    ? Client.registration_resolved : Client.registration_unresolved);
             if (resolveInfo != null && resolveInfo.serviceInfo != null
                     && top.niunaijun.blackbox.core.GmsCore.isBlockedGmsBloatService(
                             resolveInfo.serviceInfo.packageName, resolveInfo.serviceInfo.name)) {
+                if (registration) NotificationChecks.client(Client.registration_filtered);
                 Slog.d(TAG, "Skipping bind to non-essential GMS service: " + resolveInfo.serviceInfo.name);
                 return 0;
             }
@@ -411,11 +427,13 @@ public class IActivityManagerProxy extends ClassInvocationStub {
 
                 if (proxyIntent != null) {
                     args[2] = proxyIntent;
-                    return method.invoke(who, args);
                 }
             }
-            return method.invoke(who, args);
+            Object result = method.invoke(who, args);
+            if (registration) NotificationChecks.registrationResult(result);
+            return result;
         } catch (Exception e) {
+            if (registration) NotificationChecks.client(Client.registration_bind_error);
             Slog.e(TAG, "BindServiceCommon: Unexpected error", e);
             return method.invoke(who, args);
         }
@@ -644,6 +662,7 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             int intentIndex = getIntentIndex(args);
             Intent intent = (Intent) args[intentIndex];
             String resolvedType = (String) args[intentIndex + 1];
+            if (registrationRequest(intent)) NotificationChecks.client(Client.registration_broadcast);
             Intent proxyIntent = BlackBoxCore.getBActivityManager().sendBroadcast(intent, resolvedType, BActivityThread.getUserId());
             if (proxyIntent != null) {
                 proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());

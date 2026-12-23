@@ -132,7 +132,7 @@ pkg+'.ProcessRecord':'''class ProcessRecord {
  public ProcessRecord bActivityThread=this;private final android.os.Binder token=new android.os.Binder(); public android.os.Binder asBinder(){return token;}
  public void bindApplication(){if(bad)throw new IllegalStateException();}
 }''',
-pkg+'.PushReceiver':'class PushReceiver { static void inspect(ProcessRecord p){} }',
+pkg+'.PushReceiver':'class PushReceiver { static int samples; static void sample(ProcessRecord p){samples++;} static void inspect(ProcessRecord p){} }',
 pkg+'.MuseProcesses':'''class MuseProcesses {static String PKG="com.facebook.aura";
  static boolean isMain(ProcessRecord p,int u){return p.userId==u;}}''',
 pkg+'.BProcessManagerService':'''class BProcessManagerService {

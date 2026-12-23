@@ -1,19 +1,19 @@
-# Muse Space 1.3.24（454）候选版
+# Muse Space 1.3.25（455）候选版
 
-沿用 1.3.23 的包名、正式签名和现有分身。请用原签名构建，勿把测试签名用于覆盖安装。源码包不含密钥、账号、设备日志或测试用邀请链接。
+沿用 1.3.24 的包名及原签名流程，保留分身和桌面图标。源码包不含签名密钥、账户、设备日志或邀请链接。
 
-## 修改范围
+## 修订
 
-- 进入已登记的 Space 后很快触屏，再遇到后台跟踪中断，原来的长期记录可能仍指向上次启动。当前进程现在只为已经核对目标、收到有效回执的同一活动保留临时凭据。下一次点击会复核原快捷方式、分身、文档、进程、窗口和生命周期，再请求一次性恢复票据。旧记录不会因一次触屏被改写。任务出现歧义、失效或权限撤销时停止恢复。
-- Muse 的隐式纯文字分享通过宿主身份核对后，在系统调用前只对副本去除可选的单张预览图和读取授权。原始文本、大小写、查询参数、标题、选择回调及任务标志均保留。带附件、替代目标或写授权等请求保留原路径。系统选择器由用户选择接收方。无自动重发。
-- 两种推送广播避免回送到同一代理。显式代理仍保留一次动态分发。动态接收前校验分身和目标包。记录各分身虚拟 Google Play 服务进程状态与主线程退后台的两个采样点。未新增权限、网络上传、定时唤醒或账号操作。安装或进程存活不能证明推送注册成功。
+- 看到目标后提前操作，可能使页面确认中断。新版在原分身仍存活时，通过私有服务暂存带校验码的任务信息。管理进程重建后，再次点击会核对原来的分身、图标、任务、启动周期和页面记录。继续使用原有的身份及页面校验。只有原实例证明页面已经结束，且旧任务不再占用时，才允许重建。不会把中途输入保存为页面授权。旧版中断的会话没有这项临时信息。
+- 在绑定后或再次使用分身后约 90 秒复查虚拟 Google Play 服务的进程状态。合并快速切换，取消已解绑的检查。不唤醒 Google 服务。注册请求、绑定结果和返回事件采用固定标记，不读取令牌或消息。绑定成功无法证明推送注册成功，系统存在通知记录也无法证明用户看到提醒。
+- 已选 Drive 文档时优先使用截断写入，关闭后请求文件提供方刷新，再逐字节比对至文件末尾。只有首次未获得写入流才尝试备用模式。仍用原文件与既有授权。Destination device 表示写入本机目录，需要独立同步。Destination Drive 表示通过 Drive 文件提供方写入。两者都不承诺云端已收到。其他来源统一显示 provider。
 
-## 验证
+## 自测
 
-用 JDK 21 及项目对应的 Android SDK，运行 Gradle 的 :app:assembleRelease 和 :app:lintVitalRelease。构建后运行 SOURCE_ONLY=1 python3 tests/dual_pins.py，以及 tests 下的 share_launch.py、background_probe.py、push_process.py、notifications.py、cold_start.py、diagnostic_sync.py、exit_signals.py。check_candidate.py 使用本版和上一版的未签名 APK 做对比。
+使用 JDK 21 和项目对应的 Android SDK。构建 :app:assembleRelease 及 :app:lintVitalRelease 后，运行 SOURCE_ONLY=1 python3 tests/dual_pins.py，以及 tests 下的 share_launch.py、background_probe.py、push_process.py、notifications.py、cold_start.py、diagnostic_sync.py、exit_signals.py。check_candidate.py 可带本版和上一版两个未签名 APK 的路径。
 
 ## 真机待验
 
-1. 保留现有图标。进入第一个 Space，看到内容后正常操作，返回桌面，稍后连续重复打开。交叉测试另外两个 Space、另一分身的单独 Space 与普通分身。检查是否直达和是否误开其他分身。若失败请保留该次 Shortcuts 和 Guest checks。
-2. 从 Muse Network 选择 Share a link to connect。出现系统分享面板后取消即可。若有错误，记录 Share 段，不需要分享链接。
-3. 请分身生成稍晚的回复后按 Home。两分钟内不重开该分身，查看通知后再查看 Diagnostics 的 Notifications 和 Guest checks。区分未观察到推送、收到但未发起通知、已经提交和被取消。系统休眠可能使采样推迟或缺失。不要用进程存活状态推断已收到回复。
+1. 保留图标，先打开机器人 Space，看到内容后正常操作并回桌面。交替打开三个 Space 和普通分身，隔一段时间再点机器人。失败时保留 Shortcuts 的最近一次记录。handoff_checked 只表示恢复信息通过核对。
+2. 选一个分身发任务，记下时间，按 Home，两分钟内不重开该分身。观察系统通知，再查看 Notifications 和 Guest checks。分开测试其他分身。无需提供消息或账号。
+3. Help 长按版本号查看 Diagnostics。手动更新一次，在 Drive 比较同一个文件的 Generated 时间。留意 Destination 和最后写入状态。若为 device，应用无法判断外部同步工具的结果。

@@ -235,19 +235,22 @@ internal object SpaceSessions {
                 m.data.getBinder("process") !== state.process || m.data.getBinder("instance") !== state.instance) return
             val app = BlackBoxCore.getContext()
             val saved = SessionRecovery.load(app,user,source) ?: return
-            if (m.data.getString("endedLife") != saved.life) return
+            val carry = (retry as? SessionRecovery.ObservedRetry)?.takeIf {
+                it.owns(saved,state.process,state.instance,state.task,key) && it.valid(app)
+            }
+            if (m.data.getString("endedLife") != (carry?.guestLife ?: saved.life)) return
             // If Back interrupted the final checks, the signed record still
             // names the predecessor. Carry only that same verified target.
-            if (!saved.identifies(state.task,key,proxy)) {
+            if (carry == null && !saved.identifies(state.task,key,proxy)) {
                 val old = predecessor ?: return
                 if (!old.ended || old.process !== state.process || !old.valid(app)) return
             }
             // Keep a contact, never a transferable authorization. Only the
             // exact signed predecessor can answer a fresh exit challenge.
-            retainEndpoint = saved.identifies(state.task,key,proxy)
+            retainEndpoint = carry != null || saved.identifies(state.task,key,proxy)
             note("root_ended")
             exits[source] = SessionRecovery.InProcess(saved,state.process as IBinder,
-                state.instance as IBinder,state.task,key,true)
+                state.instance as IBinder,state.task,key,true,carry)
         }
 
         private var retainEndpoint = false
@@ -321,6 +324,9 @@ internal object SpaceSessions {
         private fun publishEndpoint(ended: Boolean): Boolean =
             DualRelay.publish(CHANNEL,user,source,Bundle().apply {
                 if (ended) putInt("endedOnly",1)
+                if (Build.VERSION.SDK_INT >= 34) runCatching {
+                    (retry as? SessionRecovery.ObservedRetry)?.publish(BlackBoxCore.getContext(),this)
+                }
                 putInt("user",user)
                 putString("icon",source)
                 putString("key",key)
@@ -383,7 +389,11 @@ internal object SpaceSessions {
     @RequiresApi(34)
     private suspend fun finished(host: Context, s: Session, b: DualBinding): SessionRecovery.InProcess? {
         val saved = SessionRecovery.load(host,s.user,s.source)
-        if (saved == null || !saved.matches(b)) {
+        val carry = (s.retry as? SessionRecovery.ObservedRetry)?.takeIf {
+            saved != null && it.owns(saved,b.process,b.instance,b.task,b.key) &&
+                it.accepts(b,it.guestLife) && it.valid(host)
+        }
+        if (saved == null || (!saved.matches(b) && carry == null)) {
             s.detail(if (saved == null) "record_missing" else "record_mismatch")
             return null
         }
@@ -415,7 +425,7 @@ internal object SpaceSessions {
                 }
             }
             answer.complete(m.what == DualWatch.LOST && m.data.getBinder("exitChallenge") === challenge &&
-                m.data.getString("endedKey") == b.key && m.data.getString("endedLife") == saved.life &&
+                m.data.getString("endedKey") == b.key && m.data.getString("endedLife") == (carry?.guestLife ?: saved.life) &&
                 b.confirms(m.arg1,m.arg2,m.data.getBinder("process"),m.data.getBinder("instance")))
             true
         })
@@ -428,7 +438,7 @@ internal object SpaceSessions {
             }
             s.detail("exit_proved")
         } finally { answer.cancel() }
-        return SessionRecovery.InProcess(saved,b.process as IBinder,b.instance as IBinder,b.task,b.key,true)
+        return SessionRecovery.InProcess(saved,b.process as IBinder,b.instance as IBinder,b.task,b.key,true,carry)
     }
 
     // The service only hands off a session after its former observer died.
@@ -499,6 +509,21 @@ internal object SpaceSessions {
                 it.proxy = proxy
                 it.endedLink = old.getInt("endedOnly",0) == 1
                 check(it.state.recover(old.getInt("task",-1),old.getBinder("process"),old.getBinder("instance"),null))
+                if (Build.VERSION.SDK_INT >= 34 && (old.getString("handoffLife") != null ||
+                        old.getByteArray("handoffTag") != null)) {
+                    val binding = DualBinding(CHANNEL,it.state,key,proxy,null)
+                    val retry = runCatching {
+                        val saved = requireNotNull(SessionRecovery.load(host,user,source))
+                        SessionRecovery.ObservedRetry.recover(host,old,saved,binding)
+                    }.getOrNull()
+                    if (retry == null) {
+                        note("handoff_rejected")
+                        if (ready()) hint(host,"Could not verify this Space. Check your recent apps.")
+                        return true
+                    }
+                    it.retry = retry
+                    detail("handoff_checked")
+                }
             }
         }
         s.trace = trace
@@ -634,7 +659,7 @@ internal object SpaceSessions {
                 !it.ended && it.saved.matches(proof) && it.accepts(proof,it.saved.life)
             }?.saved?.life
             is SessionRecovery.ObservedRetry -> {
-                if (needsObserver || !retry.accepts(proof,retry.guestLife)) {
+                if (!retry.accepts(proof,retry.guestLife)) {
                     note("tracking_rejected")
                     return true
                 }
@@ -820,7 +845,7 @@ private object ShortcutHistory {
         "target_seen_before_input", "bring_front", "restore_failed", "wait_stop", "record_unreadable",
         "owner_replaced", "owner_gone", "config_change", "destroyed_unconfirmed",
         "owner_resumed", "owner_starting", "owner_interrupted", "owner_stopped", "owner_not_stopped",
-        "record_missing", "record_mismatch", "exit_rejected", "exit_timeout", "exit_proved",
+        "handoff_checked", "handoff_rejected", "record_missing", "record_mismatch", "exit_rejected", "exit_timeout", "exit_proved",
         "local_check", "rejoin_check", "task_recovered", "rebuild_blocked", "endpoint_dead",
         "after_scan", "already_opening", "attach_changed", "attach_timeout", "begin_error",
         "begin_expired", "begin_invalid", "begin_pending", "begin_rejected", "begin_send_failed",

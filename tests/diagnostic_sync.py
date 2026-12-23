@@ -7,8 +7,11 @@ cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home()/".gradle"))
 stdlib = sorted((cache/"caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib").glob("*/*/kotlin-stdlib-[0-9]*.jar"))[-1]
 host = "top.niunaijun.blackboxa.view.main."
 fixtures = {
+"android.os.Bundle":"public class Bundle {}",
+"android.os.CancellationSignal":"public class CancellationSignal {}",
 "android.net.Uri": """public record Uri(String value) {
  public static Uri parse(String value){return new Uri(value);}
+ public String getAuthority(){return java.net.URI.create(value).getAuthority();}
  public String getScheme(){return value.split(":")[0];}
  public String toString(){return value;}
 }""",
@@ -24,7 +27,9 @@ fixtures = {
 "android.content.ComponentName": "public record ComponentName(Context ctx, Class<?> type){}",
 "android.content.ContentResolver": """public class ContentResolver {
  public List<UriPermission> grants=new ArrayList<>();
- public int writes, opens, reads;
+ public int writes, opens, reads, refreshes;
+ public boolean rejectWt;
+ public boolean refresh(Uri uri,android.os.Bundle a,android.os.CancellationSignal b){refreshes++;return false;}
  public boolean noRead, stale, trailing, readFailure, fallback;
  public String lastMode;
  public int slow;
@@ -53,6 +58,7 @@ fixtures = {
  public OutputStream openOutputStream(Uri uri,String mode) throws IOException {
    assert grants.contains(new UriPermission(uri)) && (mode.equals("wt")||mode.equals("rwt"));
    lastMode=mode;
+   if(rejectWt && mode.equals("wt"))throw new UnsupportedOperationException();
    if(fallback && mode.equals("rwt"))throw new IllegalArgumentException();
    opens++;
    if(denied)throw new SecurityException("SECRET");
@@ -237,6 +243,20 @@ host+"TestSync":"""public class TestSync {
    cr.readFailure=false;assert sync.manual(ctx)==null;
    sync.disable(ctx);assert !UriPermission.read;
    System.out.println("PASS mode fallback, delayed reads, stale file, trailing data, no duplicate overwrite");
+   Uri drive=Uri.parse("content://com.google.android.apps.docs.storage/document/SECRET");
+   int baseline=cr.writes;
+   sync.enable(ctx,drive);
+   assert cr.lastMode.equals("wt") && cr.refreshes==1 && cr.writes==baseline+1;
+   assert sync.report(ctx).contains("Destination Drive") && !sync.report(ctx).contains("SECRET");
+   assert sync.manual(ctx)==null && cr.writes==baseline+2 && cr.refreshes==2;
+   cr.rejectWt=true;assert sync.manual(ctx)==null && cr.lastMode.equals("rwt") && cr.writes==baseline+3;
+   cr.rejectWt=false;cr.shortWrite=true;
+   assert sync.manual(ctx)==DiagnosticSync.Issue.incomplete && cr.refreshes==3;
+   cr.shortWrite=false;sync.disable(ctx);
+   sync.enable(ctx,Uri.parse("content://com.android.providers.downloads.documents/document/SECRET"));
+   assert sync.report(ctx).contains("Destination device") && sync.status(ctx).contains("separate sync");
+   assert cr.refreshes==3 && cr.lastMode.equals("rwt");sync.disable(ctx);
+   System.out.println("PASS Drive truncating stream, fallback before write, refresh and local-only distinction");
    ctx.scheduler.reject=true;refused(uri);
    assert cr.grants.isEmpty() && !sync.enabled(ctx) && ctx.scheduler.pending==null;
    System.out.println("PASS scheduler refusal rolls back local destination and grant");

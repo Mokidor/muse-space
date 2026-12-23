@@ -22,7 +22,7 @@ public final class NotificationChecks {
         native_main_thread, native_worker_thread, push_resolved, push_aux_ready, push_aux_failed,
         push_main_missing, push_aux_missing, push_queued, push_unavailable, push_no_match,
         route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent,
-        gms_live, gms_not_running, gms_started, gms_ended
+        gms_live, gms_not_running, gms_started, gms_ended, gms_sample_live, gms_sample_idle, gms_sample_absent, gms_sample_unknown
     }
     private static final int MAX = 64;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -198,7 +198,10 @@ public final class NotificationChecks {
         activity_stopped, app_check_on, app_check_off, app_check_error,
         push_receiver, push_service, notify_called, notify_ipc_error,
         push_dynamic, push_bind, push_bound, push_bind_failed, push_receiver_return, push_receiver_error,
-        background_15s, background_90s, background_delayed, push_profile_blocked
+        background_15s, background_90s, background_delayed, push_profile_blocked,
+        registration_bind, registration_resolved, registration_unresolved, registration_filtered,
+        registration_bind_ok, registration_bind_refused, registration_bind_error,
+        registration_start, registration_broadcast, registration_response, token_event
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;
@@ -206,11 +209,25 @@ public final class NotificationChecks {
     public static void identify(String pkg, int process) {
         clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
     }
+    // Classify only known API actions. A service bind is not proof of registration.
+    public static boolean registration(String action, String target) {
+        return "com.google.android.gms".equals(target) &&
+            ("com.google.android.c2dm.intent.REGISTER".equals(action) ||
+             "com.google.iid.TOKEN_REQUEST".equals(action) ||
+             "com.google.android.gms.iid.MessengerCompat".equals(action));
+    }
+    public static void registrationResult(Object result) {
+        client(result instanceof Number && ((Number)result).intValue() > 0 ?
+                Client.registration_bind_ok : Client.registration_bind_refused);
+    }
     public static boolean isPush(String action) {
         return "com.google.android.c2dm.intent.RECEIVE".equals(action) ||
                 "com.google.firebase.MESSAGING_EVENT".equals(action);
     }
     public static void delivery(String action, boolean service) {
+        if ("com.google.android.c2dm.intent.REGISTRATION".equals(action)) client(Client.registration_response);
+        if ("com.google.firebase.INSTANCE_ID_EVENT".equals(action) ||
+                "com.google.firebase.messaging.NEW_TOKEN".equals(action)) client(Client.token_event);
         if (isPush(action))
             client(service ? Client.push_service : Client.push_receiver);
     }

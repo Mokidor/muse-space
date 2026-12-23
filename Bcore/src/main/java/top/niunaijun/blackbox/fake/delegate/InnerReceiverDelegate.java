@@ -103,6 +103,8 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
                 perIntent = intent;
             }
             if (mIntentReceiver != null) {
+                if (perIntent != null && "com.google.android.c2dm.intent.REGISTRATION".equals(perIntent.getAction()))
+                    NotificationChecks.client(NotificationChecks.Client.registration_response);
                 if (perIntent != null && NotificationChecks.isPush(perIntent.getAction()))
                     NotificationChecks.client(NotificationChecks.Client.push_dynamic);
                 BRIIntentReceiver.get(mIntentReceiver).performReceive(perIntent, resultCode, data, extras, ordered, sticky, sendingUser);

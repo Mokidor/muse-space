@@ -1617,6 +1617,59 @@ public final class SourceChecks {
             if(grew)TabChecks.tree(g.window.decor,second,MarkChecks.item(tags[0],true));
             else TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
         }
+        if(mode.startsWith("singleBootHandoff")){
+            String kind=mode.substring("singleBootHandoff".length());
+            android.os.Handler.advance(1200);
+            g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
+            assert extra.idle() && extra.reportForHelp().contains("target_seen_before_input");
+            DualWatch.event(g,DualWatch.STOPPED);
+            if(!kind.equals("Clean"))DualWatch.event(g,DualWatch.LOST);
+            android.os.Handler.advance(94*60*1000);
+            dropManager(p,(android.os.Binder)BlackBoxCore.observer);
+            boolean warm=kind.equals("Warm");
+            if(!warm)assert am.tasks.remove(card);
+            if(!warm && !kind.equals("Live")){
+                g.task=-1;g.dead=true;DualWatch.destroyed(g);
+            }
+            switch(kind){
+                case "Tag" -> BlackBoxCore.relayFault=7;
+                case "Document" -> BlackBoxCore.relayFault=8;
+                case "Endpoint" -> BlackBoxCore.relayFault=9;
+                case "Life" -> BlackBoxCore.relayFault=10;
+                case "Boot" -> android.provider.Settings.Global.count++;
+                case "Revoke" -> p.enabled=false;
+                case "Clean","Lost","Warm","Live" -> {}
+                default -> throw new AssertionError(kind);
+            }
+            assert start(p.target).finished;
+            String report=extra.reportForHelp();
+            if(kind.equals("Clean") || kind.equals("Lost")){
+                assert report.contains("handoff_checked") && report.contains("exit_proved"):report;
+                assert am.moved.isEmpty() && Activity.launched.size()==2:report;
+                var next=Activity.launched.get(1);
+                assert !doc.key.equals(next.key) && next.watch==1;
+                var fresh=new AuraMainActivity();fresh.task=69;
+                var newCard=am.new AppTask();newCard.info.taskId=69;newCard.info.baseIntent=next;am.tasks.add(newCard);
+                DualWatch.attach(69,BlackBoxCore.observer,next.key,true);
+                TabChecks.tree(fresh.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
+                DualWatch.event(fresh,1);DualWatch.event(fresh,2);
+                android.os.Handler.advance(12500);
+                assert extra.recentChecks().contains("verified") && !extra.recentChecks().contains("unverified"):extra.recentChecks();
+            }else if(warm){
+                assert am.moved.equals(List.of(g.task)) && Activity.launched.size()==1:report;
+                DualWatch.event(g,2);android.os.Handler.advance(12500);
+                assert extra.recentChecks().contains("verified"):extra.recentChecks();
+            }else{
+                assert am.moved.isEmpty() && Activity.launched.size()==1:report;
+                if(kind.equals("Live")){
+                    assert report.contains("owner_interrupted") && !report.contains("record_mismatch"):report;
+                    android.os.Handler.advance(11300);
+                    assert start(p.target).finished && am.moved.isEmpty() && Activity.launched.size()==1;
+                }
+            }
+            assert card.removals==0 && AlertDialog.prompts==0;
+            System.out.println("PASS single Space after manager restart "+kind);return;
+        }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
         assert g.backs.pending!=null;

@@ -1,14 +1,14 @@
 """Inspect actual R8 output with SDK 35 tools. Run from the project root."""
 import os,re,subprocess,sys,zipfile
 from pathlib import Path
-apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.24-UNSIGNED.apk")
+apk=Path(sys.argv[1]) if len(sys.argv)>1 else Path("app/build/outputs/apk/release/MuseSpace-1.3.25-UNSIGNED.apk")
 sdk=Path(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
 def run(tool,*args):
     return subprocess.check_output([sdk/tool,*args]).decode(errors="replace")
 info=run('aapt','dump','badging',apk)
 pkg='com.local.musespace'
 ns='top.niunaijun.blackboxa.view.main.'
-assert "package: name='com.local.musespace' versionCode='454' versionName='1.3.24'" in info
+assert "package: name='com.local.musespace' versionCode='455' versionName='1.3.25'" in info
 assert 'application-debuggable' not in info and "native-code: 'arm64-v8a'" in info
 assert "application-label:'Muse Space'" in info and f"launchable-activity: name='{ns}WelcomeActivity'" in info
 print("PASS package, version, release, launch activity, label and ABI")
@@ -49,7 +49,7 @@ with zipfile.ZipFile(apk) as z:
 print('PASS ZIP integrity, native library, alignment and no signature')
 dump=run('dexdump',apk)
 cfg=dump.split("Class descriptor  : 'Ltop/niunaijun/blackboxa/BuildConfig;'",1)[1].split("Direct methods",1)[0]
-for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','454'),('VERSION_NAME','"1.3.24"')]:
+for k,v in [('DEBUG','false'),('APPLICATION_ID','"com.local.musespace"'),('BUILD_TYPE','"release"'),('VERSION_CODE','455'),('VERSION_NAME','"1.3.25"')]:
     assert re.search("name +: '"+k+"'.*?value +: "+re.escape(v),cfg,re.S),k
 print('PASS actual DEX BuildConfig')
 for name in ['FirstPage','SessionRecovery','SpaceSessions','MusePins','HelpActivity','DualLab','DualPins','DualLedger','ColdPlan','ColdPermit','DualBinding','MarkerLab','RestartGrant','DualEntryActivity','ShortcutActivity','MainActivity','WelcomeActivity']:
@@ -109,3 +109,9 @@ for word in ("tracking_recheck_input","text_preview_removed","text_grants_remove
              "gms_live","gms_not_running","gms_started","gms_ended","_B_|_push_dynamic_only_"):
     assert word.encode() in dex,word
 print("PASS interrupted document, text chooser, background samples and push isolation markers")
+
+for word in ("handoff_checked","handoff_rejected","handoffTag","handoffLife","gms_sample_live",
+             "gms_sample_idle","registration_bind_ok","registration_response","registration_bind_refused",
+             "com.google.android.apps.docs.storage","Upload not confirmed"):
+    assert word.encode() in dex,word
+print("PASS verified session handoff, registration, delayed GMS samples and Drive delivery labels")

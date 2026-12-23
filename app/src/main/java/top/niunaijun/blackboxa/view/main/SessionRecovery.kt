@@ -76,14 +76,18 @@ internal class SessionRecovery private constructor(override val user: Int, overr
     // This branch is deliberately separate from valid(): no general exception
     // to the cold-start process-death requirement. Never persisted or exported.
     class InProcess(val saved: SessionRecovery, val process: IBinder, private val instance: IBinder,
-                    private val lastTask: Int, private val lastKey: String, val ended: Boolean) : PageGrant by saved {
-        fun accepts(b: DualBinding, life: String) = life == saved.life && process === b.process &&
+                    private val lastTask: Int, private val lastKey: String, val ended: Boolean,
+                    private val carried: ObservedRetry? = null) : PageGrant by saved {
+        val expectedLife get() = carried?.guestLife ?: saved.life
+        fun accepts(b: DualBinding, life: String) = life == expectedLife && process === b.process &&
             b.index == 2 && b.user == user && if (ended)
                 instance !== b.instance && b.task != lastTask && b.key != lastKey
             else instance === b.instance && saved.matches(b)
 
         override fun valid(app: Context): Boolean {
-            if (!process.isBinderAlive || count(app) != saved.boot ||
+            if (carried != null) {
+                if (!ended || !carried.owns(saved,process,instance,lastTask,lastKey) || !carried.valid(app)) return false
+            } else if (!process.isBinderAlive || count(app) != saved.boot ||
                 DualLife.inspect(app,saved.life) != DualLife.State.HELD ||
                 owner(user) != scope || !safe(app,user,source) ||
                 load(app,user,source)?.bytes()?.contentEquals(saved.bytes()) != true) return false
@@ -100,7 +104,7 @@ internal class SessionRecovery private constructor(override val user: Int, overr
     }
 
     // The signed predecessor is still authoritative after user input. Retain
-    // only an in-memory constraint for a fresh challenge on the same endpoint.
+    // only a volatile constraint for a fresh challenge on the same endpoint.
     // Never save a page, transfer a ticket, or infer STOP from this snapshot.
     class ObservedRetry(private val prior: SessionRecovery, private val seen: DualBinding,
                         val guestLife: String) : PageGrant by prior {
@@ -108,6 +112,42 @@ internal class SessionRecovery private constructor(override val user: Int, overr
             life == guestLife && life != prior.life && b.index == 2 && seen.index == 2 &&
             b.user == user && seen.user == user && seen.task == b.task && seen.key == b.key &&
             seen.proxy == b.proxy && seen.process === b.process && seen.instance === b.instance
+
+        fun owns(saved: SessionRecovery, process: Any?, instance: Any?, task: Int, key: String) =
+            saved.user == user && saved.source == source && saved.scope == scope &&
+            saved.bytes().contentEquals(prior.bytes()) && seen.process === process &&
+            seen.instance === instance && seen.task == task && seen.key == key
+
+        // Authenticate the transition, never new page IDs. Binder identities are
+        // checked separately by the original guest on each fresh CHECK.
+        private fun seal(app: Context): ByteArray {
+            val body = ByteArrayOutputStream()
+            DataOutputStream(body).use {
+                it.writeInt(count(app).also { n -> require(n >= 0) })
+                it.writeUTF(guestLife)
+                it.writeInt(seen.task)
+                it.writeUTF(seen.key)
+                it.writeUTF((seen.proxy as android.content.ComponentName).flattenToString())
+                it.write(prior.bytes())
+            }
+            return MarkKey.mac(MarkKey.derive(scope,"extra-record"),"handoff/v1/$user/$source",body.toByteArray())
+        }
+
+        fun publish(app: Context, link: Bundle) {
+            val tag = seal(app)
+            link.putByteArray("handoffTag",tag)
+            link.putString("handoffLife",guestLife)
+        }
+
+        companion object {
+            fun recover(app: Context, link: Bundle, saved: SessionRecovery, proof: DualBinding): ObservedRetry? {
+                val life = link.getString("handoffLife") ?: return null
+                val tag = link.getByteArray("handoffTag") ?: return null
+                val retry = ObservedRetry(saved,proof,life)
+                return retry.takeIf { tag.size == 32 && it.accepts(proof,life) &&
+                    MessageDigest.isEqual(tag,it.seal(app)) && it.valid(app) }
+            }
+        }
 
         override fun valid(app: Context) = (seen.process as? IBinder)?.isBinderAlive == true &&
             (seen.instance as? IBinder)?.isBinderAlive == true && guestLife != prior.life &&

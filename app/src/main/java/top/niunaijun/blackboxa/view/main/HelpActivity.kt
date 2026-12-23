@@ -76,16 +76,17 @@ class HelpActivity : BaseActivity() {
         busy = true
         lifecycleScope.launch {
             val ctx = applicationContext
+            var checked = ""
             val issue = withContext(Dispatchers.IO) {
                 runCatching {
                     val result = if (chosen == null) DiagnosticSync.manual(ctx) else DiagnosticSync.reconnect(ctx,chosen)
-                    result ?: DiagnosticSync.confirmation(ctx)
+                    (result ?: DiagnosticSync.confirmation(ctx)).also { if (it == null) checked = DiagnosticSync.checkedMessage(ctx) }
                 }.getOrElse { DiagnosticSync.Issue.unexpected }
             }
             busy = false
             if (isFinishing || isDestroyed) return@launch
             if (issue == null) {
-                toast("File contents verified on this device. Cloud delivery unknown.")
+                toast(checked)
                 return@launch
             }
             val dialog = AlertDialog.Builder(this@HelpActivity)

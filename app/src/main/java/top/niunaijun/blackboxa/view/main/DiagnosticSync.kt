@@ -69,6 +69,7 @@ internal object DiagnosticSync {
         return "$TITLE · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n" +
             "Android API ${android.os.Build.VERSION.SDK_INT} · UTC · $reason\n" +
             "Generated ${stamp(System.currentTimeMillis())}\n" +
+            "Destination ${destination(target(ctx))}\n" +
             "Previous file write ${stamp(marker(ctx).lastModified())}\n" +
             "Previous local check ${if (verified(ctx).exists()) "matched" else "unverified"} · cloud delivery unknown\n$problem\n" +
             "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
@@ -120,11 +121,26 @@ internal object DiagnosticSync {
     private fun scheduler(ctx: Context) =
         requireNotNull(ctx.getSystemService(JobScheduler::class.java)).forNamespace("muse-diagnostics")
     fun enabled(ctx: Context) = target(ctx) != null
+    // Classify the SAF destination without exporting the authority, path or document ID.
+    private fun destination(uri: Uri?) = when (uri?.authority) {
+        "com.google.android.apps.docs.storage", "com.google.android.apps.docs.storage.legacy" -> "Drive"
+        "com.android.providers.downloads.documents", "com.android.externalstorage.documents",
+        "com.android.providers.media.documents" -> "device"
+        null -> "unset"
+        else -> "provider"
+    }
+
+    fun checkedMessage(ctx: Context) = when (destination(target(ctx))) {
+        "device" -> "Local file updated. Drive needs a separate sync."
+        "Drive" -> "Drive file checked on this device. Upload not confirmed."
+        else -> "File checked on this device. Cloud delivery unknown."
+    }
+
     fun status(ctx: Context): String = runCatching {
         val uri = target(ctx) ?: return "Auto export off"
         if (!granted(ctx,uri) || scheduler(ctx).getPendingJob(1) == null) return "Auto export needs setup"
         lastIssue(ctx)?.message ?: if (readable(ctx,uri) && verified(ctx).exists())
-            "Auto export on · file checked on this device. Cloud delivery unknown."
+            "Auto export on · " + checkedMessage(ctx)
         else "Auto export on · file not verified. Reconnect to check updates."
     }.getOrDefault("Export status unavailable")
 
@@ -161,31 +177,37 @@ internal object DiagnosticSync {
         val canRead = readable(ctx,uri)
         val bytes = report(ctx,reason).toByteArray(Charsets.UTF_8)
         if (bytes.size !in 1..16384) throw ExportFailure(Issue.too_large)
-        // Prefer a read/write truncating descriptor for cloud providers. Fall
-        // back only when the provider did not return a stream. Never append,
-        // recreate a document, retry a denied operation or replay a partial write.
-        fun open(mode: String): java.io.OutputStream? = try {
+        // Drive can expose a locally cached, seekable descriptor. Request a
+        // truncating upload stream first, then verify through a separate read.
+        // Only negotiate modes before a stream has been returned.
+        fun open(mode: String, fallback: Boolean): java.io.OutputStream? = try {
             if (cancelled()) throw ExportFailure(Issue.destination)
             ctx.contentResolver.openOutputStream(uri,mode)
         } catch (_: java.io.FileNotFoundException) {
-            if (mode == "rwt") null else throw ExportFailure(Issue.missing)
+            if (fallback) null else throw ExportFailure(Issue.missing)
         } catch (_: java.io.IOException) {
             null
         } catch (_: UnsupportedOperationException) {
-            if (mode == "rwt") null else throw ExportFailure(Issue.unsupported)
+            if (fallback) null else throw ExportFailure(Issue.unsupported)
         } catch (_: IllegalArgumentException) {
-            if (mode == "rwt") null else throw ExportFailure(Issue.unsupported)
+            if (fallback) null else throw ExportFailure(Issue.unsupported)
         }
         verified(ctx).delete()
-        val stream = open(if (canRead) "rwt" else "wt") ?: run {
+        val drive = destination(uri) == "Drive"
+        val stream = open(if (!canRead || drive) "wt" else "rwt",true) ?: run {
             if (!granted(ctx,uri)) throw ExportFailure(Issue.permission)
-            open("wt") ?: throw ExportFailure(Issue.offline)
+            open(if (canRead && drive) "rwt" else "wt",false) ?: throw ExportFailure(Issue.offline)
         }
         try {
             stream.use { it.write(bytes); it.flush() }
         } catch (e: SecurityException) { throw e }
         catch (_: Exception) { throw ExportFailure(Issue.incomplete) }
         if (canRead) {
+            if (drive && !cancelled()) {
+                // A provider can decline refresh. Neither its response nor a
+                // successful local comparison is an acknowledgement from Drive.
+                runCatching { ctx.contentResolver.refresh(uri,null,null) }
+            }
             verify(ctx,uri,bytes,cancelled)
             verified(ctx).writeText("1")
         }

@@ -117,6 +117,11 @@ public class Replay {
   assert events.contains(Event.gms_live);
   sender.alive=false;PushReceiver.inspect(main);sender.alive=true;
   assert events.contains(Event.gms_not_running);
+  events.clear(); PushReceiver.sample(main);assert events.equals(List.of(Event.gms_sample_live));
+  events.clear(); sender.userId=0; PushReceiver.sample(main);sender.userId=7;
+  assert events.equals(List.of(Event.gms_sample_idle));
+  events.clear();held=false;PushReceiver.sample(main);held=true;assert events.isEmpty();
+  System.out.println("PASS delayed Play services sample respects profile and binding");
   held=false;r.sendBroadcast(in,null,7);held=true;
   installed=false;r.sendBroadcast(in,null,7);installed=true;
   sender.userId=0;r.sendBroadcast(in,null,7);sender.userId=7;

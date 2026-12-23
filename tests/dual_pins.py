@@ -913,6 +913,10 @@ stubs = {
   android.os.Bundle link=server.get(i,u,id);
   if(link!=null && relayFault!=0){
    relayReads++;
+   if(relayFault==7)link.putByteArray("handoffTag",new byte[32]);
+   if(relayFault==8)link.putString("key","ms-space-"+java.util.UUID.randomUUID());
+   if(relayFault==9)link.putBinder("instance",new android.os.Binder());
+   if(relayFault==10)link.putString("handoffLife",java.util.UUID.randomUUID().toString());
    if(relayFault==1)link.remove("originDigest");
    if(relayFault==2)link.putByteArray("originDigest",new byte[32]);
    if(relayFault==3)link.putBinder("originPm",new android.os.Binder());
@@ -1517,7 +1521,7 @@ manager=(core/"core/system/BProcessManagerService.java").read_text()
 methods=manager[manager.index("    MuseProcesses.Target prepareMuse"):manager.index("    // Do not authorize a recovery")]
 name="top.niunaijun.blackbox.core.system.BProcessManagerService"
 stubs[name]=stubs[name].replace("// PRODUCTION",methods.replace("SpaceTrace.shortcuts()", "top.niunaijun.blackbox.SpaceTrace.shortcuts()").replace("Log.i(", "android.util.Log.i("))
-stubs["top.niunaijun.blackbox.core.system.PushReceiver"]="class PushReceiver {static void inspect(ProcessRecord p){}}"
+stubs["top.niunaijun.blackbox.core.system.PushReceiver"]="class PushReceiver {static void sample(ProcessRecord p){} static void inspect(ProcessRecord p){}}"
 with TemporaryDirectory() as tmp:
     t=Path(tmp)
     for name,src in stubs.items():
@@ -1656,7 +1660,8 @@ class Rewrite {
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
-                for fail in ("Layout","Refused"):
+                for fail in ("Layout","Refused","HandoffClean","HandoffLost","HandoffWarm","HandoffLive",
+                             "HandoffTag","HandoffDocument","HandoffEndpoint","HandoffLife","HandoffBoot","HandoffRevoke"):
                     copy=t/("first"+fail)
                     shutil.copytree(folder,copy)
                     run_source(copy,"singleBoot"+fail,"SourceChecks")

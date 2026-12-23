@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parents[1]
 b=root/'Bcore/src/main/java/top/niunaijun/blackbox'
 folder=b/'core/system/notification'
 checks=(folder/'NotificationChecks.java').read_text()
-push=checks[checks.index('public static boolean isPush('):checks.index('public static void delivery(')]
+push=checks[checks.index('public static boolean registration('):checks.index('public static void delivery(')]
 inner=(b/'fake/delegate/InnerReceiverDelegate.java').read_text()
 perform=inner[inner.index('public void performReceive('):]
 code='''
@@ -19,7 +19,7 @@ class Handler {
  void postDelayed(Runnable r,int delay){base=SystemClock.now;assert pending.put(delay,r)==null;}
  static void tick(int delay,int late){SystemClock.now=base+delay+late;pending.remove(delay).run();}
 }
-enum Client { background_15s,background_90s,background_delayed,push_profile_blocked,push_dynamic }
+enum Client { '''+checks.split('public enum Client {')[1].split('}')[0]+''' }
 class NotificationChecks {
  static List<Client> events=new ArrayList<>();
  static void client(Client event){events.add(event);}
@@ -108,6 +108,13 @@ class Run {
         assert events.get(events.size()-1)==Client.push_profile_blocked;
         System.out.println("PASS wrong profile, component, package and missing user fail closed");
     }
+    assert NotificationChecks.registration("com.google.android.c2dm.intent.REGISTER","com.google.android.gms");
+    assert !NotificationChecks.registration("com.google.android.c2dm.intent.REGISTER","foreign");
+    assert !NotificationChecks.registration("unrelated","com.google.android.gms");
+    events.clear();NotificationChecks.registrationResult(1);NotificationChecks.registrationResult(0);
+    client.receive(new Intent("com.google.android.c2dm.intent.REGISTRATION"));
+    assert events.equals(List.of(Client.registration_bind_ok,Client.registration_bind_refused,Client.registration_response));
+    System.out.println("PASS registration classification, bind result and response marker");
     var ctx=new Context();Intent normal=new Intent("normal");
     ProxyBroadcastRecord.saveStub(normal,new Intent("normal"),7);
     receiver.onReceive(ctx,normal);assert ctx.broadcasts==1;
