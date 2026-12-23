@@ -35,6 +35,13 @@ final class NotificationKeeper {
     private final ExecutorService workers;
     private final Map<Integer,Attempt> running = new HashMap<>();
     private final Set<Integer> stopped = new HashSet<>();
+    // Keep the 1.3.12 interval between background initializations. Never sleep
+    // on the scheduler or delay a foreground resume behind an idle profile.
+    private static final long GAP_MS = 600;
+    private final java.util.ArrayDeque<Attempt> waiting = new java.util.ArrayDeque<>();
+    private Attempt initializing;
+    private ScheduledFuture<?> slow, wake;
+    private long nextWarm;
     private ScheduledFuture<?> scan;
     private boolean closed;
 
@@ -83,13 +90,46 @@ final class NotificationKeeper {
     private void schedule(BUserInfo info, int failures, int delay) {
         Attempt a = new Attempt(info,failures);
         running.put(info.id,a);
-        a.pending = timer.schedule(() -> {
-            synchronized (NotificationKeeper.this) {
-                if (!a.current()) return;
-                a.started = true;
-                workers.execute(a::begin);
-            }
-        },delay,TimeUnit.SECONDS);
+        if (delay == 0) enqueue(a);
+        else a.pending = timer.schedule(() -> enqueue(a),delay,TimeUnit.SECONDS);
+    }
+
+    private synchronized void enqueue(Attempt a) {
+        if (!a.current()) return;
+        waiting.addLast(a);
+        drain();
+    }
+
+    private synchronized void drain() {
+        if (closed || initializing != null || waiting.isEmpty()) return;
+        long left = nextWarm - SystemClock.elapsedRealtime();
+        if (left > 0) {
+            if (wake == null) wake = timer.schedule(() -> {
+                synchronized (NotificationKeeper.this) { wake = null; drain(); }
+            },left,TimeUnit.MILLISECONDS);
+            return;
+        }
+        Attempt a = waiting.removeFirst();
+        initializing = a;
+        a.started = true;
+        // Slow application creation must not hold every subsequent profile.
+        // Only release scheduling of the next profile. Do not retry or kill
+        // the original guest, and ignore its eventual completion here.
+        slow = timer.schedule(() -> finished(a,true),15,TimeUnit.SECONDS);
+        workers.execute(() -> {
+            try { a.begin(); }
+            finally { finished(a,false); }
+        });
+    }
+
+    private synchronized void finished(Attempt a, boolean delayed) {
+        if (closed || initializing != a) return;
+        if (delayed && a.current()) NotificationChecks.record(Event.warm_slow,a.info.id);
+        if (slow != null) slow.cancel(false);
+        slow = null;
+        initializing = null;
+        nextWarm = SystemClock.elapsedRealtime()+GAP_MS;
+        drain();
     }
 
     // An already running guest may have appeared after discovery, or after
@@ -100,7 +140,7 @@ final class NotificationKeeper {
         Attempt old = running.get(caller.userId);
         // A real foreground resume during backoff can supply the exact
         // replacement immediately. Never race a bind that has already begun.
-        if (old != null && !old.bound && !old.waitingRetry()) return;
+        if (old != null && !old.bound && !old.notStarted()) return;
         if (old != null && old.process == caller) {
             old.queueSample();
             NotificationChecks.process(Event.resume_bound,caller.userId,caller.diagnosticNumber);
@@ -115,8 +155,8 @@ final class NotificationKeeper {
             Attempt next;
             synchronized (NotificationKeeper.this) {
                 if (closed || stopped.contains(user) || running.get(user) != old) return;
-                if (old != null && !old.bound && !old.waitingRetry()) return;
-                int failures = old != null && old.waitingRetry() ? old.failures : 0;
+                if (old != null && !old.bound && !old.notStarted()) return;
+                int failures = old != null && old.notStarted() ? old.failures : 0;
                 if (old != null) old.detach();
                 next = new Attempt(info,failures);
                 next.started = true;
@@ -142,6 +182,10 @@ final class NotificationKeeper {
     synchronized void close() {
         closed = true;
         if (scan != null) scan.cancel(false);
+        if (slow != null) slow.cancel(false);
+        if (wake != null) wake.cancel(false);
+        waiting.clear();
+        initializing = null;
         for (Attempt a : running.values()) a.detach();
         running.clear();
         workers.shutdownNow();
@@ -152,7 +196,7 @@ final class NotificationKeeper {
         final int failures;
         ScheduledFuture<?> pending;
         boolean registered, bound, started;
-        boolean waitingRetry() { return !started && failures > 0; }
+        boolean notStarted() { return !started; }
         long since;
         ComponentName expected;
         ProcessRecord process;
@@ -178,7 +222,10 @@ final class NotificationKeeper {
                 if (p==null || !MuseProcesses.isMain(p,info.id) || !live(p)) { fail(failure); return; }
                 synchronized (NotificationKeeper.this) { if (!current()) return; }
                 failure = Event.init_failed;
-                if (resumed == null) p.bActivityThread.bindApplication();
+                if (resumed == null) {
+                    NotificationChecks.process(Event.warm_serial,info.id,p.diagnosticNumber);
+                    p.bActivityThread.bindApplication();
+                }
                 if (!installed(info) || !live(p) ||
                         BProcessManagerService.get().findProcessRecord(pkg,pkg,info.id)!=p) {
                     fail(Event.bind_invalid);
@@ -257,6 +304,7 @@ final class NotificationKeeper {
         }
 
         void detach() {
+            waiting.remove(this);
             if (sample != null) sample.cancel(false);
             if (death != null) { death.close(); death = null; }
             if (pending!=null) pending.cancel(false);

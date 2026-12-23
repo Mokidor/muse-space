@@ -277,7 +277,10 @@ public final class NotificationTests {
             Entry task=new Entry(r,unit.toMillis(delay));jobs.add(task);return task;
         }
         void advance(long seconds)throws Exception{
-            long limit=SystemClock.now+1000*seconds;
+            advanceMillis(1000*seconds);
+        }
+        void advanceMillis(long millis)throws Exception{
+            long limit=SystemClock.now+millis;
             int max=100;
             while(!jobs.isEmpty() && jobs.peek().due<=limit) {
                 assert --max>0;
@@ -303,6 +306,69 @@ public final class NotificationTests {
         void end()throws Exception{
             keeper.close();int count=svc.count();time.advance(600);assert count==svc.count();time.shutdownNow();
         }
+    }
+
+    static void warmups()throws Exception {
+        Fixture f=new Fixture();
+        for(int i=2;i<=4;i++) BUserManagerService.users.add(new BUserInfo(i));
+        f.time.advance(1);
+        assert f.svc.count()==1 && BProcessManagerService.p.userId==1;
+        f.keeper.start();
+        for(int i=2;i<=4;i++){
+            f.time.advanceMillis(599);
+            assert f.svc.count()==i-1;
+            f.time.advanceMillis(1);
+            assert f.svc.count()==i && BProcessManagerService.p.userId==i;
+        }
+        f.time.advance(60);assert f.svc.count()==4;
+        f.end();
+        pass("four warm starts spaced 600 ms, duplicate scan cannot rebind");
+
+        f=new Fixture();
+        for(int i=2;i<=4;i++) BUserManagerService.users.add(new BUserInfo(i));
+        f.time.advance(1);
+        f.keeper.stop(2);
+        f.time.advanceMillis(600);
+        assert f.svc.count()==2 && BProcessManagerService.p.userId==3;
+        f.end();
+        pass("stop removes queued profile, close drops remaining warmup");
+
+        f=new Fixture();
+        for(int i=2;i<=3;i++) BUserManagerService.users.add(new BUserInfo(i));
+        f.time.advance(1);
+        var live=BProcessManagerService.p=new ProcessRecord(2);
+        f.keeper.resumed(live);
+        assert f.svc.count()==2 && f.keeper.holds(live);
+        f.time.advanceMillis(599);assert f.svc.count()==2;
+        f.time.advanceMillis(1);
+        assert f.svc.count()==3 && BProcessManagerService.p.userId==3;
+        f.time.advance(10);assert f.svc.count()==3;
+        f.end();
+        pass("foreground bypasses queue without a duplicate scheduled start");
+
+        class Lag extends Inline {
+            final ArrayDeque<Runnable> pending=new ArrayDeque<>();
+            public void execute(Runnable r){pending.addLast(r);}
+        }
+        var lag=new Lag();
+        var timer=new Timer();
+        var service=new Service();
+        var keeper=new NotificationKeeper(service,timer,lag);
+        keeper.start();timer.advance(1);
+        timer.advanceMillis(15599);assert lag.pending.size()==1;
+        timer.advanceMillis(1);assert lag.pending.size()==2;
+        lag.pending.removeFirst().run();
+        lag.pending.removeLast().run(); // the successful bind also schedules PushReceiver.inspect
+        timer.advance(1);assert lag.pending.size()==1 && service.count()==1;
+        lag.pending.removeFirst().run();
+        lag.pending.removeLast().run(); // the successful bind also schedules PushReceiver.inspect
+        timer.advanceMillis(599);assert lag.pending.isEmpty();
+        timer.advanceMillis(1);assert lag.pending.size()==1;
+        lag.pending.removeFirst().run();
+        lag.pending.removeLast().run(); // the successful bind also schedules PushReceiver.inspect
+        assert service.count()==3 && BProcessManagerService.p.userId==3;
+        keeper.close();timer.shutdownNow();lag.shutdownNow();
+        pass("slow warmup permits next start and late completion preserves its ownership");
     }
 
     static void connections()throws Exception {
@@ -431,7 +497,7 @@ public final class NotificationTests {
         pass("verified foreground resume replaces queued retry once without resetting failure budget");
     }
     public static void main(String[] args)throws Exception {
-        try { rows();connections(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
+        try { rows();connections();warmups(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
         System.exit(0);
     }
 }

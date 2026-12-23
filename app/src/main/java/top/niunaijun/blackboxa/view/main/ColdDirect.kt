@@ -188,11 +188,15 @@ internal class ColdDirect private constructor(val user: Int, val ids: List<ByteA
                             }
                             // The life came from the authenticated READY for this
                             // specific document. Never take it from the failure.
-                            val cold = grant.extra as? SessionRecovery
                             val held = guestLife
-                            if (seenBeforeInput && outcome == "input" && cold != null && held != null &&
+                            if (seenBeforeInput && outcome == "input" && held != null &&
                                 SystemClock.elapsedRealtime() < until) {
-                                observedRetry = SessionRecovery.ObservedRetry(cold,b,held)
+                                observedRetry = when (val previousPage = grant.extra) {
+                                    is SessionRecovery -> SessionRecovery.ObservedRetry(previousPage,b,held)
+                                    is SessionRecovery.InProcess -> SessionRecovery.ObservedRetry.afterReopen(
+                                        app,previousPage,b,held)
+                                    else -> null
+                                }
                             }
                             timeline.mark("guest_stop")
                             finish(null,-1)

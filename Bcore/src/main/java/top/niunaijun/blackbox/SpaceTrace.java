@@ -12,7 +12,6 @@ import android.content.pm.ApplicationInfo;
 public final class SpaceTrace {
     private SpaceTrace() {}
     private static volatile boolean shortcuts;
-    private static volatile boolean dualBind;
 
     public static void init(Context host) {
         shortcuts = "com.local.musespace".equals(host.getPackageName())
@@ -20,11 +19,6 @@ public final class SpaceTrace {
     }
 
     public static boolean shortcuts() { return shortcuts; }
-
-    // A verified dual launch may omit the old artificial visibility marker.
-    // A normal launch keeps the original presence behavior.
-    public static void dualBind() { dualBind = shortcuts; }
-    public static boolean skipPresence() { return shortcuts && dualBind; }
 
     // The diagnostic-only instrumentation and daemon controls stay disabled.
     public static boolean enabled() { return false; }

@@ -804,14 +804,20 @@ public final class SourceChecks {
                         var current=mode.contains("Chat")?tabs(g,-1,5):null;
                         android.os.Messenger.beginDelay=1;
                         DualWatch.event(g,2);
-                        if(!mode.endsWith("Intact"))g.window.setCallback(g.window.base);
+                        if(!mode.endsWith("Intact") && !mode.endsWith("Late"))g.window.setCallback(g.window.base);
                         DualWatch.afterResume(g);
+                        if(mode.endsWith("Late"))g.window.setCallback(g.window.base);
                         android.os.Handler.advance(1100);
                         if(current!=null && current[i].clicks==1)tabs(g,i,5);
                         android.os.Handler.advance(9000);
                         assert extra.recentChecks().endsWith("verified"):extra.recentChecks();
                         assert current==null || current[i].clicks==1;
                         assert (g.backs.pending!=null)==(current!=null || mode.contains("Park"));
+                        if(mode.endsWith("Late")){
+                            int priorParks=g.parked;
+                            g.backs.pending.onBackInvoked();
+                            assert g.parked==priorParks+1 && g.backs.pending==null;
+                        }
                         assert Activity.launched.size()==1;
                         System.out.println("PASS same delegate on warm resume "+mode);return;
                     }
@@ -1220,12 +1226,46 @@ public final class SourceChecks {
                     for(int j=0;j<5;j++)if(j!=i)assert next[j].clicks==0;
                     tabs(g,i,5);
                     if(round==0){
-                        android.os.Handler.advance(1200);
+                        android.os.Handler.advance(mode.startsWith("extraExitTracked")?2450:1200);
                         g.window.callback.dispatchTouchEvent(new android.view.MotionEvent());
                     }
                     android.os.Handler.advance(11000);
                     assert extra.idle() && android.widget.Toast.errors==toast && AlertDialog.prompts==0;
                     assert records.load(host,7,pin.action).getLife().equals(refreshed.getLife());
+                    if(round==0 && mode.startsWith("extraExitTracked")){
+                        assert extra.reportForHelp().contains("target_seen_before_input"):extra.reportForHelp();
+                        DualWatch.event(g,DualWatch.STOPPED);
+                        android.os.Handler.advance(375000);
+                        DualWatch.event(g,DualWatch.LOST);
+                        android.os.Handler.advance(3816000);
+                        assert extra.recentChecks().contains("tracking_paused");
+                        var resumed=tabs(g,mode.endsWith("Selected")?i:-1,5);
+                        if(mode.endsWith("Revoke"))android.os.Messenger.atCheck=()->original[i].enabled=false;
+                        if(mode.endsWith("Race")){var same=card;android.os.Messenger.atCheck=()->same.info.numActivities=2;}
+                        if(mode.endsWith("Life"))android.os.Messenger.wrongLife=true;
+                        if(mode.endsWith("Stack"))card.info.numActivities=2;
+                        if(mode.endsWith("Boot"))android.provider.Settings.Global.count++;
+                        if(mode.endsWith("Foreign"))fresh.key="changed";
+                        if(mode.endsWith("Old")){var clash=am.new AppTask();clash.info.taskId=51+i;clash.info.baseIntent=doc;am.tasks.add(clash);}
+                        if(mode.contains("Relay")){
+                            ((android.os.Binder)BlackBoxCore.observer).responding=false;
+                            forgetHost();
+                        }
+                        assert start(pin).finished;
+                        assert Activity.launched.size()==before+1 && card.removals==0;
+                        if(!mode.endsWith("Chat") && !mode.endsWith("Selected")){
+                            assert am.moved.isEmpty() && extra.idle():extra.reportForHelp();
+                            System.out.println("PASS rejected changed reopened task "+mode);return;
+                        }
+                        assert am.moved.equals(List.of(g.task)) && !extra.idle():extra.reportForHelp();
+                        DualWatch.event(g,DualWatch.RESUMED);
+                        android.os.Handler.advance(1250);
+                        for(int j=0;j<5;j++)assert resumed[j].clicks==((j==i && mode.endsWith("Chat"))?1:0):extra.reportForHelp();
+                        tabs(g,i,5);android.os.Handler.advance(12000);
+                        assert extra.idle() && extra.recentChecks().endsWith("verified"):extra.reportForHelp();
+                        assert AlertDialog.prompts==0 && android.widget.Toast.errors==toast;
+                        System.out.println("PASS interrupted same-process reopen "+mode);return;
+                    }
                 }
                 System.out.println("PASS three Back/reopen cycles in same guest, early touch, no error or extra enrollment");return;
             }
@@ -1711,6 +1751,46 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        if(mode.startsWith("singleLab")){
+            assert g.backs.pending!=null;
+            g.backs.pending.onBackInvoked();
+            assert g.parked==1;
+            DualWatch.paused(g);DualWatch.event(g,3);
+            android.os.Handler.advance(295);
+            assert start(p.target).finished && am.moved.equals(List.of(g.task));
+            var current=MarkChecks.item(tags[0],false);
+            boolean chat=mode.contains("Chat");
+            if(chat)TabChecks.tree(g.window.decor,current);
+            android.os.Messenger.beginDelay=25;
+            boolean onFocus=mode.contains("OnFocus");
+            if(onFocus)g.window.decor.focus(false);
+            DualWatch.event(g,2);
+            if(mode.contains("Early"))g.window.setCallback(g.window.base);
+            DualWatch.afterResume(g);
+            var foreign=new android.view.Window.Callback(){};
+            if(onFocus)android.os.Handler.advance(10);
+            if(mode.contains("Input"))g.window.callback.dispatchKeyEvent(new android.view.KeyEvent());
+            if(mode.contains("FocusLoss"))g.window.callback.onWindowFocusChanged(false);
+            if(mode.contains("Foreign"))g.window.setCallback(foreign);
+            else if(mode.contains("Late"))g.window.setCallback(g.window.base);
+            if(onFocus){
+                g.window.decor.focus(true);
+                assert g.window.decor.getViewTreeObserver().listener==null;
+            }
+            android.os.Handler.advance(1200);
+            if(current.clicks==1)TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
+            android.os.Handler.advance(9000);
+            boolean blocked=mode.contains("Foreign")||mode.contains("Input")||mode.contains("FocusLoss");
+            assert current.clicks==((chat&&!blocked)?1:0):extra.recentChecks();
+            if(mode.contains("Foreign"))assert g.window.callback==foreign;
+            assert (g.backs.pending!=null)==!blocked:extra.recentChecks();
+            if(!blocked){
+                g.backs.pending.onBackInvoked();
+                assert g.parked==2 && g.backs.pending==null;
+            }
+            assert card.removals==0 && Activity.launched.size()==1;
+            System.out.println("PASS robot re-open "+mode);return;
+        }
         if(mode.equals("singleScroll")){
             for(int pass=0;pass<3;pass++){
                 g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));

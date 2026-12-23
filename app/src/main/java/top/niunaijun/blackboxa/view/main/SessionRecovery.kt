@@ -106,10 +106,12 @@ internal class SessionRecovery private constructor(override val user: Int, overr
     // The signed predecessor is still authoritative after user input. Retain
     // only a volatile constraint for a fresh challenge on the same endpoint.
     // Never save a page, transfer a ticket, or infer STOP from this snapshot.
-    class ObservedRetry(private val prior: SessionRecovery, private val seen: DualBinding,
-                        val guestLife: String) : PageGrant by prior {
+    class ObservedRetry private constructor(private val prior: SessionRecovery, private val seen: DualBinding,
+                        val guestLife: String, private val reopened: Boolean) : PageGrant by prior {
+        constructor(prior: SessionRecovery, seen: DualBinding, guestLife: String) :
+            this(prior,seen,guestLife,false)
         fun accepts(b: DualBinding, life: String) =
-            life == guestLife && life != prior.life && b.index == 2 && seen.index == 2 &&
+            life == guestLife && (life == prior.life) == reopened && b.index == 2 && seen.index == 2 &&
             b.user == user && seen.user == user && seen.task == b.task && seen.key == b.key &&
             seen.proxy == b.proxy && seen.process === b.process && seen.instance === b.instance
 
@@ -130,7 +132,8 @@ internal class SessionRecovery private constructor(override val user: Int, overr
                 it.writeUTF((seen.proxy as android.content.ComponentName).flattenToString())
                 it.write(prior.bytes())
             }
-            return MarkKey.mac(MarkKey.derive(scope,"extra-record"),"handoff/v1/$user/$source",body.toByteArray())
+            val purpose = if (reopened) "reopen/v1" else "handoff/v1"
+            return MarkKey.mac(MarkKey.derive(scope,"extra-record"),"$purpose/$user/$source",body.toByteArray())
         }
 
         fun publish(app: Context, link: Bundle) {
@@ -140,18 +143,41 @@ internal class SessionRecovery private constructor(override val user: Int, overr
         }
 
         companion object {
+            // READY already proved that the original guest accepted a different
+            // document after a witnessed finish. Input cannot save a new page.
+            // Carry only the old signed target to a fresh explicit tap.
+            fun afterReopen(app: Context, prior: InProcess, proof: DualBinding, life: String): ObservedRetry? {
+                if (!prior.ended || !prior.accepts(proof,life) || !prior.valid(app)) return null
+                val saved = prior.saved
+                return ObservedRetry(saved,proof,life,life == saved.life).takeIf {
+                    it.accepts(proof,life) && it.valid(app)
+                }
+            }
+
             fun recover(app: Context, link: Bundle, saved: SessionRecovery, proof: DualBinding): ObservedRetry? {
                 val life = link.getString("handoffLife") ?: return null
                 val tag = link.getByteArray("handoffTag") ?: return null
-                val retry = ObservedRetry(saved,proof,life)
+                val retry = ObservedRetry(saved,proof,life,life == saved.life)
                 return retry.takeIf { tag.size == 32 && it.accepts(proof,life) &&
                     MessageDigest.isEqual(tag,it.seal(app)) && it.valid(app) }
             }
         }
 
         override fun valid(app: Context) = (seen.process as? IBinder)?.isBinderAlive == true &&
-            (seen.instance as? IBinder)?.isBinderAlive == true && guestLife != prior.life &&
-            DualLife.inspect(app,guestLife) == DualLife.State.HELD && prior.valid(app)
+            (seen.instance as? IBinder)?.isBinderAlive == true && accepts(seen,guestLife) &&
+            DualLife.inspect(app,guestLife) == DualLife.State.HELD &&
+            (if (reopened) prior.livePredecessorGone(app,seen) else prior.valid(app))
+    }
+
+    private fun livePredecessorGone(app: Context, seen: DualBinding): Boolean {
+        if (count(app) != boot || owner(user) != scope || !safe(app,user,source) ||
+            seen.task == task || hash(seen.key).contentEquals(document) ||
+            load(app,user,source)?.bytes()?.contentEquals(bytes()) != true) return false
+        return app.getSystemService(ActivityManager::class.java).appTasks.none {
+            val info = requireNotNull(it.taskInfo)
+            val key = requireNotNull(info.baseIntent).identifier
+            info.taskId == task || (key != null && hash(key).contentEquals(document))
+        }
     }
 
     // The previous task is evidence only. Never remove it or launch by its old number.

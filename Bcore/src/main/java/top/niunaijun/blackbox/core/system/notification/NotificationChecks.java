@@ -22,7 +22,8 @@ public final class NotificationChecks {
         native_main_thread, native_worker_thread, push_resolved, push_aux_ready, push_aux_failed,
         push_main_missing, push_aux_missing, push_queued, push_unavailable, push_no_match,
         route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent,
-        gms_live, gms_not_running, gms_started, gms_ended, gms_sample_live, gms_sample_idle, gms_sample_absent, gms_sample_unknown
+        gms_live, gms_not_running, gms_started, gms_ended, gms_sample_live, gms_sample_idle, gms_sample_absent, gms_sample_unknown,
+        warm_serial, warm_slow
     }
     private static final int MAX = 64;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -203,7 +204,8 @@ public final class NotificationChecks {
         registration_bind_ok, registration_bind_refused, registration_bind_error,
         registration_start, registration_broadcast, registration_response, token_event,
         background_300s, background_90s_late, background_300s_late,
-        resume_delegate_restored, back_parked, back_refused, back_changed, back_yielded
+        resume_delegate_restored, back_parked, back_refused, back_changed, back_yielded,
+        guest_lifecycle, resume_delegate_late, resume_other_callback, resume_delegate_missed
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;

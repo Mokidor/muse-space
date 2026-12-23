@@ -182,6 +182,7 @@ stubs = {
  public static int secondCost;
  private static class Work { long at; Runnable r; Work(Runnable r,long ms){this.at=SystemClock.now+ms;this.r=r;} }
  private static final java.util.ArrayList<Work> work=new java.util.ArrayList<>();
+ public boolean postAtFrontOfQueue(Runnable r){ work.add(0,new Work(r,0));return true;}
  public boolean postDelayed(Runnable r,long ms){
   timeout=r;
   if(async){
@@ -1676,7 +1677,8 @@ class Rewrite {
         for case in ("Local","Relay","Single","Other","Revoke","Input"):
             folder=t/("tracked"+case);folder.mkdir()
             run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
-        for mode in ("singleScroll","singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
+        for mode in ('singleLabOnFocusLateChat','singleLabOnFocusLate','singleLabOnFocusForeignChat','singleLabOnFocusLateInputChat','singleLabNormalChat','singleLabEarlyChat','singleLabLateChat','singleLabNormal','singleLabEarly','singleLabLate','singleLabLateInputChat','singleLabLateFocusLossChat','singleLabForeignChat',
+                     "singleScroll","singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
@@ -1730,9 +1732,13 @@ class Rewrite {
             dst=t/("repeat"+case)
             shutil.copytree(extra_seed,dst)
             run_source(dst,"extraRepeat"+case,"SourceChecks")
+        for case in ("Chat","Selected","Race","Revoke","Life","Stack","Boot","Old","Foreign","RelayChat","RelayLife"):
+            dst=t/("exitTracked"+case)
+            shutil.copytree(extra_seed,dst)
+            run_source(dst,"extraExitTracked"+case,"SourceChecks")
         # End of interrupted document regressions.
         import shutil
-        for case in ("WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
+        for case in ("DoorTraceParkLate","DoorTraceParkChatLate","WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
                      "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",
                      "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
                      "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",

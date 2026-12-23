@@ -294,6 +294,55 @@ public final class DualWatch {
             }
             return false;
         }
+        // Some windows reset their callback after post-resume but before
+        // first focus. Watch that transition only on a still-covered warm
+        // document. Never extend a challenge or restore from an IPC message.
+        private android.view.ViewTreeObserver focusTree;
+        private final android.view.ViewTreeObserver.OnWindowFocusChangeListener firstFocus = this::firstFocusChanged;
+        private void firstFocusChanged(boolean focused) {
+            if (focusTree == null) return;
+            stopWatchingFocus();
+            if (guard != this) return;
+            if (!focused) {
+                guardStop = 8;
+                releaseGuard();
+                return;
+            }
+            Activity a = owner == null ? null : owner.get();
+            if (a != null && a.hasWindowFocus() && initialDecor.hasWindowFocus())
+                restoreDelegate(a,true);
+        }
+        void watchFocus(Activity a) {
+            if (guard != this || newRoot || consumed || restored || entrance == null ||
+                    !entrance.covered() || !installed() || !sameWindow(a) || initialToken == null ||
+                    !initialDecor.isAttachedToWindow() || a.hasWindowFocus() || initialDecor.hasWindowFocus()) return;
+            try {
+                focusTree = initialDecor.getViewTreeObserver();
+                focusTree.addOnWindowFocusChangeListener(firstFocus);
+            } catch (RuntimeException ignored) { stopWatchingFocus(); }
+        }
+        void stopWatchingFocus() {
+            android.view.ViewTreeObserver tree = focusTree;
+            focusTree = null;
+            if (tree != null && tree.isAlive()) tree.removeOnWindowFocusChangeListener(firstFocus);
+        }
+        boolean turnQueued, restored;
+        void restoreDelegate(Activity a, boolean late) {
+            if (a == null || guard != this || newRoot || entrance == null || restored ||
+                    !entrance.covered() || !resumed || consumed || resume != ticket ||
+                    owner == null || owner.get() != a || guardStop != 0 || interrupted ||
+                    delegate == null || initialToken == null || !sameWindow(a) ||
+                    !initialDecor.isAttachedToWindow() || original.getCallback() != delegate ||
+                    active.get(a.getTaskId()) != DualWatch.this || a.isFinishing() ||
+                    a.isDestroyed() || a.isChangingConfigurations()) return;
+            // Only the pre-resume callback by identity, same ticket, original
+            // cover and timeout. No new permission to select a tab or park.
+            try {
+                restored = true;
+                original.setCallback(this);
+                NotificationChecks.client(late ? Client.resume_delegate_late : Client.resume_delegate_restored);
+            } catch (RuntimeException ignored) { releaseGuard(); }
+        }
         void uninstall() {
             // Avoid stacking stale guards across repeated warm resumes.
             // Restore only through exact, stateless forwarders ending at
@@ -361,6 +410,8 @@ public final class DualWatch {
                 endSeries();
             }
             super.onWindowFocusChanged(focus);
+            // A focus callback may itself synchronously restore the delegate.
+            if (focus && guard == this && owner != null) restoreDelegate(owner.get(), true);
         }
     }
 
@@ -369,6 +420,7 @@ public final class DualWatch {
         InputGuard old = guard;
         guard = null;
         if (old == null) return;
+        old.stopWatchingFocus();
         probe.removeCallbacks(old.expire);
         if (old.entrance != null && (old.dismissGesture || old.entrance.armed()) &&
                 old.installed()) {
@@ -450,22 +502,22 @@ public final class DualWatch {
     // Called only on the main thread, after the container resume callbacks.
     public static void afterResume(Activity a) {
         for (DualWatch w : active.values()) {
-            // Still inside the same instrumentation resume call. Some
-            // lifecycle callbacks restore the exact pre-resume delegate.
-            // Keep the original guard, deadline and touch veto. Never install
-            // a new guard from an asynchronous BEGIN or over a foreign callback.
             InputGuard g = w.guard;
-            if (g != null && !g.newRoot && g.entrance != null &&
-                    w.resumed && !w.consumed && w.resume == g.ticket && w.owner != null &&
-                    w.owner.get() == a && w.guardStop == 0 && !w.interrupted &&
-                    g.delegate != null && g.sameWindow(a) && g.initialToken != null &&
-                    g.initialDecor.isAttachedToWindow() && g.original.getCallback() == g.delegate &&
-                    !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations()) {
-                try {
-                    g.original.setCallback(g);
-                    NotificationChecks.client(Client.resume_delegate_restored);
-                    Log.i("MuseDual", "event=resume_delegate_restored");
-                } catch (RuntimeException ignored) { w.releaseGuard(); }
+            if (g != null && !g.newRoot && g.entrance != null && w.owner != null &&
+                    w.owner.get() == a && !g.turnQueued) {
+                g.turnQueued = true;
+                g.restoreDelegate(a, false);
+                g.watchFocus(a);
+                // Also cover the rest of ActivityThread's resume transaction.
+                // One queue-front check only. Never repair on a timer or on
+                // receipt of a delayed IPC request.
+                if (w.guard == g && !g.restored && g.installed()) {
+                    final long generation = w.epoch;
+                    w.probe.postAtFrontOfQueue(() -> {
+                        if (w.epoch == generation && w.guard == g && w.owner != null)
+                            g.restoreDelegate(w.owner.get(), true);
+                    });
+                }
             }
             if (w.measureResume && w.owner != null && w.owner.get() == a) {
                 w.resumePoint("resume_exit");
@@ -718,12 +770,17 @@ public final class DualWatch {
                         host.getBinder() != data.getBinder("observer") || document == null ||
                         !document.equals(data.getString("key"))) {
                     Log.i("MuseDual","event=begin_rejected");
+                    if (a != null && g != null && !g.newRoot && g.entrance != null &&
+                            g.sameWindow(a) && !g.installed())
+                        NotificationChecks.client(g.original.getCallback() == g.delegate ?
+                                Client.resume_delegate_missed : Client.resume_other_callback);
                     if (!consumed && coldRun == null)
                         reportBegin(request,guardStop != 0 ? guardStop :
                                 (a == null || g == null ? 10 : !g.sameWindow(a) ? 9 :
                                         g.original.getCallback() == null ? 15 : !g.current(a) ? 16 : 10));
                     return true;
                 }
+                g.stopWatchingFocus();
                 consumed = true;
                 probe.removeCallbacks(g.expire);
                 long limit = data.getLong("end",0);

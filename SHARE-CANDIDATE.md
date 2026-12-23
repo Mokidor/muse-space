@@ -1,20 +1,25 @@
-# Muse Space 1.3.26（456）候选版
+# Muse Space 1.3.28（458）候选版
 
-沿用 1.3.25 的包名和签名流程，保留分身及桌面图标。源码包不含签名密钥、账号、设备日志或邀请链接。
+可从 1.3.26 直接覆盖升级，包含 1.3.27 的候选改动。使用原包名和原签名，不清除数据，不重建桌面快捷方式。签名密钥、测试设备记录、账号和真实邀请链接均不随源码分发。
 
-## 本次改动
+## 后台通知
 
-- 从桌面恢复时，如果同一次恢复调用中窗口回调被还原为原对象，在原窗口、视图、令牌、所属任务和输入状态仍符合要求时继续原来的核对。没有延长超时或增加额外点击。新窗口、未知回调或用户操作仍会中止自动定位。
-- 只在已经核对过的 Space 根页保留返回处理。单指纵向滚动后再次使用系统返回，会重新核对窗口、标签和当前页面。轻点、长按后拖动、多指、横向操作和失焦仍会交还给 Muse。应用不记录触摸位置。诊断中 back_parked 表示系统接受退到后台，back_changed 表示未通过根页核对，back_refused 表示系统拒绝，back_yielded 表示已把后续返回交还给 Muse。
-- 最后一个页面停止后，在 15、90 和 300 秒被动采样，重新进入时取消待执行的采样。晚到超过 5 秒时分别记录 background_delayed、background_90s_late 和 background_300s_late。Host at export 仅反映导出时宿主的后台限制、设备空闲、省电和流量节省状态。没有新增权限、定时唤醒或替代推送。
-- 分析通知时按服务重启分组。对照同一分身同一进程的 push、notify_called、received、submitted、active 和取消记录。active 表示查询时系统中存在该条通知，无法确认是否有声音、横幅或是否被用户看到。
+对照早期代码，v1.0.0 和 v1.0.5 没有额外设置可见状态。v1.0.7 在应用创建前后各设置一次可见标记。到 1.3.26，守护服务预启动和直接由桌面启动仍可能走不同分支。沿用 1.3.27 的改动，让分身应用管理自身可见状态。guest_lifecycle 表示执行了主进程应用创建后回调。
 
-## 自测
+1.3.12 依次预启动分身，每次间隔 600 毫秒。1.3.13 的后台绑定改为并发执行。本版在一次后台初始化返回后至少等 600 毫秒再开始下一次。warm_serial 标记预启动调用。一次尝试超过 15 秒，记录 warm_slow 并允许后续任务排队，不强行终止前一进程。前台已有进程可直接申请绑定。保留原有分身隔离、通知标识和 5、20、60 秒重试。
 
-使用 JDK 21 和项目对应的 Android SDK。构建 :app:assembleRelease 及 :app:lintVitalRelease 后，运行 SOURCE_ONLY=1 python3 tests/dual_pins.py，以及 tests 下的 share_launch.py、background_probe.py、push_process.py、notifications.py、cold_start.py、diagnostic_sync.py、exit_signals.py。check_candidate.py 可带本版和上一版两个未签名 APK 的路径。
+以上两处差异用于排查漏通知。尚未证实真实 Muse 是否采用该可见标记，或并发启动是否会影响推送注册。gms_sample_idle 仅描述采样时的虚拟环境。active 仅代表系统采样时存在通知记录。
 
-## 真机待验
+## 桌面入口与返回
 
-1. 保留原桌面图标。交替打开第二个 Space 和同分身另一个 Space，再从 Home 返回第二个。记录是否停在 Main Chat。不要依据 S 编号判断桌面位置。
-2. 机器人 Space 加载完后，分别直接从屏幕边缘返回和上下滚动后返回。打开详情或键盘后应优先由原页面处理返回。
-3. 用一个分身发任务，记下时间，按 Home 后等待约 5 分半钟。先从宿主 Help 长按版本号导出诊断，再检查分身里是否有回复。无需提供聊天内容。对照 Drive 同一文件的 Generated 时间，手机本地回读成功不能确认云端已更新。
+旧任务结束后，同一分身进程内重开目标页。若已确认看到目标后用户输入中断了观察，下次主动点击可再次核对原先保存的目标。保留原任务已消失、设备启动周期、原授权、分身、文档和进程身份检查，重新核对页面。不会凭输入记录保存新目标或自动关闭旧任务。
+
+从后台恢复时，在窗口首次获得焦点时再检查一次回调。仅在原窗口、原令牌、同一次恢复、未输入、仍有遮罩且回调与原对象一致时尝试恢复一次。保留失焦、用户操作和其他组件接管时的停止逻辑，不延长等待。resume_delegate_late 表示稍后恢复原保护器，resume_delegate_missed 表示核对开始时仍为原回调，resume_other_callback 表示其他回调。配合 back_parked、back_yielded 和 activity_stopped 检查右滑。
+
+## 验证
+
+使用 JDK 21 和项目对应的 Android SDK，构建 :app:assembleRelease 和 :app:lintVitalRelease。运行 SOURCE_ONLY=1 python3 tests/dual_pins.py 和 python3 tests/check_candidate.py，另运行 tests 下 notifications、push_process、background_probe 和 space_trace 的 Python 测试。
+
+真机先从分身列表打开机器人，发一个需稍等的任务，按 Home 等五分钟，期间不重开该分身。记录发送时间和通知栏情况，先导出诊断，再打开确认有无回复。只比较同一轮服务、同一分身内的启动、推送接收、notify_called、received、submitted、active 和取消记录。后台 15、90、300 秒采样只说明各采样点发生了回调。
+
+桌面四个图标按顺序各打开一次，左边缘右滑返回，再按同一顺序重复。核对第一次落点、从后台恢复的落点和返回是否一次成功。静置后再点第一个图标。另检查弹窗、键盘和手动切换页面时应用正常处理返回。测试前不要重置快捷方式。
