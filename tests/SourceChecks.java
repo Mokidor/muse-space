@@ -804,6 +804,38 @@ public final class SourceChecks {
                         var current=mode.contains("Chat")?tabs(g,-1,5):null;
                         android.os.Messenger.beginDelay=1;
                         DualWatch.event(g,2);
+                        if(mode.contains("Replace")){
+                            DualWatch.afterResume(g);
+                            var replacement=new android.view.Window.Callback(){};
+                            g.window.setCallback(replacement);
+                            android.os.Handler.advance(1800);
+                            assert g.window.getCallback()==replacement && v.overlay.cover==null;
+                            assert extra.recentChecks().endsWith("callback_changed"):extra.recentChecks();
+                            boolean expected=mode.contains("Park") && current==null;
+                            assert (g.backs.pending!=null)==expected:mode;
+                            if(current!=null)assert current[i].clicks==0;
+                            if(expected){
+                                var savedBack=g.backs.pending;
+                                if(mode.endsWith("Redraw")){
+                                    int taps=android.view.accessibility.AccessibilityNodeInfo.total;
+                                    for(int pass=0;pass<2;pass++){
+                                        var redrawn=tabs(g,i,5);
+                                        android.os.Handler.advance(1100);
+                                        assert redrawn[i].clicks==0 && g.backs.pending==savedBack;
+                                        assert android.view.accessibility.AccessibilityNodeInfo.total==taps;
+                                    }
+                                }
+                                if(mode.endsWith("Pause"))DualWatch.paused(g);
+                                if(mode.endsWith("Drift"))tabs(g,0,5);
+                                if(mode.endsWith("Token"))v.token=new android.os.Binder();
+                                savedBack.onBackInvoked();
+                                savedBack.onBackInvoked();
+                                assert g.parked==((mode.endsWith("Replace")||mode.endsWith("Redraw"))?2:1);
+                                assert g.backs.pending==null && g.window.getCallback()==replacement;
+                            }
+                            assert Activity.launched.size()==1;
+                            System.out.println("PASS warm replacement Back only "+mode);return;
+                        }
                         if(!mode.endsWith("Intact") && !mode.endsWith("Late"))g.window.setCallback(g.window.base);
                         DualWatch.afterResume(g);
                         if(mode.endsWith("Late"))g.window.setCallback(g.window.base);
@@ -884,8 +916,20 @@ public final class SourceChecks {
                             DualWatch.afterResume(g);
                             if (!mode.endsWith("FastDelegate")) {
                                 android.os.Handler.advance(31000);
-                                assert g.window.getCallback()==cb && g.backs.pending==null;
-                                System.out.println("PASS veto replaced or interrupted warm guard "+mode);return;
+                                assert g.window.getCallback()==cb && g.parked==1;
+                                assert Activity.launched.size()==1 && nodes[i].clicks==1;
+                                if(mode.endsWith("FastSwapped")){
+                                    // The prior Back proof can restore only Back, even when
+                                    // the callback changes before post-resume. No tab action.
+                                    assert extra.recentChecks().endsWith("callback_changed"):extra.recentChecks();
+                                    assert g.backs.pending!=null;
+                                    var dispatch=g.backs.pending;
+                                    dispatch.onBackInvoked();
+                                    dispatch.onBackInvoked();
+                                    assert g.parked==2 && g.window.getCallback()==cb && nodes[i].clicks==1;
+                                }
+                                assert g.backs.pending==null;
+                                System.out.println("PASS veto replaced or interrupted navigation "+mode);return;
                             }
                         }
                         if(mode.endsWith("FastWrapped"))
@@ -1763,7 +1807,7 @@ public final class SourceChecks {
             if(chat)TabChecks.tree(g.window.decor,current);
             android.os.Messenger.beginDelay=25;
             boolean onFocus=mode.contains("OnFocus");
-            if(onFocus)g.window.decor.focus(false);
+            if(onFocus || mode.endsWith("Delayed") || mode.endsWith("Expiry"))g.window.decor.focus(false);
             DualWatch.event(g,2);
             if(mode.contains("Early"))g.window.setCallback(g.window.base);
             DualWatch.afterResume(g);
@@ -1777,7 +1821,44 @@ public final class SourceChecks {
                 g.window.decor.focus(true);
                 assert g.window.decor.getViewTreeObserver().listener==null;
             }
+            if(mode.endsWith("Delayed")){
+                android.os.Handler.advance(120);
+                assert g.backs.pending==null;
+                g.window.decor.focus(true);
+            }
             android.os.Handler.advance(1200);
+            if(mode.contains("ForeignRobot")){
+                assert g.window.getCallback()==foreign && current.clicks==0;
+                assert extra.recentChecks().endsWith("callback_changed"):extra.recentChecks();
+                if(mode.endsWith("Expiry")){
+                    g.window.decor.focus(true);
+                    android.os.Handler.advance(800);
+                    assert g.backs.pending==null && g.parked==1;
+                }else{
+                    assert g.backs.pending!=null;
+                    var gesture=g.backs.pending;
+                    if(mode.endsWith("Redraw") || mode.endsWith("PageChange")){
+                        int taps=android.view.accessibility.AccessibilityNodeInfo.total;
+                        for(int pass=0;pass<2;pass++){
+                            var item=MarkChecks.item(tags[0],true);
+                            TabChecks.tree(g.window.decor,MarkChecks.page(),item);
+                            android.os.Handler.advance(1100);
+                            assert gesture==g.backs.pending && item.clicks==0;
+                            assert android.view.accessibility.AccessibilityNodeInfo.total==taps;
+                        }
+                        if(mode.endsWith("PageChange"))
+                            TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+                    }
+                    if(mode.endsWith("Blur"))g.window.decor.focus(false);
+                    gesture.onBackInvoked();
+                    gesture.onBackInvoked(); // a stale delivery cannot reopen or click the page
+                    boolean changed=mode.endsWith("PageChange");
+                    assert g.parked==((mode.endsWith("Blur")||changed)?1:2) && g.backs.pending==null;
+                    assert g.nativeBack==(changed?1:0);
+                }
+                assert g.window.getCallback()==foreign && card.removals==0 && Activity.launched.size()==1;
+                System.out.println("PASS robot Back with replaced callback "+mode);return;
+            }
             if(current.clicks==1)TabChecks.tree(g.window.decor,MarkChecks.page(),MarkChecks.item(tags[0],true));
             android.os.Handler.advance(9000);
             boolean blocked=mode.contains("Foreign")||mode.contains("Input")||mode.contains("FocusLoss");
@@ -1790,6 +1871,31 @@ public final class SourceChecks {
             }
             assert card.removals==0 && Activity.launched.size()==1;
             System.out.println("PASS robot re-open "+mode);return;
+        }
+        if(mode.startsWith("singleEdge")){
+            var back=g.backs.pending;
+            assert back!=null;
+            boolean scroll=mode.endsWith("Scroll") || mode.endsWith("Axis");
+            boolean lost=mode.endsWith("Tap") || mode.endsWith("Reverse") || mode.endsWith("Axis");
+            for(int pass=0;pass<(lost?1:2);pass++){
+                var cb=g.window.getCallback();
+                var down=new android.view.MotionEvent(0);
+                if(!scroll)down.edges=android.view.MotionEvent.EDGE_LEFT;
+                cb.dispatchTouchEvent(down);
+                if(!mode.endsWith("Tap"))cb.dispatchTouchEvent(new android.view.MotionEvent(2,
+                        scroll?2:mode.endsWith("Reverse")?90:-90,scroll?110:1,30));
+                if(scroll)cb.dispatchTouchEvent(new android.view.MotionEvent(2,
+                        mode.endsWith("Axis")?200:4,1,45));
+                cb.dispatchTouchEvent(new android.view.MotionEvent(1));
+                assert (g.backs.pending!=null)==!lost;
+                assert g.parked==0;
+            }
+            if(mode.endsWith("Drift"))TabChecks.tree(g.window.decor,MarkChecks.item(tags[0],false));
+            back.onBackInvoked();
+            back.onBackInvoked();
+            assert g.parked==(!lost && !mode.endsWith("Drift")?1:0) && g.backs.pending==null;
+            assert card.removals==0 && Activity.launched.size()==1;
+            System.out.println("PASS edge follow-up and stale Back "+mode);return;
         }
         if(mode.equals("singleScroll")){
             for(int pass=0;pass<3;pass++){

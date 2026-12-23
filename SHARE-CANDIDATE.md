@@ -1,25 +1,28 @@
-# Muse Space 1.3.28（458）候选版
+# Muse Space 1.3.29（459）候选版
 
-可从 1.3.26 直接覆盖升级，包含 1.3.27 的候选改动。使用原包名和原签名，不清除数据，不重建桌面快捷方式。签名密钥、测试设备记录、账号和真实邀请链接均不随源码分发。
+从 1.3.28（458）覆盖升级，沿用原包名和正式签名。保留已有分身和桌面图标，无须清数据。源码包不含密钥、设备日志或账号资料。
 
 ## 后台通知
 
-对照早期代码，v1.0.0 和 v1.0.5 没有额外设置可见状态。v1.0.7 在应用创建前后各设置一次可见标记。到 1.3.26，守护服务预启动和直接由桌面启动仍可能走不同分支。沿用 1.3.27 的改动，让分身应用管理自身可见状态。guest_lifecycle 表示执行了主进程应用创建后回调。
+- 检查 Play 服务的推送发送权限时，先核对分身、主进程和已安装服务的签名。仅对这项查询保留原服务包名及设备参数，采用 Android 的权限结果。
+- 在 Android 13 及以上解析令牌接收器时，使用查询参数中的标志位。仅当已绑定的 Muse 主进程主动向本分身的 Google Play 服务发送 TOKEN_REQUEST，且签名匹配、接收器唯一、公开、启用且没有权限要求时，才为它准备缺失的接收进程。沿用原广播分发，不代发、不重放。
+- 注册广播和响应按分身、目标包和组件过滤，避免重复转发。保留原通知渠道、后台采样、守护服务和会话生命周期。不记录令牌、消息、邀请链接或账号内容。
 
-1.3.12 依次预启动分身，每次间隔 600 毫秒。1.3.13 的后台绑定改为并发执行。本版在一次后台初始化返回后至少等 600 毫秒再开始下一次。warm_serial 标记预启动调用。一次尝试超过 15 秒，记录 warm_slow 并允许后续任务排队，不强行终止前一进程。前台已有进程可直接申请绑定。保留原有分身隔离、通知标识和 5、20、60 秒重试。
+在 Notifications 中先按服务启动时间分段，再按分身和进程查看。不同服务周期中的 P 和 N 编号不能直接对应。
 
-以上两处差异用于排查漏通知。尚未证实真实 Muse 是否采用该可见标记，或并发启动是否会影响推送注册。gms_sample_idle 仅描述采样时的虚拟环境。active 仅代表系统采样时存在通知记录。
+- token_route_ready 表示清单存在符合条件的接收器。token_route_none、token_route_other、token_route_unknown 分别表示未找到、不满足准备条件、无法核对。静态检查本身不会唤醒服务。
+- registration_permission_ok、registration_permission_denied 和 registration_provider_unverified 区分权限查询结果和服务身份核验失败。registration_lookup 与 registration_no_receiver 标记接收器查询结果。
+- token_prepared、token_running 与 token_queued 分别表示接收进程就绪、原已运行与接收任务入队。token_missing、token_ineligible、token_unavailable 表示不同阶段未能准备或分发。registration_profile_blocked 表示目标与分身检查未通过。
+- 需要结合 registration_response、token_event、push_receiver 或 push_dynamic、notify_called、received、submitted、active 和取消记录解读。注册响应可能包含错误，active 仅说明采样时系统有这条通知。应用也可能复用已有注册或采用其他推送方式。
 
-## 桌面入口与返回
+## Space 返回
 
-旧任务结束后，同一分身进程内重开目标页。若已确认看到目标后用户输入中断了观察，下次主动点击可再次核对原先保存的目标。保留原任务已消失、设备启动周期、原授权、分身、文档和进程身份检查，重新核对页面。不会凭输入记录保存新目标或自动关闭旧任务。
+从桌面快捷方式恢复时，若窗口回调已变化，继续拒绝自动切换页面。仅在上一次确实通过返回将该任务移到后台，且原任务、分身、窗口、恢复请求及选中页面均能核实时，通过系统返回接口恢复处理。保留 Muse 当前的窗口回调。失焦、暂停或令牌变化时停止使用旧凭据，真正返回时再次核对页面。callback_changed 仍表示停止自动导航，配合 back_rearmed、back_unconfirmed、back_parked、back_changed 和 back_yielded 区分处理结果。
 
-从后台恢复时，在窗口首次获得焦点时再检查一次回调。仅在原窗口、原令牌、同一次恢复、未输入、仍有遮罩且回调与原对象一致时尝试恢复一次。保留失焦、用户操作和其他组件接管时的停止逻辑，不延长等待。resume_delegate_late 表示稍后恢复原保护器，resume_delegate_missed 表示核对开始时仍为原回调，resume_other_callback 表示其他回调。配合 back_parked、back_yielded 和 activity_stopped 检查右滑。
+纵向滚动尾部的轻微偏移，以及系统标记为左边缘且确实向右移动的单指拖动，可以保留已有的返回处理。拖动本身不触发退出。点击、普通横向操作、长按和多指手势仍交还 Muse。
 
 ## 验证
 
-使用 JDK 21 和项目对应的 Android SDK，构建 :app:assembleRelease 和 :app:lintVitalRelease。运行 SOURCE_ONLY=1 python3 tests/dual_pins.py 和 python3 tests/check_candidate.py，另运行 tests 下 notifications、push_process、background_probe 和 space_trace 的 Python 测试。
+JDK 21，执行 :app:assembleRelease 与 :app:lintVitalRelease。再运行 SOURCE_ONLY=1 python3 tests/dual_pins.py 和 tests 下的 check_candidate、push_process、background_probe、notifications 等脚本。
 
-真机先从分身列表打开机器人，发一个需稍等的任务，按 Home 等五分钟，期间不重开该分身。记录发送时间和通知栏情况，先导出诊断，再打开确认有无回复。只比较同一轮服务、同一分身内的启动、推送接收、notify_called、received、submitted、active 和取消记录。后台 15、90、300 秒采样只说明各采样点发生了回调。
-
-桌面四个图标按顺序各打开一次，左边缘右滑返回，再按同一顺序重复。核对第一次落点、从后台恢复的落点和返回是否一次成功。静置后再点第一个图标。另检查弹窗、键盘和手动切换页面时应用正常处理返回。测试前不要重置快捷方式。
+真机优先用有三个 Space 的分身发一个需稍等的问题，按 Home 后五分钟内不重新打开，先导出诊断再确认回复。桌面第一个图标和机器人图标分别冷启动、右滑、重新打开、再次右滑，检查落点及是否一次返回桌面。保留键盘或弹层存在时的原生返回行为。云端模拟测试不能确认真实推送注册、服务端投递和 One UI 手势表现。

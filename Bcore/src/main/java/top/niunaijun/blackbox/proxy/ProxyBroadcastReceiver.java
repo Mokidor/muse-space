@@ -23,7 +23,8 @@ public class ProxyBroadcastReceiver extends BroadcastReceiver {
         if (record.mIntent == null) {
             return;
         }
-        boolean push = NotificationChecks.isPush(record.mIntent.getAction());
+        boolean push = NotificationChecks.isPush(record.mIntent.getAction()) ||
+                NotificationChecks.registrationBroadcast(record.mIntent.getAction());
         if (push && (intent.getIntExtra("_B_|_user_id_", -1) < 0 ||
                 intent.getBooleanExtra(DYNAMIC_ONLY, false))) return;
         // Ordinary push shadows are already host-scoped broadcasts. Only

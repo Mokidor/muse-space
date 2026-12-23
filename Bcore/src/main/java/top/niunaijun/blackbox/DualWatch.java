@@ -451,7 +451,76 @@ public final class DualWatch {
         } catch (Exception | LinkageError ignored) { releaseGuard(); }
     }
 
+    // A changed callback still vetoes all navigation. Only a previously parked
+    // root may reclaim Back through Android's independent dispatcher. Never
+    // install another Window.Callback over a replacement or revive the grant.
+    private ParkedBack backOnly;
+    private final class ParkedBack implements Runnable, android.view.ViewTreeObserver.OnWindowFocusChangeListener {
+        final Activity activity;
+        final InputGuard old;
+        final android.view.Window.Callback replacement;
+        final int task, user;
+        final long generation = epoch;
+        final SpaceEntrance door;
+        final android.view.ViewTreeObserver tree;
+        int attempts;
+        ParkedBack(Activity a, InputGuard g, int id, int profile) {
+            activity = a;
+            old = g;
+            replacement = g.original.getCallback();
+            task = id;
+            user = profile;
+            tree = g.initialDecor.getViewTreeObserver();
+            door = new SpaceEntrance(a,probe,this::current, proof -> {
+                if (backOnly == this) {
+                    parked = proof;
+                    close();
+                }
+            });
+        }
+        boolean current() {
+            return backOnly == this && generation == epoch && resumed && !interrupted &&
+                    resume == old.ticket && active.get(task) == DualWatch.this &&
+                    owner != null && owner.get() == activity && activity.getTaskId() == task &&
+                    !activity.isDestroyed() && !activity.isFinishing() && !activity.isChangingConfigurations() &&
+                    host.getBinder().isBinderAlive() && SpaceTrace.shortcuts() &&
+                    user == BActivityThread.getUserId() && "com.facebook.aura".equals(BActivityThread.getAppPackageName()) &&
+                    old.sameWindow(activity) && tree.isAlive() && old.initialDecor.isAttachedToWindow() &&
+                    replacement != null && replacement == old.original.getCallback();
+        }
+        @Override public void onWindowFocusChanged(boolean focused) {
+            if (!focused) close();
+        }
+        @Override public void run() {
+            if (backOnly != this) return;
+            try {
+                if (current()) {
+                    if (!activity.hasWindowFocus() || !old.initialDecor.hasWindowFocus()) {
+                        if (++attempts < 5 && probe.postDelayed(this,80)) return;
+                    } else if (old.parkedResume.matches(activity,old.initialDecor,this::current)) {
+                        tree.addOnWindowFocusChangeListener(this);
+                        door.selected(old.parkedResume,true);
+                        if (door.armed()) {
+                            NotificationChecks.client(Client.back_rearmed);
+                            return;
+                        }
+                    }
+                }
+            } catch (Exception | LinkageError ignored) { }
+            NotificationChecks.client(Client.back_unconfirmed);
+            close();
+        }
+        void close() {
+            if (backOnly != this) return;
+            backOnly = null;
+            probe.removeCallbacks(this);
+            if (tree.isAlive()) tree.removeOnWindowFocusChangeListener(this);
+            door.close();
+        }
+    }
+
     private void endSeries() {
+        if (backOnly != null) backOnly.close();
         if (firstAttach != null) firstAttach.cancel();
         if (landingGuard != null) landingGuard.disarm();
         if (guard != null) guard.disarm();
@@ -762,18 +831,38 @@ public final class DualWatch {
                 IBinder grant = data.getBinder("grant");
                 InputGuard g = guard;
                 long generation = epoch;
-                if (a == null || consumed || series != null || coldRun != null || !resumed ||
-                        g == null || !g.current(a) || g.ticket != resume || grant == null ||
+                boolean invalidRequest = a == null || consumed || series != null || coldRun != null || !resumed ||
+                        g == null || g.ticket != resume || grant == null ||
                         resume == null || resume != data.getBinder("resume") ||
                         data.getInt("slot",-1) < 0 || data.getInt("slot",-1) > 1 ||
                         process != data.getBinder("process") || instance != data.getBinder("instance") ||
                         host.getBinder() != data.getBinder("observer") || document == null ||
-                        !document.equals(data.getString("key"))) {
+                        !document.equals(data.getString("key"));
+                if (invalidRequest || !g.current(a)) {
                     Log.i("MuseDual","event=begin_rejected");
                     if (a != null && g != null && !g.newRoot && g.entrance != null &&
                             g.sameWindow(a) && !g.installed())
                         NotificationChecks.client(g.original.getCallback() == g.delegate ?
                                 Client.resume_delegate_missed : Client.resume_other_callback);
+                    if (!invalidRequest && !g.newRoot && g.parkedResume != null &&
+                            guardStop == 0 && !interrupted && backOnly == null &&
+                            g.sameWindow(a) && g.initialToken != null && !g.installed() &&
+                            g.original.getCallback() != null && g.original.getCallback() != g.delegate &&
+                            data.getInt("slot",-1) == 0 && grant.isBinderAlive() &&
+                            link != null && !link.ended && link.remote != null && link.remote.isBinderAlive() &&
+                            link.remote == data.getBinder("endpoint") && active.get(id) == this &&
+                            a.getTaskId() == id && user == BActivityThread.getUserId() &&
+                            g.entrance != null && g.entrance.covered()) {
+                        long left = data.getLong("end",0) - android.os.SystemClock.elapsedRealtime();
+                        if (left > 0 && left <= Budget.DOCUMENT) {
+                            consumed = true;
+                            releaseGuard();
+                            reportBegin(request,16);
+                            backOnly = new ParkedBack(a,g,id,user);
+                            if (!probe.postDelayed(backOnly,32)) backOnly.close();
+                            return true;
+                        }
+                    }
                     if (!consumed && coldRun == null)
                         reportBegin(request,guardStop != 0 ? guardStop :
                                 (a == null || g == null ? 10 : !g.sameWindow(a) ? 9 :

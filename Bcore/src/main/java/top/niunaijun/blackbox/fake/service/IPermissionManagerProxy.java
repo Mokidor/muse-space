@@ -8,6 +8,8 @@ import black.android.app.BRActivityThread;
 import black.android.os.BRServiceManager;
 import black.android.permission.BRIPermissionManagerStub;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.service.base.PkgMethodProxy;
@@ -58,6 +60,29 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
         }
     }
 
+    // Firebase asks about Play services itself. Mapping that package to
+    // the container changes the subject of the permission check. Only for
+    // this exact query, verify the installed provider and ask Android as-is.
+    static boolean providerQuery(String caller, String target, String permission) {
+        return "com.facebook.aura".equals(caller) && "com.google.android.gms".equals(target) &&
+                "com.google.android.c2dm.permission.SEND".equals(permission);
+    }
+
+    static boolean verifiedProvider(int user) {
+        try {
+            if (BlackBoxCore.getBPackageManager().getServiceWithFallback().matchesPushProvider(user))
+                return true;
+        } catch (Exception | LinkageError ignored) { }
+        NotificationChecks.client(Client.registration_provider_unverified);
+        return false;
+    }
+
+    static Object permissionResult(Object result) {
+        NotificationChecks.client(Integer.valueOf(PackageManager.PERMISSION_GRANTED).equals(result)
+                ? Client.registration_permission_ok : Client.registration_permission_denied);
+        return result;
+    }
+
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         String methodName = method.getName();
@@ -67,6 +92,18 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
             String virtualPkg = BActivityThread.getAppPackageName();
             int virtualUserId = BActivityThread.getUserId();
             int hostUserId = BlackBoxCore.getHostUserId();
+            if ("checkPermission".equals(methodName) && args.length >= 3 &&
+                    args[0] instanceof String && args[1] instanceof String &&
+                    providerQuery(virtualPkg,(String)args[0],(String)args[1]) &&
+                    args[args.length-1] instanceof Integer) {
+                int requested = (Integer)args[args.length-1];
+                if (requested == virtualUserId || requested == hostUserId) {
+                    if (!verifiedProvider(virtualUserId)) return PackageManager.PERMISSION_DENIED;
+                    Object[] query = args.clone();
+                    query[query.length-1] = hostUserId;
+                    return permissionResult(super.invoke(proxy,method,query));
+                }
+            }
             int virtualUid = BActivityThread.getBUid();
             int hostUid = BlackBoxCore.getHostUid();
 

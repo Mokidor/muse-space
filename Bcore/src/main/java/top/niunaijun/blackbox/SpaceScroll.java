@@ -12,16 +12,29 @@ import android.view.ViewConfiguration;
  */
 final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
     private GestureDetector detector;
-    private boolean vertical, rejected;
+    private boolean vertical, rejected, leftEdge, rightward;
+    private float travelX, travelY;
 
-    @Override public boolean onDown(MotionEvent event) { return true; }
+    @Override public boolean onDown(MotionEvent event) {
+        // Only Android's edge hint. No hit testing or gesture injection.
+        leftEdge = (event.getEdgeFlags() & MotionEvent.EDGE_LEFT) != 0;
+        return true;
+    }
 
     @Override public boolean onScroll(MotionEvent first, MotionEvent next, float dx, float dy) {
-        if (!vertical && (first == null ||
-                next.getEventTime() - first.getEventTime() >= ViewConfiguration.getLongPressTimeout()))
+        if (!vertical && !rightward) {
+            if (first == null || next.getEventTime() - first.getEventTime() >=
+                    ViewConfiguration.getLongPressTimeout()) rejected = true;
+            if (Math.abs(dy) > Math.abs(dx)) vertical = true;
+            else if (leftEdge && dx < 0) rightward = true;
+            else rejected = true;
+        }
+        // A short sideways sample at the end of a vertical scroll used to
+        // disable Back until the next launch. Reject a real change of axis.
+        travelX += Math.abs(dx);
+        travelY += Math.abs(dy);
+        if ((vertical && travelX >= travelY) || (rightward && (dx > 0 || travelY >= travelX)))
             rejected = true;
-        if (Math.abs(dy) <= Math.abs(dx)) rejected = true;
-        else vertical = true;
         return false;
     }
 
@@ -48,7 +61,9 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
             }
             detector.onTouchEvent(e);
             if (action != MotionEvent.ACTION_UP) return true;
-            boolean keep = vertical && !rejected;
+            // Keep only an already armed handler. A completed edge drag is
+            // not Back. The dispatcher and the live root check are required.
+            boolean keep = !rejected && (vertical || (rightward && travelX >= 2 * travelY));
             reset();
             return keep;
         } catch (RuntimeException | LinkageError ignored) {
@@ -59,6 +74,7 @@ final class SpaceScroll extends GestureDetector.SimpleOnGestureListener {
 
     void reset() {
         detector = null;
-        vertical = rejected = false;
+        vertical = rejected = leftEdge = rightward = false;
+        travelX = travelY = 0;
     }
 }

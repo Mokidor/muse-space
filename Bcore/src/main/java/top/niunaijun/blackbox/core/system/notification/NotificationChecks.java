@@ -23,7 +23,10 @@ public final class NotificationChecks {
         push_main_missing, push_aux_missing, push_queued, push_unavailable, push_no_match,
         route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent,
         gms_live, gms_not_running, gms_started, gms_ended, gms_sample_live, gms_sample_idle, gms_sample_absent, gms_sample_unknown,
-        warm_serial, warm_slow
+        warm_serial, warm_slow,
+        token_route_ready, token_route_none, token_route_other, token_route_unknown,
+        token_no_match, token_ineligible, token_running, token_prepared, token_unavailable,
+        token_queued, token_missing
     }
     private static final int MAX = 64;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
@@ -205,7 +208,10 @@ public final class NotificationChecks {
         registration_start, registration_broadcast, registration_response, token_event,
         background_300s, background_90s_late, background_300s_late,
         resume_delegate_restored, back_parked, back_refused, back_changed, back_yielded,
-        guest_lifecycle, resume_delegate_late, resume_other_callback, resume_delegate_missed
+        guest_lifecycle, resume_delegate_late, resume_other_callback, resume_delegate_missed,
+        back_rearmed, back_unconfirmed, registration_lookup, registration_no_receiver,
+        registration_permission_ok, registration_permission_denied, registration_provider_unverified,
+        registration_profile_blocked
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;
@@ -223,6 +229,11 @@ public final class NotificationChecks {
     public static void registrationResult(Object result) {
         client(result instanceof Number && ((Number)result).intValue() > 0 ?
                 Client.registration_bind_ok : Client.registration_bind_refused);
+    }
+    public static boolean registrationBroadcast(String action) {
+        return "com.google.android.c2dm.intent.REGISTRATION".equals(action) ||
+                "com.google.android.c2dm.intent.REGISTER".equals(action) ||
+                "com.google.iid.TOKEN_REQUEST".equals(action);
     }
     public static boolean isPush(String action) {
         return "com.google.android.c2dm.intent.RECEIVE".equals(action) ||

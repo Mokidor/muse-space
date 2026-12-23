@@ -308,6 +308,18 @@ public class BProcessManagerService implements ISystemService {
         return callingProcess.userId;
     }
 
+    boolean prepareTokenProcess(ProcessRecord main, String name) {
+        synchronized (mProcessLock) {
+            int user = main.userId;
+            String pkg = "com.google.android.gms";
+            if (main.pid <= 0 || main.pid != Binder.getCallingPid() || !ownsMuse(main,user) ||
+                    !DaemonService.holds(main) || !PushReceiver.providerForCaller(user)) return false;
+            ProcessRecord target = startProcessLocked(pkg,name,user,-1,main.pid);
+            return PushReceiver.alive(target) && target.userId == user &&
+                    pkg.equals(target.getPackageName()) && name.equals(target.processName);
+        }
+    }
+
     boolean preparePushProcess(ProcessRecord sender, ProcessRecord main, String name) {
         synchronized (mProcessLock) {
             String pkg = MuseProcesses.PKG;

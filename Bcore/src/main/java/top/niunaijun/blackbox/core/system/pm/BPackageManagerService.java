@@ -604,6 +604,11 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         }
     }
 
+    @Override
+    public boolean matchesPushProvider(int userId) {
+        return top.niunaijun.blackbox.core.system.PushReceiver.providerForCaller(userId);
+    }
+
     // Use the certificates collected from the installed virtual APK. The
     // guest-facing PackageInfo may deliberately mirror the host's signatures.
     public boolean hasInstalledSigner(String packageName, int userId, android.content.pm.Signature signer) {

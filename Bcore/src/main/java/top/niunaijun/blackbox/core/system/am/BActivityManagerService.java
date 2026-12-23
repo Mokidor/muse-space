@@ -281,9 +281,12 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
         mBroadcastManager.sendBroadcast(pendingResultData);
         for (ResolveInfo resolve : resolves) {
             ProcessRecord processRecord = BProcessManagerService.get().findProcessRecord(resolve.activityInfo.packageName, resolve.activityInfo.processName, userId);
+            boolean token = PushReceiver.tokenRequest(intent) &&
+                    "com.google.android.gms".equals(resolve.activityInfo.packageName);
             boolean push = PushReceiver.targetsMuse(intent) &&
                     "com.facebook.aura".equals(resolve.activityInfo.packageName);
             if (processRecord == null || processRecord.bActivityThread == null) {
+                if (token) NotificationChecks.record(Event.token_missing,userId);
                 if (push) NotificationChecks.record(resolve.activityInfo.packageName.equals(resolve.activityInfo.processName)
                         ? Event.push_main_missing : Event.push_aux_missing,userId);
                 continue;
@@ -294,6 +297,7 @@ public class BActivityManagerService extends IBActivityManagerService.Stub imple
             data.data = pendingResultData;
             try {
                 processRecord.bActivityThread.scheduleReceiver(data);
+                if (token) NotificationChecks.process(Event.token_queued,userId,processRecord.diagnosticNumber);
                 if (push) NotificationChecks.process(Event.push_queued,userId,processRecord.diagnosticNumber);
             } catch (RemoteException failure) {
                 if (push) NotificationChecks.process(Event.push_unavailable,userId,processRecord.diagnosticNumber);

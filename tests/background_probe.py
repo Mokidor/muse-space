@@ -93,7 +93,9 @@ class Run {
     BackgroundProbe.transition(a,true);assert Handler.pending.isEmpty();
     System.out.println("PASS multiwindow, stale timer, duplicate stop, 15/90/300s, delayed wake and cancel");
     var receiver=new ProxyBroadcastReceiver();var client=new Delegate();
-    for(String action:List.of("com.google.android.c2dm.intent.RECEIVE","com.google.firebase.MESSAGING_EVENT")){
+    for(String action:List.of("com.google.android.c2dm.intent.RECEIVE","com.google.firebase.MESSAGING_EVENT",
+            "com.google.android.c2dm.intent.REGISTRATION","com.google.android.c2dm.intent.REGISTER",
+            "com.google.iid.TOKEN_REQUEST")){
         var ctx=new Context();var target=new Intent(action);target.setPackage("client");
         var shadow=new Intent(action);ProxyBroadcastRecord.saveStub(shadow,target,7);
         BlackBoxCore.manifests=0;BRIIntentReceiver.deliveries=0;
@@ -110,7 +112,8 @@ class Run {
         target.setPackage("client");shadow.fields.remove("_B_|_user_id_");BActivityThread.user=0;
         client.receive(shadow);receiver.onReceive(ctx,shadow);BActivityThread.user=7;
         assert BRIIntentReceiver.deliveries==2 && BlackBoxCore.manifests==2;
-        assert events.get(events.size()-1)==Client.push_profile_blocked;
+        assert events.get(events.size()-1)==(NotificationChecks.registrationBroadcast(action)?
+                Client.registration_profile_blocked:Client.push_profile_blocked);
         System.out.println("PASS wrong profile, component, package and missing user fail closed");
     }
     assert NotificationChecks.registration("com.google.android.c2dm.intent.REGISTER","com.google.android.gms");

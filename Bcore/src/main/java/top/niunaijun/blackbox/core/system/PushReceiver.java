@@ -46,9 +46,66 @@ public final class PushReceiver {
                 && pm.hasInstalledSigner(GMS,user,system.signatures[0]);
     }
 
+    private static final String TOKEN = "com.google.iid.TOKEN_REQUEST";
+    public static boolean providerForCaller(int user) {
+        try {
+            if (user < 0) return false;
+            BProcessManagerService pm = BProcessManagerService.get();
+            ProcessRecord main = pm.findProcessByPid(Binder.getCallingPid());
+            return alive(main) && MuseProcesses.isMain(main,user) &&
+                    pm.findProcessRecord(PKG,PKG,user) == main && sameProvider(user);
+        } catch (Exception | LinkageError ignored) { return false; }
+    }
+
+    public static boolean tokenRequest(Intent i) {
+        return i != null && TOKEN.equals(i.getAction()) && GMS.equals(i.getPackage()) &&
+                i.getComponent() == null && i.getSelector() == null;
+    }
+    private static boolean tokenTarget(ActivityInfo a) {
+        // Only a public, unprotected, package-local manifest receiver. Do
+        // not infer a permission from an app id or from the container UID.
+        return a != null && a.enabled && a.exported && a.permission == null &&
+                GMS.equals(a.packageName) && a.processName != null &&
+                (GMS.equals(a.processName) || a.processName.startsWith(GMS + ".") ||
+                        a.processName.startsWith(GMS + ":"));
+    }
+    private static void tokenRoute(ProcessRecord main) {
+        int user = main.userId;
+        Event result = Event.token_route_unknown;
+        try {
+            List<ResolveInfo> rows = BPackageManagerService.get().queryBroadcastReceivers(
+                    new Intent(TOKEN).setPackage(GMS),0,null,user);
+            result = rows.isEmpty() ? Event.token_route_none :
+                    rows.size() == 1 && tokenTarget(rows.get(0).activityInfo) && sameProvider(user)
+                            ? Event.token_route_ready : Event.token_route_other;
+        } catch (Exception | LinkageError ignored) { }
+        if (DaemonService.holds(main)) NotificationChecks.process(result,user,main.diagnosticNumber);
+    }
+    // This is the original token request, not the topology sample. Prepare
+    // one cold provider only. The ordinary broadcast path owns dispatch.
+    private static void prepareToken(List<ResolveInfo> rows,int user) {
+        try {
+            BProcessManagerService pm = BProcessManagerService.get();
+            ProcessRecord main = pm.findProcessByPid(Binder.getCallingPid());
+            if (!alive(main) || !MuseProcesses.isMain(main,user) || !DaemonService.holds(main)) return;
+            Event result;
+            if (rows.isEmpty()) result = Event.token_no_match;
+            else if (rows.size() != 1 || !tokenTarget(rows.get(0).activityInfo) ||
+                    !providerForCaller(user)) result = Event.token_ineligible;
+            else {
+                String name = rows.get(0).activityInfo.processName;
+                result = alive(pm.findProcessRecord(GMS,name,user)) ? Event.token_running :
+                        pm.prepareTokenProcess(main,name) ? Event.token_prepared : Event.token_unavailable;
+            }
+            NotificationChecks.process(result,user,main.diagnosticNumber);
+        } catch (Exception | LinkageError ignored) { NotificationChecks.record(Event.token_unavailable,user); }
+    }
+
     // Only the original guest Binder transaction has a meaningful caller.
     public static void prepare(Intent intent, List<ResolveInfo> rows, int user) {
-        if (user < 0 || !targetsMuse(intent)) return;
+        if (user < 0) return;
+        if (tokenRequest(intent)) { prepareToken(rows,user); return; }
+        if (!targetsMuse(intent)) return;
         try {
             if (rows.isEmpty()) { NotificationChecks.record(Event.push_no_match,user); return; }
             if (rows.size()!=1 || !PKG.equals(rows.get(0).activityInfo.packageName)) return;
@@ -111,7 +168,10 @@ public final class PushReceiver {
             if (!DaemonService.holds(main)) return;
             NotificationChecks.process(route,user,main.diagnosticNumber);
             NotificationChecks.process(installed?Event.gms_installed:Event.gms_absent,user,main.diagnosticNumber);
-            if (installed) NotificationChecks.record(running?Event.gms_live:Event.gms_not_running,user);
+            if (installed) {
+                NotificationChecks.record(running?Event.gms_live:Event.gms_not_running,user);
+                tokenRoute(main);
+            }
         } catch (Exception | LinkageError ignored) {
             NotificationChecks.process(Event.route_unknown,user,main.diagnosticNumber);
         }
