@@ -1,6 +1,8 @@
 package top.niunaijun.blackbox;
 
 import android.app.Activity;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.Handler;
@@ -225,6 +227,7 @@ public final class DualWatch {
         SpaceEntrance entrance;
         TabProbe.Landing parkedResume;
         boolean dismissGesture;
+        final SpaceScroll scroll = new SpaceScroll();
 
         boolean newRoot;
         void document(Activity a, boolean firstResume) {
@@ -249,6 +252,7 @@ public final class DualWatch {
         }
 
         void disarm() {
+            scroll.reset();
             dismissGesture = false;
             if (entrance != null) entrance.close();
             if (landingGuard == this) {
@@ -321,13 +325,14 @@ public final class DualWatch {
                         e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) disarm();
                 return true;
             }
-            // A system edge swipe normally sends DOWN then CANCEL. Never
-            // inspect coordinates. A completed app touch yields Back to Muse.
+            // Only an existing root handler can survive a scroll. Any
+            // input still ends selection immediately, even before touch slop.
             if (entrance != null) {
                 entrance.reveal();
-                if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP ||
-                        e.getActionMasked() == android.view.MotionEvent.ACTION_POINTER_DOWN)
+                if (entrance.armed() && !scroll.keep(owner.get(),e)) {
+                    NotificationChecks.client(Client.back_yielded);
                     disarm();
+                }
             }
             interrupt();
             return super.dispatchTouchEvent(e);
@@ -450,13 +455,15 @@ public final class DualWatch {
             // Keep the original guard, deadline and touch veto. Never install
             // a new guard from an asynchronous BEGIN or over a foreign callback.
             InputGuard g = w.guard;
-            if (g != null && g.parkedResume != null && !g.newRoot && g.entrance != null &&
+            if (g != null && !g.newRoot && g.entrance != null &&
                     w.resumed && !w.consumed && w.resume == g.ticket && w.owner != null &&
                     w.owner.get() == a && w.guardStop == 0 && !w.interrupted &&
-                    g.delegate != null && g.sameWindow(a) && g.original.getCallback() == g.delegate &&
+                    g.delegate != null && g.sameWindow(a) && g.initialToken != null &&
+                    g.initialDecor.isAttachedToWindow() && g.original.getCallback() == g.delegate &&
                     !a.isFinishing() && !a.isDestroyed() && !a.isChangingConfigurations()) {
                 try {
                     g.original.setCallback(g);
+                    NotificationChecks.client(Client.resume_delegate_restored);
                     Log.i("MuseDual", "event=resume_delegate_restored");
                 } catch (RuntimeException ignored) { w.releaseGuard(); }
             }

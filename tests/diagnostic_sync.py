@@ -78,8 +78,19 @@ fixtures = {
  public JobScheduler scheduler=new JobScheduler();
  public ContentResolver getContentResolver(){return resolver;}
  public File getNoBackupFilesDir(){return new File(".");}
- public <T>T getSystemService(Class<T> type){return type.cast(scheduler);}
+ public boolean unavailable;
+ public <T>T getSystemService(Class<T> type){
+   if(type==JobScheduler.class)return type.cast(scheduler);
+   if(unavailable)throw new SecurityException("SECRET");
+   if(type==android.app.ActivityManager.class)return type.cast(new android.app.ActivityManager());
+   if(type==android.os.PowerManager.class)return type.cast(new android.os.PowerManager());
+   if(type==android.net.ConnectivityManager.class)return type.cast(new android.net.ConnectivityManager());
+   return null;
+ }
 }""",
+"android.app.ActivityManager":"public class ActivityManager {public boolean isBackgroundRestricted(){return true;}}",
+"android.os.PowerManager":"public class PowerManager {public boolean isDeviceIdleMode(){return false;} public boolean isPowerSaveMode(){return true;}}",
+"android.net.ConnectivityManager":"public class ConnectivityManager {public static int state=3; public int getRestrictBackgroundStatus(){return state;}}",
 "android.app.job.JobService":"public class JobService extends Context {}",
 "android.app.job.JobParameters":"public class JobParameters {}",
 "android.app.job.JobInfo":"""public class JobInfo {
@@ -147,6 +158,14 @@ host+"TestSync":"""public class TestSync {
    var first=cr.output.toString();
    assert first.contains("UTC · setup") && first.contains("Previous file write unknown"):first;
    assert first.contains("task_missing") && first.contains("resume_bound") && first.contains("System on") && first.contains("Daemon setting off") && !first.contains("SECRET"):first;
+   assert first.contains("Host at export · background restricted on · idle off · power saver on · data saver restricted"):first;
+   ctx.unavailable=true;
+   String missing=sync.report(ctx);
+   assert missing.contains("background restricted unknown · idle unknown · power saver unknown · data saver unknown")&&!missing.contains("SECRET");
+   ctx.unavailable=false;
+   android.net.ConnectivityManager.state=2;assert sync.report(ctx).contains("data saver exempt");
+   android.net.ConnectivityManager.state=1;assert sync.report(ctx).contains("data saver off");
+   System.out.println("PASS host limits at export, exempt and unavailable states, no exception contents");
    assert sync.status(ctx).startsWith("Auto export on") && cr.writes==1;
    refused(Uri.parse("content://private/document/OTHER"));
    assert cr.grants.size()==1;

@@ -791,6 +791,45 @@ public final class SourceChecks {
                     android.os.Handler.advance(140);
                     assert v.overlay.cover==null && v.layout==null && g.backs.pending!=null;
                     var originalBack=g.backs.pending;
+                    if(mode.contains("DoorTrace")){
+                        android.os.Handler.advance(9000);
+                        if(mode.contains("Park")) originalBack.onBackInvoked();
+                        if(mode.contains("Touch")){
+                            g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                            g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
+                        }
+                        assert (g.backs.pending!=null)==mode.contains("Home");
+                        DualWatch.paused(g);DualWatch.event(g,3);
+                        assert start(pin).finished && am.moved.equals(List.of(g.task));
+                        var current=mode.contains("Chat")?tabs(g,-1,5):null;
+                        android.os.Messenger.beginDelay=1;
+                        DualWatch.event(g,2);
+                        if(!mode.endsWith("Intact"))g.window.setCallback(g.window.base);
+                        DualWatch.afterResume(g);
+                        android.os.Handler.advance(1100);
+                        if(current!=null && current[i].clicks==1)tabs(g,i,5);
+                        android.os.Handler.advance(9000);
+                        assert extra.recentChecks().endsWith("verified"):extra.recentChecks();
+                        assert current==null || current[i].clicks==1;
+                        assert (g.backs.pending!=null)==(current!=null || mode.contains("Park"));
+                        assert Activity.launched.size()==1;
+                        System.out.println("PASS same delegate on warm resume "+mode);return;
+                    }
+                    if(mode.contains("Scroll") || mode.endsWith("Horizontal") || mode.endsWith("Tiny") ||
+                            mode.endsWith("Long") || mode.endsWith("Multi")){
+                        var cb=g.window.callback;
+                        cb.dispatchTouchEvent(new android.view.MotionEvent(0));
+                        cb.dispatchTouchEvent(new android.view.MotionEvent(mode.endsWith("Multi")?5:2,
+                            mode.endsWith("Horizontal")?200:1, mode.endsWith("Tiny")?2:100,mode.endsWith("Long")?600:50));
+                        g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
+                        assert (g.backs.pending!=null)==mode.contains("Scroll");
+                        if(mode.endsWith("Drift"))tabs(g,0,5);
+                        originalBack.onBackInvoked();
+                        assert g.parked==(mode.endsWith("Scroll")?1:0);
+                        assert g.nativeBack==(mode.endsWith("Drift")?1:0);
+                        assert nodes[i].clicks==1 && g.window.forwarded==3;
+                        System.out.println("PASS Back after "+mode);return;
+                    }
                     if(mode.endsWith("Tap")){
                         g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
                         g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
@@ -1672,6 +1711,16 @@ public final class SourceChecks {
         }
         android.os.Handler.advance(12000);
         assert extra.idle() && records.load(host,7,p.target.action)!=null:android.util.Log.events;
+        if(mode.equals("singleScroll")){
+            for(int pass=0;pass<3;pass++){
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(2,2,80,32));
+                g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(1));
+            }
+            g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(0));
+            g.window.callback.dispatchTouchEvent(new android.view.MotionEvent(3));
+            assert g.window.forwarded==11;
+        }
         assert g.backs.pending!=null;
         g.backs.pending.onBackInvoked();
         assert g.parked==1 && g.nativeBack==0;

@@ -6,7 +6,7 @@ import android.os.SystemClock;
 import java.util.WeakHashMap;
 import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 
-/** Main-thread only. Two passive samples per background transition. No alarm,
+/** Main-thread only. Three passive samples per background transition. No alarm,
  * network access, wake lock, foreground service or reference to a stopped UI. */
 public final class BackgroundProbe {
     private BackgroundProbe() {}
@@ -25,17 +25,18 @@ public final class BackgroundProbe {
             if (visible.remove(activity) == null || !visible.isEmpty()) return;
             if (main == null) main = new Handler(Looper.getMainLooper());
             int round = ++epoch;
-            sample(round,15000,Client.background_15s);
-            sample(round,90000,Client.background_90s);
+            sample(round,15000,Client.background_15s,Client.background_delayed);
+            sample(round,90000,Client.background_90s,Client.background_90s_late);
+            sample(round,300000,Client.background_300s,Client.background_300s_late);
         } catch (RuntimeException | LinkageError ignored) {}
     }
 
-    private static void sample(int round, int delay, Client event) {
+    private static void sample(int round, int delay, Client event, Client delayed) {
         long due = SystemClock.elapsedRealtime() + delay;
         main.postDelayed(() -> {
             if (epoch != round || !visible.isEmpty()) return;
             long late = SystemClock.elapsedRealtime() - due;
-            NotificationChecks.client(late > 5000 ? Client.background_delayed : event);
+            NotificationChecks.client(late > 5000 ? delayed : event);
         },delay);
     }
 }

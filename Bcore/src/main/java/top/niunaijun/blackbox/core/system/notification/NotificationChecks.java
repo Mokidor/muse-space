@@ -201,7 +201,9 @@ public final class NotificationChecks {
         background_15s, background_90s, background_delayed, push_profile_blocked,
         registration_bind, registration_resolved, registration_unresolved, registration_filtered,
         registration_bind_ok, registration_bind_refused, registration_bind_error,
-        registration_start, registration_broadcast, registration_response, token_event
+        registration_start, registration_broadcast, registration_response, token_event,
+        background_300s, background_90s_late, background_300s_late,
+        resume_delegate_restored, back_parked, back_refused, back_changed, back_yielded
     }
     private static volatile int clientProcess;
     private static final int CAP = 48;

@@ -60,6 +60,20 @@ internal object DiagnosticSync {
         fun flag(check: () -> Boolean) = runCatching { if (check()) "on" else "off" }.getOrDefault("unknown")
         val enabled = flag { NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
         val daemon = flag { AppManager.mBlackBoxLoader.daemonEnable() }
+        // Host settings at export time only. Do not infer delivery or the
+        // state of a particular profile at the time a reply was expected.
+        val restricted = flag { requireNotNull(ctx.getSystemService(android.app.ActivityManager::class.java)).isBackgroundRestricted }
+        val idle = flag { requireNotNull(ctx.getSystemService(android.os.PowerManager::class.java)).isDeviceIdleMode }
+        val power = flag { requireNotNull(ctx.getSystemService(android.os.PowerManager::class.java)).isPowerSaveMode }
+        val data = runCatching {
+            val cm = requireNotNull(ctx.getSystemService(android.net.ConnectivityManager::class.java))
+            when (cm.restrictBackgroundStatus) {
+                android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> "restricted"
+                android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "exempt"
+                android.net.ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> "off"
+                else -> "unknown"
+            }
+        }.getOrDefault("unknown")
         val problem = if (reason == "preview") lastIssue(ctx)?.let {
             "Last export error ${it.name} ${stamp(failed(ctx).lastModified())}\n"
         }.orEmpty() else ""
@@ -73,7 +87,8 @@ internal object DiagnosticSync {
             "Previous file write ${stamp(marker(ctx).lastModified())}\n" +
             "Previous local check ${if (verified(ctx).exists()) "matched" else "unverified"} · cloud delivery unknown\n$problem\n" +
             "Shortcuts · oldest first\nS icon · T attempt · elapsed from lookup · reset per process\n$shortcuts\n\n" +
-            "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n$notifications" +
+            "Notifications · newest first\nP process · N request · labels reset on service restart\nSystem $enabled · Daemon setting $daemon\n" +
+            "Host at export · background restricted $restricted · idle $idle · power saver $power · data saver $data\n$notifications" +
             if (share.isEmpty()) "" else "\n\nShare · oldest first · P process · A attempt\n$share"
     }
 

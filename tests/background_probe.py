@@ -77,16 +77,21 @@ class Run {
     BackgroundProbe.transition(a,true);BackgroundProbe.transition(b,true);
     BackgroundProbe.transition(b,false);assert Handler.pending.isEmpty();
     BackgroundProbe.transition(a,false);BackgroundProbe.transition(a,false);
-    assert Handler.pending.size()==2;
+    assert Handler.pending.size()==3;
     var stale=Handler.pending.get(15000);
     BackgroundProbe.transition(b,true);assert Handler.pending.isEmpty();
     BackgroundProbe.transition(b,false);stale.run();assert events.isEmpty();
-    Handler.tick(15000,5000);Handler.tick(90000,0);
-    assert events.equals(List.of(Client.background_15s,Client.background_90s));
+    Handler.tick(15000,5000);Handler.tick(90000,0);Handler.tick(300000,100);
+    assert events.equals(List.of(Client.background_15s,Client.background_90s,Client.background_300s));
     BackgroundProbe.transition(b,true);BackgroundProbe.transition(b,false);
-    Handler.tick(15000,5001);assert events.get(2)==Client.background_delayed;
+    Handler.tick(15000,5001);assert events.get(3)==Client.background_delayed;
+    Handler.tick(90000,5001);Handler.tick(300000,9000);
+    assert events.get(4)==Client.background_90s_late && events.get(5)==Client.background_300s_late;
+    BackgroundProbe.transition(b,true);BackgroundProbe.transition(b,false);
+    var late=Handler.pending.get(300000);BackgroundProbe.transition(b,true);late.run();
+    assert events.size()==6;
     BackgroundProbe.transition(a,true);assert Handler.pending.isEmpty();
-    System.out.println("PASS multiwindow, stale timer, duplicate stop, 15/90s, delayed wake and cancel");
+    System.out.println("PASS multiwindow, stale timer, duplicate stop, 15/90/300s, delayed wake and cancel");
     var receiver=new ProxyBroadcastReceiver();var client=new Delegate();
     for(String action:List.of("com.google.android.c2dm.intent.RECEIVE","com.google.firebase.MESSAGING_EVENT")){
         var ctx=new Context();var target=new Intent(action);target.setPackage("client");
