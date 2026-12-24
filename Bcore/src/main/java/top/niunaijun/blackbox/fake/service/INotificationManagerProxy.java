@@ -27,6 +27,7 @@ import black.android.service.notification.BRStatusBarNotification;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.system.notification.BNotificationManagerService;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
 import top.niunaijun.blackbox.core.system.notification.NotificationRoute;
 import top.niunaijun.blackbox.fake.frameworks.BNotificationManager;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
@@ -95,13 +96,27 @@ public class INotificationManagerProxy extends BinderInvocationStub {
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         // Do not rewrite a tag, channelId, or groupId that happens to equal a virtual package name.
         // Only rewrite caller identity args on pass-through (unhooked) methods.
-        if (args != null && !HANDLED_METHODS.contains(method.getName())) {
+        String name = method.getName();
+        if (args != null && !HANDLED_METHODS.contains(name)) {
             rewritePassThroughArgs(args);
         }
+        boolean appCheck = "areNotificationsEnabled".equals(name)
+                || "areNotificationsEnabledWithAttribution".equals(name)
+                || "areNotificationsEnabledForPackage".equals(name);
         try {
-            return super.invoke(proxy, method, args);
+            Object result = super.invoke(proxy, method, args);
+            if (appCheck && result instanceof Boolean) {
+                NotificationChecks.client((Boolean) result
+                        ? NotificationChecks.Client.app_check_on
+                        : NotificationChecks.Client.app_check_off);
+            }
+            return result;
         } catch (InvocationTargetException e) {
+            if (appCheck) NotificationChecks.client(NotificationChecks.Client.app_check_error);
             throw e.getCause() != null ? e.getCause() : e;
+        } catch (Throwable error) {
+            if (appCheck) NotificationChecks.client(NotificationChecks.Client.app_check_error);
+            throw error;
         }
     }
 

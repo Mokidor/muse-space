@@ -11,7 +11,7 @@ pkg='top.niunaijun.blackbox.core.system'
 aidl=next((root/'Bcore/src/main/aidl').rglob('IBNotificationManagerService.aidl')).read_text()
 methods=aidl[aidl.index('{')+1:aidl.rindex('}')].replace('in Notification','Notification').replace(';',' throws android.os.RemoteException;')
 m=(core/'BProcessManagerService.java').read_text()
-assert m.count('onNotificationProcessExit(record);')==2
+assert m.count('onNotificationProcessExit(record);')==1
 death=m[m.index('    private void onNotificationProcessExit'):m.index('    public void onProcessDie')]
 assert 'cancelAllNotifications' in (base/'fake/service/INotificationManagerProxy.java').read_text()
 stubs={
@@ -142,6 +142,7 @@ pkg+'.ProcessRecord':'''class ProcessRecord {
  public ProcessRecord bActivityThread=this;private final android.os.Binder token=new android.os.Binder(); public android.os.Binder asBinder(){return token;}
  public void bindApplication(){if(bad)throw new IllegalStateException();}
 }''',
+pkg+'.PushReceiver':'class PushReceiver { static int samples; static void sample(ProcessRecord p){samples++;} static void inspect(ProcessRecord p){} }',
 pkg+'.MuseProcesses':'''class MuseProcesses {static String PKG="com.facebook.aura";
  static boolean isMain(ProcessRecord p,int u){return p.userId==u;}}''',
 pkg+'.BProcessManagerService':'''class BProcessManagerService {

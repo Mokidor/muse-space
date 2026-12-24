@@ -238,6 +238,32 @@ public final class NotificationTests {
             snapshot.contains("P10 SIGABRT(6)") && snapshot.contains("P11") && !snapshot.contains("signal(255)"):snapshot;
         pass("host request and bounded signal names with distinct process labels");
         pass("Android active check matches tag and id, coalesces updates, skips cancels and distinguishes unavailable");
+        NotificationChecks.identify("other",51);
+        NotificationChecks.client(NotificationChecks.Client.app_check_off);
+        NotificationChecks.identify("com.facebook.aura",52);
+        NotificationChecks.delivery("secret action",true);
+        NotificationChecks.delivery("com.google.android.c2dm.intent.RECEIVE",false);
+        NotificationChecks.delivery("com.google.firebase.MESSAGING_EVENT",true);
+        NotificationChecks.client(NotificationChecks.Client.activity_stopped);
+        NotificationChecks.client(NotificationChecks.Client.app_check_on);
+        NotificationChecks.client(NotificationChecks.Client.push_dynamic);
+        NotificationChecks.client(NotificationChecks.Client.push_bind);
+        NotificationChecks.client(NotificationChecks.Client.push_bound);
+        NotificationChecks.attempted();
+        NotificationChecks.ipcFailed();
+        for(int i=0;i<200;i++){
+            Thread.sleep(10);
+            snapshot=NotificationChecks.diagnostics(ctx);
+            if(snapshot.contains("P52 notify_ipc_error"))break;
+        }
+        assert snapshot.contains("P52 push_dynamic") && snapshot.contains("P52 push_bind") && snapshot.contains("P52 push_bound");
+        assert snapshot.contains("P52 push_receiver") && snapshot.contains("P52 push_service") &&
+                snapshot.contains("P52 activity_stopped") && snapshot.contains("P52 app_check_on") &&
+                snapshot.contains("P52 notify_called") && snapshot.contains("P52 notify_ipc_error") &&
+                !snapshot.contains("P51 ") && !snapshot.contains("secret action") &&
+                !snapshot.contains("com.google.") && !NotificationChecks.recent(ctx).contains("Guest checks"):snapshot;
+        pass("guest markers limited to Muse, fixed stage names and service-local process label");
+
 
     }
 
@@ -336,7 +362,10 @@ public final class NotificationTests {
             Entry task=new Entry(r,unit.toMillis(delay));jobs.add(task);return task;
         }
         void advance(long seconds)throws Exception{
-            long limit=SystemClock.now+1000*seconds;
+            advanceMillis(1000*seconds);
+        }
+        void advanceMillis(long millis)throws Exception{
+            long limit=SystemClock.now+millis;
             int max=100;
             while(!jobs.isEmpty() && jobs.peek().due<=limit) {
                 assert --max>0;
@@ -364,8 +393,87 @@ public final class NotificationTests {
         }
     }
 
+    static void warmups()throws Exception {
+        Fixture f=new Fixture();
+        for(int i=2;i<=4;i++) BUserManagerService.users.add(new BUserInfo(i));
+        f.time.advance(1);
+        assert f.svc.count()==1 && BProcessManagerService.p.userId==1;
+        f.keeper.start();
+        for(int i=2;i<=4;i++){
+            f.time.advanceMillis(599);
+            assert f.svc.count()==i-1;
+            f.time.advanceMillis(1);
+            assert f.svc.count()==i && BProcessManagerService.p.userId==i;
+        }
+        f.time.advance(60);assert f.svc.count()==4;
+        f.end();
+        pass("four warm starts spaced 600 ms, duplicate scan cannot rebind");
+
+        f=new Fixture();
+        for(int i=2;i<=4;i++) BUserManagerService.users.add(new BUserInfo(i));
+        f.time.advance(1);
+        f.keeper.stop(2);
+        f.time.advanceMillis(600);
+        assert f.svc.count()==2 && BProcessManagerService.p.userId==3;
+        f.end();
+        pass("stop removes queued profile, close drops remaining warmup");
+
+        f=new Fixture();
+        for(int i=2;i<=3;i++) BUserManagerService.users.add(new BUserInfo(i));
+        f.time.advance(1);
+        var live=BProcessManagerService.p=new ProcessRecord(2);
+        f.keeper.resumed(live);
+        assert f.svc.count()==2 && f.keeper.holds(live);
+        f.time.advanceMillis(599);assert f.svc.count()==2;
+        f.time.advanceMillis(1);
+        assert f.svc.count()==3 && BProcessManagerService.p.userId==3;
+        f.time.advance(10);assert f.svc.count()==3;
+        f.end();
+        pass("foreground bypasses queue without a duplicate scheduled start");
+
+        class Lag extends Inline {
+            final ArrayDeque<Runnable> pending=new ArrayDeque<>();
+            public void execute(Runnable r){pending.addLast(r);}
+        }
+        var lag=new Lag();
+        var timer=new Timer();
+        var service=new Service();
+        var keeper=new NotificationKeeper(service,timer,lag);
+        keeper.start();timer.advance(1);
+        timer.advanceMillis(15599);assert lag.pending.size()==1;
+        timer.advanceMillis(1);assert lag.pending.size()==2;
+        lag.pending.removeFirst().run();
+        lag.pending.removeLast().run(); // the successful bind also schedules PushReceiver.inspect
+        timer.advance(1);assert lag.pending.size()==1 && service.count()==1;
+        lag.pending.removeFirst().run();
+        lag.pending.removeLast().run(); // the successful bind also schedules PushReceiver.inspect
+        timer.advanceMillis(599);assert lag.pending.isEmpty();
+        timer.advanceMillis(1);assert lag.pending.size()==1;
+        lag.pending.removeFirst().run();
+        lag.pending.removeLast().run(); // the successful bind also schedules PushReceiver.inspect
+        assert service.count()==3 && BProcessManagerService.p.userId==3;
+        keeper.close();timer.shutdownNow();lag.shutdownNow();
+        pass("slow warmup permits next start and late completion preserves its ownership");
+    }
+
     static void connections()throws Exception {
         Fixture f=new Fixture();
+        PushReceiver.samples=0;
+        f.time.advance(1);
+        f.keeper.resumed(BProcessManagerService.p);
+        f.time.advance(30);
+        f.keeper.resumed(BProcessManagerService.p);
+        f.time.advance(59);assert PushReceiver.samples==0;
+        f.time.advance(1);assert PushReceiver.samples==1;
+        f.time.advance(300);assert PushReceiver.samples==1;
+        f.keeper.resumed(BProcessManagerService.p);
+        f.time.advance(90);assert PushReceiver.samples==2;
+        f.keeper.resumed(BProcessManagerService.p);
+        f.keeper.stop(1);
+        f.end();
+        assert PushReceiver.samples==2 && f.svc.count()==1;
+        pass("90s Play services sample coalesces rapid resumes, stops on detach, never rebinds");
+        f=new Fixture();
         BUserManagerService.users.clear();f.time.advance(1);
         BUserManagerService.users.add(new BUserInfo(1));f.time.advance(5);
         assert f.svc.count()==1;f.end();
@@ -416,9 +524,11 @@ public final class NotificationTests {
         f.svc.mode(0);f.keeper.resumed(stale);assert f.svc.count()==4;
         f.keeper.resumed(live);f.keeper.resumed(live);f.time.advance(300);
         assert f.svc.count()==5 && BProcessManagerService.p==live;
+        assert f.keeper.holds(live) && !f.keeper.holds(stale);
         var other=BProcessManagerService.p=new ProcessRecord(1);
         f.keeper.resumed(other);assert f.svc.count()==6;
         f.keeper.stop(1);f.keeper.resumed(other);f.time.advance(300);
+        assert !f.keeper.holds(live) && !f.keeper.holds(other);
         assert f.svc.count()==6;
         f.end();f.keeper.resumed(other);assert f.svc.count()==6;
         pass("real resume restores exhausted or replaced binding once, stop respected");
@@ -472,7 +582,7 @@ public final class NotificationTests {
         pass("verified foreground resume replaces queued retry once without resetting failure budget");
     }
     public static void main(String[] args)throws Exception {
-        try { rows();connections();coexistingChannels(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
+        try { rows();connections();warmups();coexistingChannels(); } catch(Throwable t){t.printStackTrace();System.exit(1);}
         System.exit(0);
     }
 }

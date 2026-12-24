@@ -1,5 +1,7 @@
 package top.niunaijun.blackbox.fake.delegate;
 
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+
 import android.content.IIntentReceiver;
 import android.content.Intent;
 import android.os.Bundle;
@@ -11,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import black.android.content.BRIIntentReceiver;
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.proxy.record.ProxyBroadcastRecord;
 import top.niunaijun.blackbox.utils.Slog;
 
@@ -86,10 +89,26 @@ public class InnerReceiverDelegate extends IIntentReceiver.Stub {
                     proxyBroadcastRecord.mIntent.setExtrasClassLoader(BlackBoxCore.getApplication().getClassLoader());
                 }
                 perIntent = proxyBroadcastRecord.mIntent;
+                boolean registration = NotificationChecks.registrationBroadcast(perIntent.getAction());
+                if (registration || NotificationChecks.isPush(perIntent.getAction())) {
+                    String local = BActivityThread.getAppPackageName();
+                    if (local == null || intent.getIntExtra("_B_|_user_id_", -1) < 0 ||
+                            proxyBroadcastRecord.mUserId != BActivityThread.getUserId() ||
+                            (perIntent.getPackage() != null && !local.equals(perIntent.getPackage())) ||
+                            (perIntent.getComponent() != null && !local.equals(perIntent.getComponent().getPackageName()))) {
+                        NotificationChecks.client(registration ? NotificationChecks.Client.registration_profile_blocked :
+                                NotificationChecks.Client.push_profile_blocked);
+                        return;
+                    }
+                }
             } else {
                 perIntent = intent;
             }
             if (mIntentReceiver != null) {
+                if (perIntent != null && "com.google.android.c2dm.intent.REGISTRATION".equals(perIntent.getAction()))
+                    NotificationChecks.client(NotificationChecks.Client.registration_response);
+                if (perIntent != null && NotificationChecks.isPush(perIntent.getAction()))
+                    NotificationChecks.client(NotificationChecks.Client.push_dynamic);
                 BRIIntentReceiver.get(mIntentReceiver).performReceive(perIntent, resultCode, data, extras, ordered, sticky, sendingUser);
             }
         } catch (Throwable e) {

@@ -29,15 +29,13 @@ with tempfile.TemporaryDirectory() as temp:
             c.info.flags=flags;
             SpaceTrace.init(c);
             assert SpaceTrace.shortcuts()==(flags==0 && app.equals("com.local.musespace"));
-            assert !SpaceTrace.skipPresence() && !SpaceTrace.enabled();
+            assert !SpaceTrace.enabled();
             SpaceTrace.event("com.facebook.aura",1,"test",null);
           }
         }
-        SpaceTrace.dualBind();
-        assert SpaceTrace.skipPresence() && !SpaceTrace.enabled();
       }
     }''')
     subprocess.run(['javac','-d',t,source,*t.glob('*.java')],check=True)
     subprocess.run(['java','-ea','-cp',t,'Test'],check=True,cwd=t)
     assert not list(t.glob('*.txt'))
-    print("PASS release gate, diagnostic rejection, normal and dual bind, no trace file")
+    print("PASS release gate, diagnostic rejection, no synthetic visibility, no trace file")

@@ -14,12 +14,21 @@ public final class NotificationChecks {
         resume_bind, resume_bound, daemon_started, foreground_failed, daemon_stopped, no_profiles, process_unavailable,
         init_failed, bind_declined, bind_timeout, bind_invalid, bound, disconnected,
         container_kill_attach, container_kill_profile, container_kill_package, container_kill_cleanup,
+        native_container, native_graphics, native_runtime, native_system, native_app, native_other, native_unavailable,
         space_claim, main_ended, exit_unknown, exit_crash, exit_native, exit_anr,
         exit_memory, exit_signal, exit_user, exit_self, exit_dependency, exit_other,
         binding_lost, retry_pending, retries_exhausted, process_ended, unknown_caller, app_blocked,
-        active, active_late, not_active, snapshot_unavailable, channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed
+        active, active_late, not_active, snapshot_unavailable, channel_blocked, channel_failed, received, cancel_after_submit, submitted, submit_failed, cancelled, cleared, cancel_failed,
+        native_main_thread, native_worker_thread, push_resolved, push_aux_ready, push_aux_failed,
+        push_main_missing, push_aux_missing, push_queued, push_unavailable, push_no_match,
+        route_main, route_aux, route_other, route_no_match, route_multiple, route_unknown, gms_installed, gms_absent,
+        gms_live, gms_not_running, gms_started, gms_ended, gms_sample_live, gms_sample_idle, gms_sample_absent, gms_sample_unknown,
+        warm_serial, warm_slow,
+        token_route_ready, token_route_none, token_route_other, token_route_unknown,
+        token_no_match, token_ineligible, token_running, token_prepared, token_unavailable,
+        token_queued, token_missing
     }
-    private static final int MAX = 32;
+    private static final int MAX = 64;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static final ArrayDeque<Entry> queued = new ArrayDeque<>();
     private static boolean writing;
@@ -187,7 +196,114 @@ public final class NotificationChecks {
     private static File attemptFile(Context context) {
         return new File(context.getNoBackupFilesDir(),"notification-last-attempt");
     }
+    // Guest markers use a separate bounded ring. The server history remains
+    // single-writer. No Binder calls, message bodies, attributes or extras.
+    public enum Client {
+        activity_stopped, app_check_on, app_check_off, app_check_error,
+        push_receiver, push_service, notify_called, notify_ipc_error,
+        push_dynamic, push_bind, push_bound, push_bind_failed, push_receiver_return, push_receiver_error,
+        background_15s, background_90s, background_delayed, push_profile_blocked,
+        registration_bind, registration_resolved, registration_unresolved, registration_filtered,
+        registration_bind_ok, registration_bind_refused, registration_bind_error,
+        registration_start, registration_broadcast, registration_response, token_event,
+        background_300s, background_90s_late, background_300s_late,
+        resume_delegate_restored, back_parked, back_refused, back_changed, back_yielded,
+        guest_lifecycle, resume_delegate_late, resume_other_callback, resume_delegate_missed,
+        back_rearmed, back_unconfirmed, registration_lookup, registration_no_receiver,
+        registration_permission_ok, registration_permission_denied, registration_provider_unverified,
+        registration_profile_blocked
+    }
+    private static volatile int clientProcess;
+    private static final int CAP = 48;
+    private static final long[] lastClient = new long[Client.values().length];
+    public static void identify(String pkg, int process) {
+        clientProcess = "com.facebook.aura".equals(pkg) && process > 0 && process <= 999999 ? process : 0;
+    }
+    // Classify only known API actions. A service bind is not proof of registration.
+    public static boolean registration(String action, String target) {
+        return "com.google.android.gms".equals(target) &&
+            ("com.google.android.c2dm.intent.REGISTER".equals(action) ||
+             "com.google.iid.TOKEN_REQUEST".equals(action) ||
+             "com.google.android.gms.iid.MessengerCompat".equals(action));
+    }
+    public static void registrationResult(Object result) {
+        client(result instanceof Number && ((Number)result).intValue() > 0 ?
+                Client.registration_bind_ok : Client.registration_bind_refused);
+    }
+    public static boolean registrationBroadcast(String action) {
+        return "com.google.android.c2dm.intent.REGISTRATION".equals(action) ||
+                "com.google.android.c2dm.intent.REGISTER".equals(action) ||
+                "com.google.iid.TOKEN_REQUEST".equals(action);
+    }
+    public static boolean isPush(String action) {
+        return "com.google.android.c2dm.intent.RECEIVE".equals(action) ||
+                "com.google.firebase.MESSAGING_EVENT".equals(action);
+    }
+    public static void delivery(String action, boolean service) {
+        if ("com.google.android.c2dm.intent.REGISTRATION".equals(action)) client(Client.registration_response);
+        if ("com.google.firebase.INSTANCE_ID_EVENT".equals(action) ||
+                "com.google.firebase.messaging.NEW_TOKEN".equals(action)) client(Client.token_event);
+        if (isPush(action))
+            client(service ? Client.push_service : Client.push_receiver);
+    }
+    public static void client(Client event) {
+        int number = clientProcess;
+        if (number == 0) return;
+        try {
+            long time = System.currentTimeMillis();
+            int code = event.ordinal();
+            synchronized (lastClient) {
+                long elapsed = time - lastClient[code];
+                if (elapsed >= 0 && elapsed < 1000) return;
+                lastClient[code] = time;
+            }
+            WRITER.execute(() -> {
+                try (RandomAccessFile data = new RandomAccessFile(clientFile(BlackBoxCore.getContext()),"rw");
+                     java.nio.channels.FileLock lock = data.getChannel().tryLock()) {
+                    if (lock == null) return;
+                    int at = data.length() >= 4 ? data.readInt() : 0;
+                    if (at < 0 || at >= CAP) at = 0;
+                    data.seek(4L+16L*at);
+                    data.writeLong(time);
+                    data.writeInt(number);
+                    data.writeInt(code);
+                    data.seek(0);
+                    data.writeInt((at+1)%CAP);
+                } catch (Exception | LinkageError ignored) {}
+            });
+        } catch (RuntimeException | LinkageError ignored) {}
+    }
+    private static File clientFile(Context ctx) {
+        return new File(ctx.getNoBackupFilesDir(),"notification-guest-v1");
+    }
+    private static String guestReport(Context ctx) {
+        long now = System.currentTimeMillis();
+        try (RandomAccessFile data = new RandomAccessFile(clientFile(ctx),"r");
+             java.nio.channels.FileLock lock = data.getChannel().tryLock(0,Long.MAX_VALUE,true)) {
+            if (lock == null) return "";
+            int at = data.readInt();
+            if (at < 0 || at >= CAP) return "";
+            StringBuilder result = new StringBuilder();
+            Client[] events = Client.values();
+            int count = 0;
+            for (int i=1; i<=CAP && count<32; i++) {
+                long pos = 4L+16L*((CAP+at-i)%CAP);
+                if (data.length() < pos+16) continue;
+                data.seek(pos);
+                long time = data.readLong();
+                int number = data.readInt(), code = data.readInt();
+                if (time <= now-86400000L || time>now || number<1 || number>999999 ||
+                        code<0 || code>=events.length) continue;
+                if (count++ == 0) result.append("\n\nGuest checks · newest recorded first");
+                result.append("\n").append(stamp(now,time,true)).append("  P")
+                        .append(number).append(" ").append(events[code].name());
+            }
+            return result.toString();
+        } catch (Exception | LinkageError ignored) { return ""; }
+    }
+
     public static void attempted() {
+        client(Client.notify_called);
         try (FileOutputStream out = new FileOutputStream(attemptFile(BlackBoxCore.getContext()))) {
             out.write(1);
         } catch (Exception ignored) { }
@@ -203,13 +319,14 @@ public final class NotificationChecks {
     }
 
     public static void ipcFailed() {
+        client(Client.notify_ipc_error);
         try (FileOutputStream out = new FileOutputStream(ipcFile(BlackBoxCore.getContext()))) {
             out.write(1);
         } catch (Exception ignored) { }
     }
 
     public static String recent(Context context) { return render(context,false); }
-    public static String diagnostics(Context context) { return render(context,true); }
+    public static String diagnostics(Context context) { return render(context,true) + guestReport(context); }
     private static String stamp(long now,long time,boolean precise) {
         if (!precise) return Math.max(0L,now/60000L-time/60000L)+"m";
         java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",java.util.Locale.US);

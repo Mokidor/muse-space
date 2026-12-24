@@ -40,6 +40,8 @@ import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.core.GmsCore;
 import top.niunaijun.blackbox.core.env.AppSystemEnv;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import top.niunaijun.blackbox.core.system.pm.IBPackageManagerService;
 import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
 import top.niunaijun.blackbox.fake.hook.MethodHook;
@@ -345,8 +347,13 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
             String type = MethodParameterUtils.getFirstParam(args, String.class);
+            boolean token = intent != null && "com.google.iid.TOKEN_REQUEST".equals(intent.getAction()) &&
+                    "com.google.android.gms".equals(intent.getPackage()) &&
+                    "com.facebook.aura".equals(BActivityThread.getAppPackageName());
             int flags = (args != null && args.length > 2) ? MethodParameterUtils.toInt(args[2]) : 0;
             List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager().queryBroadcastReceivers(intent, flags, type, BActivityThread.getUserId());
+            if (token) NotificationChecks.client(resolves == null || resolves.isEmpty()
+                    ? Client.registration_no_receiver : Client.registration_lookup);
             Slog.d(TAG, "queryIntentReceivers: " + resolves);
 
             if (BuildCompat.isN()) {
@@ -664,6 +671,18 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String permission = (args != null && args.length > 0 && args[0] instanceof String) ? (String) args[0] : null;
+            String packageName = (args != null && args.length > 1 && args[1] instanceof String) ? (String) args[1] : null;
+            if (args != null && args.length == 3 && args[2] instanceof Integer &&
+                    IPermissionManagerProxy.providerQuery(BActivityThread.getAppPackageName(), packageName, permission)) {
+                int user = BActivityThread.getUserId();
+                int requested = (Integer) args[2];
+                if (requested == user || requested == BlackBoxCore.getHostUserId()) {
+                    if (!IPermissionManagerProxy.verifiedProvider(user)) return PackageManager.PERMISSION_DENIED;
+                    Object[] query = args.clone();
+                    query[2] = BlackBoxCore.getHostUserId();
+                    return IPermissionManagerProxy.permissionResult(invokeUnwrapped(who, method, query));
+                }
+            }
             if (isPrivateExemptPermission(permission)) {
                 return PackageManager.PERMISSION_GRANTED;
             }

@@ -182,6 +182,7 @@ stubs = {
  public static int secondCost;
  private static class Work { long at; Runnable r; Work(Runnable r,long ms){this.at=SystemClock.now+ms;this.r=r;} }
  private static final java.util.ArrayList<Work> work=new java.util.ArrayList<>();
+ public boolean postAtFrontOfQueue(Runnable r){ work.add(0,new Work(r,0));return true;}
  public boolean postDelayed(Runnable r,long ms){
   timeout=r;
   if(async){
@@ -597,9 +598,32 @@ stubs = {
  public void drawText(String s,float x,float y,Paint p){assert s.equals("A")||s.equals("B");}
 }""",
 "android.view.Display":"class Display { public static final int DEFAULT_DISPLAY=0; public int getDisplayId(){return 0;} }",
+"android.view.ViewConfiguration":"""class ViewConfiguration { public static int getLongPressTimeout(){return 500;} }""",
+"android.view.GestureDetector":"""class GestureDetector {
+ public static class SimpleOnGestureListener {
+  public boolean onDown(MotionEvent e){return false;}
+  public boolean onScroll(MotionEvent a,MotionEvent b,float x,float y){return false;}
+ }
+ private final SimpleOnGestureListener listener;
+ private MotionEvent start;
+ public GestureDetector(android.content.Context c, SimpleOnGestureListener listener){this.listener=listener;}
+ public void setOnDoubleTapListener(Object obj){}
+ public void setIsLongpressEnabled(boolean enabled){}
+ public boolean onTouchEvent(MotionEvent e){
+    if(e.action==0){start=e;return listener.onDown(e);}
+    return e.action==2 && Math.max(Math.abs(e.dx),Math.abs(e.dy))>8 && listener.onScroll(start,e,e.dx,e.dy);
+ }
+}""",
 "android.view.MotionEvent":"""class MotionEvent {
- public static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_CANCEL=3,ACTION_POINTER_DOWN=5;
+ public static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_MOVE=2,ACTION_CANCEL=3,ACTION_POINTER_DOWN=5;
+ public static final int EDGE_LEFT=4;
+ public int edges;
+ public int getEdgeFlags(){return edges;}
  final int action;
+ float dx,dy;long time;
+ public MotionEvent(int n,float x,float y,long t){action=n;dx=x;dy=y;time=t;}
+ public int getPointerCount(){return action==5?2:1;}
+ public long getEventTime(){return time;}
  public MotionEvent(){this(1);} public MotionEvent(int n){action=n;}
  public int getActionMasked(){return action;}
 }""",
@@ -688,6 +712,7 @@ stubs = {
  public void setOnClickListener(OnClickListener listener){android.app.AlertDialog.presses.add(listener);}
 }""",
 "android.view.View":"""class View {
+ public boolean inLayout; public boolean isInLayout(){return inLayout;} public boolean isLayoutRequested(){return false;} public boolean isLaidOut(){return true;}
  public interface OnLayoutChangeListener {void onLayoutChange(View v,int a,int b,int c,int d,int e,int f,int g,int h);}
  public ViewOverlay overlay=new ViewOverlay(); public ViewOverlay getOverlay(){return overlay;}
  public OnLayoutChangeListener layout;
@@ -734,11 +759,11 @@ stubs = {
  public boolean longPress,focusable,custom;
  public boolean isFocused(){return false;} public boolean isDismissable(){return false;}
  public boolean isContextClickable(){return false;} public boolean canOpenPopup(){return false;}
- public int clicks,mode;
+ public int clicks,mode,plainReads,tagReads; public boolean refuseTag;
  public static int total;
  public boolean visible=true;
  public Runnable refreshHook,actionHook,selectedHook;
- public boolean refresh(){ if(refreshHook!=null)refreshHook.run();return mode!=3; }
+ public boolean refresh(){ plainReads++; if(refreshHook!=null)refreshHook.run();return mode!=3; }
  public boolean performAction(int actionId, android.os.Bundle args){
   assert actionId==16 && args==null && action && clickable && enabled && !checked && !selected && visible;
   total++; clicks++; if(actionHook!=null)actionHook.run(); if(mode==2)throw new IllegalStateException();return mode==0;
@@ -767,7 +792,7 @@ stubs = {
  public android.os.Bundle data=new android.os.Bundle();
  public android.os.Bundle getExtras(){return data;}
  public java.util.List<String> getAvailableExtraData(){return tag!=null?java.util.List.of(EXTRA):java.util.List.of();}
- public boolean refreshWithExtraData(String k,android.os.Bundle b){assert k.equals(EXTRA); data.putString(k,tag);return true;}
+ public boolean refreshWithExtraData(String k,android.os.Bundle b){assert k.equals(EXTRA); tagReads++; if(refuseTag)return false; data.putString(k,tag);return true;}
  public AccessibilityNodeInfo[] children={};
  public int getChildCount(){assert !scroll;return children.length;}
  public static Runnable beforeChild;
@@ -912,6 +937,10 @@ stubs = {
   android.os.Bundle link=server.get(i,u,id);
   if(link!=null && relayFault!=0){
    relayReads++;
+   if(relayFault==7)link.putByteArray("handoffTag",new byte[32]);
+   if(relayFault==8)link.putString("key","ms-space-"+java.util.UUID.randomUUID());
+   if(relayFault==9)link.putBinder("instance",new android.os.Binder());
+   if(relayFault==10)link.putString("handoffLife",java.util.UUID.randomUUID().toString());
    if(relayFault==1)link.remove("originDigest");
    if(relayFault==2)link.putByteArray("originDigest",new byte[32]);
    if(relayFault==3)link.putBinder("originPm",new android.os.Binder());
@@ -1516,6 +1545,7 @@ manager=(core/"core/system/BProcessManagerService.java").read_text()
 methods=manager[manager.index("    MuseProcesses.Target prepareMuse"):manager.index("    // Do not authorize a recovery")]
 name="top.niunaijun.blackbox.core.system.BProcessManagerService"
 stubs[name]=stubs[name].replace("// PRODUCTION",methods.replace("SpaceTrace.shortcuts()", "top.niunaijun.blackbox.SpaceTrace.shortcuts()").replace("Log.i(", "android.util.Log.i("))
+stubs["top.niunaijun.blackbox.core.system.PushReceiver"]="class PushReceiver {static void sample(ProcessRecord p){} static void inspect(ProcessRecord p){}}"
 with TemporaryDirectory() as tmp:
     t=Path(tmp)
     for name,src in stubs.items():
@@ -1545,7 +1575,7 @@ class Rewrite {
     (t/"DualLife.java").write_text((core/"DualLife.java").read_text().replace(
         "    static synchronized String hold()", "    public static synchronized String hold()").replace(
         "    static synchronized String current()", "    public static synchronized String current()"))
-    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"GuestWatch.java",current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
+    subprocess.run(["javac","-proc:none","-d",t,"-classpath",cp,current_core/"GuestWatch.java",current_core/"ColdWindowService.java",current_core/"SpaceEntrance.java",current_core/"SpaceScroll.java",core/"SpacePin.java",core/"PinCapture.java",core/"DualWatch.java",core/"MarkKey.java",current_core/"ColdStartGate.java",core/"TabProbe.java",core/"DualRelay.java",core/"DualAudit.java",
                     core/"core/system/notification/NotificationChecks.java",core/"core/system/NotificationKeeper.java",
                     core/"DualPause.java",core/"core/system/DaemonService.java",root/"tests/PauseChecks.java",
                     core/"core/system/MuseProcesses.java",core/"core/system/KeepRecovery.java",root/"tests/OwnerChecks.java",
@@ -1572,7 +1602,7 @@ class Rewrite {
         updated=t/"updated";updated.mkdir()
         cp=os.pathsep.join([str(updated),cp.replace(str(compiled),str(current_compiled))])
         subprocess.run(["javac","-proc:none","-d",updated,"-classpath",cp,
-                        current_core/"DualWatch.java",current_core/"TabProbe.java"],check=True)
+                        current_core/"DualWatch.java",current_core/"ColdStartGate.java",current_core/"TabProbe.java"],check=True)
         cases=("Exact","ReviewAttached","ReviewEmpty","ReviewOther","ReviewCancel","ReviewAllow","OldBelow",
             "OldEqual","OldAbove","Below","Equal","Above","Slower","SlowScan","WalkExpiry","LateTags",
             "Kept","Switch","Blank","Permanent","NoFocus","Touch","Focus","Lock","Revoke","Service","Death",
@@ -1650,10 +1680,16 @@ class Rewrite {
         for case in ("Local","Relay","Single","Other","Revoke","Input"):
             folder=t/("tracked"+case);folder.mkdir()
             run_source(folder,"rejoinFlipTracked"+case,"SourceChecks")
-        for mode in ("singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
+        for mode in ("singleLabForeignRobotRedraw","singleLabForeignRobotPageChange","singleEdgeRepeat","singleEdgeTap","singleEdgeReverse","singleEdgeDrift","singleEdgeAxis","singleEdgeScroll","singleLabForeignRobot","singleLabOnFocusForeignRobot","singleLabForeignRobotDelayed","singleLabForeignRobotBlur","singleLabForeignRobotExpiry",'singleLabOnFocusLateChat','singleLabOnFocusLate','singleLabOnFocusForeignChat','singleLabOnFocusLateInputChat','singleLabNormalChat','singleLabEarlyChat','singleLabLateChat','singleLabNormal','singleLabEarly','singleLabLate','singleLabLateInputChat','singleLabLateFocusLossChat','singleLabForeignChat',
+                     "singleScroll","singleSeed","singleGuestDeath","singleKept","singleManual","singleWrong","singleOther","singlePartial","singleGrew","twoProfiles","lostProfile","repin","emptyReset","limits"):
             folder=t/mode;folder.mkdir()
             run_source(folder,mode,"SourceChecks")
             if mode=="singleSeed":
+                for fail in ("Layout","Refused","HandoffClean","HandoffLost","HandoffWarm","HandoffLive",
+                             "HandoffTag","HandoffDocument","HandoffEndpoint","HandoffLife","HandoffBoot","HandoffRevoke"):
+                    copy=t/("first"+fail)
+                    shutil.copytree(folder,copy)
+                    run_source(copy,"singleBoot"+fail,"SourceChecks")
                 run_source(folder,"singleBootDeath","SourceChecks")
                 run_source(folder,"singleBoot","SourceChecks")
         for case in ("rejoinFirst","rejoinSelected","rejoinSaved","rejoinInput",
@@ -1694,12 +1730,23 @@ class Rewrite {
         run_source(options,"options","SourceChecks")
         extra_seed=t/"extra";extra_seed.mkdir()
         run_source(extra_seed,"extraSeed","SourceChecks")
+        for case in ("Early","Intent","EarlyIntent","EarlyIntentStack","EarlyIntentRace","EarlyIntentRevoke",
+                     "EarlyIntentKey","EarlyIntentLife","EarlyIntentDead","EarlyIntentRetry"):
+            dst=t/("repeat"+case)
+            shutil.copytree(extra_seed,dst)
+            run_source(dst,"extraRepeat"+case,"SourceChecks")
+        for case in ("Chat","Selected","Race","Revoke","Life","Stack","Boot","Old","Foreign","RelayChat","RelayLife"):
+            dst=t/("exitTracked"+case)
+            shutil.copytree(extra_seed,dst)
+            run_source(dst,"extraExitTracked"+case,"SourceChecks")
+        # End of interrupted document regressions.
         import shutil
-        for case in ("WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
+        for case in ("DoorTraceParkReplaceRedraw","DoorTraceParkReplace","DoorTraceParkReplaceChat","DoorTraceParkReplacePause","DoorTraceParkReplaceToken","DoorTraceParkReplaceDrift","DoorTraceHomeReplace","DoorTraceParkLate","DoorTraceParkChatLate","WaitSame","WaitDrop","WaitAll","WaitNormal","WaitInvalid","WaitActive","ChatDelayed","ChatLeading","ChatGrow","ChatGrowReorder","ChatReorder","ChatConflict","ChatInput","ChatRevoke","ChatMissing","ChatControls",
                      "LateReady","LateCommit","Mixed4600","Mixed8500","Mixed14500","Mixed18500",
                      "BeginCold","BeginSlow","BeginExpired","BeginInput","BeginFocus","BeginWindow","BeginTask","BeginGrant","BeginScan","BeginNoAck","BeginBadAck","BeginStop","BeginSupersede",
                      "AttachWrap","AttachReplace","AttachLate","AttachChanged","AttachToken","AttachDecor","AttachNull","AttachInput","AttachFocus","AttachPause","AttachTimeout","AttachDeadline","AttachSupersede","AttachGrant","AttachBack",
                      "CheckWrap","CheckFour","CheckFive","CheckUnrelated","CheckSubclass","CheckInput","CheckFocus","CheckBack","CheckToken","CheckRoot","CheckId","CheckIdKnown","CheckIdAfter","CheckIdSwap","CheckIdPartial","CheckIdToken","CheckIdFullLate","CheckIdFullKept","CheckIdFullRole","CheckIdFullGrowth","CheckIdFullOrder","CheckIdFullMixed","CheckIdFullToken","CheckIdFullTouch","CheckIdFullFocus","CheckIdFullRepeat","CheckIdLost","CheckIdPartialSlow","CheckIdPartialRemoved","CheckDenied","CheckEndpoint","CheckLost","CheckDetach","CheckRefresh","CheckTimeout","CheckQuery",
+                     "DoorTraceTouchChat","DoorTraceTouchChatIntact","DoorTraceHomeChat","DoorTraceTouch","DoorTracePark","DoorTraceHome","DoorScroll","DoorScrollDrift","DoorHorizontal","DoorTiny","DoorLong","DoorMulti",
                      "DoorFastWrapped","DoorBack","DoorFast200","DoorFast500","DoorFast1000","DoorFastTap","DoorFastToken","DoorFastOrder","DoorFastForeign","DoorFastChange","DoorFastFocus","DoorFastRepeat","DoorWarm","DoorTap","DoorLost","DoorDrift","DoorRefused","DoorTimeout","DoorEarly","DoorStay","DoorStayBoot","DoorStayInput","DoorStayRevoked","DoorStayTap","DoorStayDrift","DoorStayHome","BootIdle","BootIdleLost","BootIdleLate","DoorPause","DoorWindow","Same","QuickHome","ExitHostSame","ExitHostRebuild","ExitHostLate","ExitHostLateSame","ExitHostStopped","ExitHostLateRotate","ExitHostRotate","ExitHostReused","ExitHostPresent","ExitHostRevoked","ExitHostWrongBinder","ExitHostChangedBoot","ExitHostBothGone","ExitHostForget","ExitRemoved","ExitRemovedKnown","ExitRemovedPresent","ExitRecreate","ExitStranger","ExitMissingLive","DoorFastDelegate","DoorFastSwapped","DoorFastDelegateInput","ExitDetached","Exit","ExitWarm","ExitStay","ExitLost","ExitStill","ExitReuse","ExitRevoked","ExitRace","ExitInput","BootReverse","BootSlow","BootLoading","BootLoadingSelected","BootLoadingSelectedOther","BootLoadingSelectedRevoke","BootLoadingSelectedRollback","BootLoadingChanged","BootPace","BootLink","BootLinkLost","BootPartial","BootFrame","BootGap","BootFlags","BootReorder","BootExpired","BootRetry","BootRetryLate","BootRetryRevoke","Kept","Wrong","Missing","Duplicate","Drift","Revoke","Corrupt","Pin","Swap","Conflict","LostLock"):
             dst=t/("extra-"+case)
             shutil.copytree(extra_seed,dst)
@@ -1780,7 +1827,7 @@ class Rewrite {
                 updated.mkdir()
                 cp=os.pathsep.join([str(updated),cp.replace(str(compiled),str(current_compiled))])
                 subprocess.run(["javac","-proc:none","-d",updated,"-classpath",cp,
-                                current_core/"DualWatch.java",current_core/"TabProbe.java"],check=True)
+                                current_core/"DualWatch.java",current_core/"ColdStartGate.java",current_core/"TabProbe.java"],check=True)
             dest=t/("fold-"+str(prior))
             shutil.copytree(t/"permit-r26Direct",dest)
             subprocess.run(["java","-ea","-Dtest.dir="+str(dest),"-Dmt37="+str(prior).lower(),
@@ -1810,7 +1857,7 @@ class Rewrite {
             updated.mkdir()
             cp=os.pathsep.join([str(updated),cp.replace(str(compiled),str(current_compiled))])
             subprocess.run(["javac","-proc:none","-d",updated,"-classpath",cp,
-                            current_core/"DualWatch.java",current_core/"TabProbe.java"],check=True)
+                            current_core/"DualWatch.java",current_core/"ColdStartGate.java",current_core/"TabProbe.java"],check=True)
             hot_only("rc120")
             delayed_provider("rc120")
             for order in ("AB","BA"):

@@ -147,6 +147,11 @@ public class DaemonService extends Service {
         }
     }
 
+    static boolean holds(ProcessRecord owner) {
+        DaemonService service = active;
+        return service != null && !service.mDestroyed && service.keeper != null && service.keeper.holds(owner);
+    }
+
     public static void onGuestResume(ProcessRecord caller) {
         DaemonService service = active;
         if (service != null && service.keeper != null && !service.mDestroyed)

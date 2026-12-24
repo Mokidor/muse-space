@@ -1,30 +1,28 @@
-# Muse Space 1.3.21 (451) 分享候选版
+# Muse Space 1.3.29（459）候选版
 
-基于 1.3.20 (450)。该版本用于验证 Muse Network 的 Share a link to connect。分身能否生成邀请、实际使用哪种分享接口以及三星设备的退出原因仍待核实。
+从 1.3.28（458）覆盖升级，沿用原包名和正式签名。保留已有分身和桌面图标，无须清数据。源码包不含密钥、设备日志或账号资料。
 
-- 对 Muse 发出的、未指定目标的普通文本系统选择器，沿用原始请求直接交给 Android 选择器。保留原调用参数和用户授权方式。不改写邀请地址，不自动选择联系人，不自动复制或重试。
-- 若 Android 启动这类分享时报告找不到处理页面、拒绝访问、参数或序列化错误、远程服务异常，则向调用方返回取消并尝试显示简短提示。未识别的异常继续向上传递。直接的普通文本发送只增加异常处理，目标解析规则不变。
-## 如何判断分享退出
+## 后台通知
 
-同一次服务运行中，用 UTC 时间和临时进程编号 P 关联 Share 与 Notifications。A 只在当前进程内区分分享请求。进程编号在服务重启后可能复用，P0 表示编号不可用。Share 最多保留 48 条、最近 24 小时的固定事件，写入竞争或突然退出可能使记录不完整。不会记录邀请链接、分享文本、联系人、异常正文、系统 PID 或 UID。
+- 检查 Play 服务的推送发送权限时，先核对分身、主进程和已安装服务的签名。仅对这项查询保留原服务包名及设备参数，采用 Android 的权限结果。
+- 在 Android 13 及以上解析令牌接收器时，使用查询参数中的标志位。仅当已绑定的 Muse 主进程主动向本分身的 Google Play 服务发送 TOKEN_REQUEST，且签名匹配、接收器唯一、公开、启用且没有权限要求时，才为它准备缺失的接收进程。沿用原广播分发，不代发、不重放。
+- 注册广播和响应按分身、目标包和组件过滤，避免重复转发。保留原通知渠道、后台采样、守护服务和会话生命周期。不记录令牌、消息、邀请链接或账号内容。
 
-- chooser_request 和 send_request 表示识别到普通文本选择器或发送请求。other_share 表示其他分享形态。virtual_route 表示进入容器内路由。
-- system_call 表示即将调用系统。system_accepted 和 system_reused 表示系统返回启动或复用，system_rejected 表示返回负值，system_returned 表示其他结果，system_threw 表示调用抛出异常。launch_returned 表示上层调用返回。均不能单独证明面板可见。
-- sender_paused 和 sender_resumed 仅记录同一发起页面在受限时间内的暂停和恢复。未出现记录也可能是时限、其他入口或进程提前退出。
-- container_kill_profile、container_kill_package、container_kill_attach、container_kill_cleanup 表示容器在对应路径对分身主进程提出停止请求。请求不代表执行成功。清理事件可能晚于原本的退出。
-- main_ended 之后仅对系统中唯一匹配的信号退出记录附加信号名和编号，如 SIGKILL(9)。不能由信号确定发起者。cancel_requested 指通知取消，与停止进程无关。
+在 Notifications 中先按服务启动时间分段，再按分身和进程查看。不同服务周期中的 P 和 N 编号不能直接对应。
 
-保留快捷方式绑定、通知投递、权限与签名配置。使用原签名方可覆盖安装。构建命令为 `./gradlew :app:assembleRelease :app:lintVitalRelease`。使用 JDK 21 运行 tests 目录下的 share_launch.py、exit_signals.py、notifications.py。编译 Release 后再运行 diagnostic_sync.py。
+- token_route_ready 表示清单存在符合条件的接收器。token_route_none、token_route_other、token_route_unknown 分别表示未找到、不满足准备条件、无法核对。静态检查本身不会唤醒服务。
+- registration_permission_ok、registration_permission_denied 和 registration_provider_unverified 区分权限查询结果和服务身份核验失败。registration_lookup 与 registration_no_receiver 标记接收器查询结果。
+- token_prepared、token_running 与 token_queued 分别表示接收进程就绪、原已运行与接收任务入队。token_missing、token_ineligible、token_unavailable 表示不同阶段未能准备或分发。registration_profile_blocked 表示目标与分身检查未通过。
+- 需要结合 registration_response、token_event、push_receiver 或 push_dynamic、notify_called、received、submitted、active 和取消记录解读。注册响应可能包含错误，active 仅说明采样时系统有这条通知。应用也可能复用已有注册或采用其他推送方式。
 
-## 手机核对
+## Space 返回
 
-在目标分身中打开 Muse Network，点一次 Share a link to connect。无需实际分享，系统面板出现后取消，核对是否留在原页面。若退出，记录时间，打开 Muse Space 的 Help，长按版本号查看 Diagnostics。只需核对对应时间的 Share 和 Notifications 中的退出分类，不要提供邀请链接。
+从桌面快捷方式恢复时，若窗口回调已变化，继续拒绝自动切换页面。仅在上一次确实通过返回将该任务移到后台，且原任务、分身、窗口、恢复请求及选中页面均能核实时，通过系统返回接口恢复处理。保留 Muse 当前的窗口回调。失焦、暂停或令牌变化时停止使用旧凭据，真正返回时再次核对页面。callback_changed 仍表示停止自动导航，配合 back_rearmed、back_unconfirmed、back_parked、back_changed 和 back_yielded 区分处理结果。
 
-## 诊断文件
+纵向滚动尾部的轻微偏移，以及系统标记为左边缘且确实向右移动的单指拖动，可以保留已有的返回处理。拖动本身不触发退出。点击、普通横向操作、长按和多指手势仍交还 Muse。
 
-手动更新失败会显示具体类别。可直接选 Copy 复制脱敏报告。写权限丢失时选择 Reconnect file，在文件选择器中选回最初授权的那个诊断文件。只接受原文件的 URI，只保留写权限。选择其他文件会拒绝写入。若原文件已经删除，使用 Stop sync 后重新设置 Auto export。新文件会有自己的地址。
+## 验证
 
-文件服务在打开前临时不可用时只重试一次。拒绝访问、文件找不到、模式不支持或已经开始写入时均不自动重发。保留 16 KiB 大小限制和覆盖写入模式。Previous file write 仅代表上一次存储服务完成本地写入，无法保证 Drive 已经同步。错误信息只保存固定分类，未保存文件名、授权内容或服务端错误正文。
+JDK 21，执行 :app:assembleRelease 与 :app:lintVitalRelease。再运行 SOURCE_ONLY=1 python3 tests/dual_pins.py 和 tests 下的 check_candidate、push_process、background_probe、notifications 等脚本。
 
-
-打开主界面或 Help 时会检查已启用的导出任务。已有原文件写权限且定时任务丢失时，自动补建。最近一次写入或失败距今至少 15 分钟时尝试补写，避免短时间连续重试。定时任务被系统打断后允许重新调度。停止同步后不会自动重开。若文件服务持续拒绝写入，需重新授权或改选可写入的文件。 已成功写入且无后续错误时，60 秒内触发的定时任务跳过重复写入。手动更新不受此限制。
+真机优先用有三个 Space 的分身发一个需稍等的问题，按 Home 后五分钟内不重新打开，先导出诊断再确认回复。桌面第一个图标和机器人图标分别冷启动、右滑、重新打开、再次右滑，检查落点及是否一次返回桌面。保留键盘或弹层存在时的原生返回行为。云端模拟测试不能确认真实推送注册、服务端投递和 One UI 手势表现。

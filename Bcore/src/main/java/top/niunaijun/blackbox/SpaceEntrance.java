@@ -1,6 +1,8 @@
 package top.niunaijun.blackbox;
 
 import android.app.Activity;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks;
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks.Client;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.drawable.ColorDrawable;
@@ -122,15 +124,16 @@ final class SpaceEntrance {
         if (!armed()) return;
         TabProbe.Landing proof = landing;
         boolean parked = false;
-        String outcome = "back_changed";
+        Client outcome = Client.back_changed;
         try {
             if (current.getAsBoolean() && landing.matches(activity, decor, current) &&
                     current.getAsBoolean()) {
                 parked = activity.moveTaskToBack(false);
-                outcome = parked ? "back_parked" : "back_refused";
+                outcome = parked ? Client.back_parked : Client.back_refused;
             }
         } catch (Exception | LinkageError ignored) { /* Let Muse handle this Back below. */ }
-        mark(outcome);
+        mark(outcome.name());
+        NotificationChecks.client(outcome);
         close();
         leave.accept(parked ? proof : null);
         if (!parked && !activity.isDestroyed() && !activity.isFinishing()) activity.onBackPressed();

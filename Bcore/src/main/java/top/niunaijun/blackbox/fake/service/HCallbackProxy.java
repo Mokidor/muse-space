@@ -192,13 +192,6 @@ public class HCallbackProxy implements IInjectHook, Handler.Callback {
                         activityInfo.packageName.equals(activityInfo.processName) &&
                         stubRecord.mUserId == BActivityThread.getUserId() &&
                         intent.getIntExtra("mt22.guard",0) == 1;
-                // Use the tested B behaviour only when starting a verified dual
-                // document. Never modify an already-running ordinary clone.
-                if (SpaceTrace.shortcuts() && android.os.Build.VERSION.SDK_INT >= 29 &&
-                        top.niunaijun.blackbox.DualAudit.managed(intent.getIdentifier()) &&
-                        "com.facebook.aura".equals(activityInfo.packageName) &&
-                        activityInfo.packageName.equals(activityInfo.processName) &&
-                        stubRecord.mUserId == BActivityThread.getUserId()) SpaceTrace.dualBind();
                 if (dual) BActivityThread.currentActivityThread().bindDualApplication(
                         activityInfo.packageName,activityInfo.processName);
                 else BActivityThread.currentActivityThread().bindApplication(activityInfo.packageName,

@@ -49,7 +49,18 @@ final class ExitDiagnostics {
             int signal = 0;
             try { signal = row.getStatus(); } catch (RuntimeException | LinkageError ignored) {}
             NotificationChecks.signal(user,label,signal);
-        } else NotificationChecks.process(event,user,label);
+        } else {
+            NotificationChecks.process(event,user,label);
+            if (event == Event.exit_native && Build.VERSION.SDK_INT >= 31 && row != null) {
+                Event summary = Event.native_unavailable;
+                Event[] where = new Event[1];
+                try (java.io.InputStream trace = row.getTraceInputStream()) {
+                    summary = NativeSummary.read(trace,pid,Process.myUid(),where);
+                } catch (java.io.IOException | RuntimeException | LinkageError ignored) {}
+                NotificationChecks.process(summary,user,label);
+                if (where[0] != null) NotificationChecks.process(where[0],user,label);
+            }
+        }
     }
 
     @android.annotation.TargetApi(30)

@@ -1,6 +1,6 @@
 package top.niunaijun.blackboxa.view.main
 
-import top.niunaijun.blackbox.SpaceTrace
+import top.niunaijun.blackbox.core.system.notification.NotificationChecks
 import android.app.Application
 import android.content.Context
 import android.util.Log
@@ -51,9 +51,7 @@ class BlackBoxLoader {
                     processName: String?,
                     application: Application?,
                     userId: Int
-                ) {
-                    enableMuseBackgroundPresence(packageName, processName, application, userId)
-                }
+                ) = Unit
 
                 override fun afterApplicationOnCreate(
                     packageName: String?,
@@ -61,7 +59,11 @@ class BlackBoxLoader {
                     application: Application?,
                     userId: Int
                 ) {
-                    enableMuseBackgroundPresence(packageName, processName, application, userId)
+                    // Let Muse track its real surfaces. A daemon bind is not a
+                    // visible window and can precede the first shortcut by hours.
+                    if (packageName == MUSE_PKG && processName == MUSE_PKG && application != null) {
+                        NotificationChecks.client(NotificationChecks.Client.guest_lifecycle)
+                    }
                 }
 
                 override fun onStoragePermissionNeeded(packageName: String?, userId: Int): Boolean = false
@@ -99,41 +101,8 @@ class BlackBoxLoader {
         }
     }
 
-    private fun enableMuseBackgroundPresence(
-        packageName: String?,
-        processName: String?,
-        application: Application?,
-        userId: Int
-    ) {
-        if (packageName != MUSE_PKG || processName != MUSE_PKG || application == null) {
-            return
-        }
-        if (SpaceTrace.skipPresence()) {
-            SpaceTrace.event(packageName, userId, "presence.skipped", null)
-            return
-        }
-        try {
-            val clazz = application.classLoader.loadClass(
-                "com.facebook.aura.lifecycle.AuraAppLifecycleManager"
-            )
-            val instance = clazz.getField("INSTANCE").get(null)
-            val method = clazz.getMethod(
-                "markPresenceSurfaceVisible",
-                Any::class.java,
-                Boolean::class.javaPrimitiveType
-            )
-            method.invoke(instance, MUSE_PRESENCE_OWNER, true)
-            SpaceTrace.event(packageName, userId, "presence.applied", null)
-            Log.i(TAG, "Enabled background presence surface for Muse in Space $userId")
-        } catch (t: Throwable) {
-            SpaceTrace.event(packageName, userId, "presence.failed", null)
-            Log.w(TAG, "Could not enable Muse background presence in Space $userId: ${t.message}")
-        }
-    }
-
     companion object {
         private const val TAG = "BlackBoxLoader"
         private const val MUSE_PKG = "com.facebook.aura"
-        private const val MUSE_PRESENCE_OWNER = "musespace_presence"
     }
 }

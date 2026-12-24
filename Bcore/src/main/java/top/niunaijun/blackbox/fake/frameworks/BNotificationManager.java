@@ -50,20 +50,19 @@ public class BNotificationManager extends BlackManager<IBNotificationManagerServ
             return;
         }
         try {
-            Method sanitize = sSanitizeInClientMethod;
-            Method getApp = sGetApplicationMethod;
             if (!sClientSanitizerChecked) {
-                sClientSanitizerChecked = true;
                 try {
-                    getApp = BActivityThread.class.getMethod("getApplication");
+                    sGetApplicationMethod = BActivityThread.class.getMethod("getApplication");
                     Class<?> helper = Class.forName("top.niunaijun.blackbox.utils.NotificationIconHelper");
-                    sanitize = helper.getMethod("sanitizeInClient", Context.class, Notification.class);
-                    sGetApplicationMethod = getApp;
-                    sSanitizeInClientMethod = sanitize;
+                    sSanitizeInClientMethod = helper.getMethod("sanitizeInClient", Context.class, Notification.class);
                 } catch (Throwable ignored) {
+                } finally {
+                    sClientSanitizerChecked = true;
                 }
             }
+            Method sanitize = sSanitizeInClientMethod;
             if (sanitize != null) {
+                Method getApp = sGetApplicationMethod;
                 Context appCtx = getApp != null ? (Context) getApp.invoke(null) : null;
                 sanitize.invoke(null, appCtx, notification);
             }
